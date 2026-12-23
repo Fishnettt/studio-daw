@@ -18,7 +18,8 @@ constexpr int32_t kChannelCount = 2;
 std::shared_ptr<AudioEngine> AudioEngine::instance() {
     // Intentionally leaked singleton: avoids static-destruction ordering
     // problems with Oboe/AAudio while the process is shutting down.
-    static const auto engine = std::make_shared<AudioEngine>();
+    // `new` (instead of make_shared) keeps the constructor private.
+    static const std::shared_ptr<AudioEngine> engine(new AudioEngine());
     return engine;
 }
 
