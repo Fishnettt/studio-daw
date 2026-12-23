@@ -1,0 +1,64 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <type_traits>
+
+// Lock-free single-producer / single-consumer ring buffer.
+//
+// WHY: the UI thread produces control changes through JNI while the Oboe
+// callback consumes them on a real-time thread. Anything that can block
+// (a mutex, an allocation, file I/O) on the audio thread causes dropouts, so
+// commands travel through this fixed-size ring instead. The UI only pushes;
+// the audio callback only pops.
+template <typename T, uint32_t Capacity>
+class SpscQueue {
+    static_assert(Capacity > 0 && (Capacity & (Capacity - 1)) == 0,
+                  "Capacity must be a power of two");
+    static_assert(std::is_trivially_copyable<T>::value,
+                  "Commands must be trivially copyable");
+
+public:
+    bool tryPush(const T& value) noexcept {
+        const uint32_t write = mWrite.load(std::memory_order_relaxed);
+        const uint32_t next = (write + 1) & kMask;
+        if (next == mRead.load(std::memory_order_acquire)) {
+            return false; // full: control side decides what to do, never the audio thread
+        }
+        mSlots[write] = value;
+        mWrite.store(next, std::memory_order_release);
+        return true;
+    }
+
+    bool tryPop(T& out) noexcept {
+        const uint32_t read = mRead.load(std::memory_order_relaxed);
+        if (read == mWrite.load(std::memory_order_acquire)) {
+            return false; // empty
+        }
+        out = mSlots[read];
+        mRead.store((read + 1) & kMask, std::memory_order_release);
+        return true;
+    }
+
+private:
+    static constexpr uint32_t kMask = Capacity - 1;
+    T mSlots[Capacity]{};
+    std::atomic<uint32_t> mWrite{0};
+    std::atomic<uint32_t> mRead{0};
+};
+
+// Fixed-layout command. P0 has no mix state to mutate, so no command kinds are
+// dispatched yet; P1 (recording/storage) and P2 (tracks, mixer, transport)
+// add handlers in AudioEngine::drainCommands(). Keeping the type POD is what
+// lets the queue stay allocation-free.
+enum class CommandType : uint8_t {
+    Noop = 0,
+};
+
+struct StudioCommand {
+    CommandType type = CommandType::Noop;
+    int32_t index = 0;
+    float value = 0.0f;
+};
+
+using CommandQueue = SpscQueue<StudioCommand, 64>;
