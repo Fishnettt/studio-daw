@@ -21,6 +21,9 @@ android {
 }
 
 dependencies {
+    // moshi-kotlin pulls kotlin-reflect 1.8.21, which cannot read Kotlin 2.0
+    // metadata; align it with the project's Kotlin version explicitly.
+    implementation(libs.kotlin.reflect)
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
 }
