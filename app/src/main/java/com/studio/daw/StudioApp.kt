@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.studio.data.ProjectStore
 import java.io.File
 
-// Top-level navigation for P1: light Project Browser <-> dark recorder screen.
+// Top-level navigation: light Project Browser <-> dark Studio editor.
 // The open project id survives process death via rememberSaveable; the project
 // itself always comes back from ProjectStore on disk.
 @Composable
@@ -33,7 +33,7 @@ fun StudioApp() {
             onOpen = { project -> openProjectId = project.id },
         )
     } else {
-        RecorderScreen(
+        EditorScreen(
             projectId = projectId,
             store = store,
             onBack = { openProjectId = "" },

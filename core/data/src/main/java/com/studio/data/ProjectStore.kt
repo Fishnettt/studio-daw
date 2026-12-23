@@ -4,6 +4,7 @@ import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.studio.data.model.Clip
+import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Project
 import com.studio.data.model.Track
 import java.io.File
@@ -77,33 +78,37 @@ class ProjectStore(private val projectsDir: File) {
     fun clipFile(project: Project, clip: Clip): File = File(projectDir(project.id), clip.file)
 
     /**
-     * Appends a finished take to the project's audio track and bumps
-     * modifiedAt. The first take creates "Track 1"; later takes are laid
-     * end-to-end after the existing clips, so P2's timeline shows one
-     * continuous track. Returns the saved project, or null if it vanished.
+     * Adds a new track containing [clip] at its own startMs (the playhead when
+     * it was recorded or imported) and bumps modifiedAt. Track N+1 is named by
+     * position and cycles through the eight track colours. Returns null when
+     * the project vanished or already has MAX_TRACKS tracks.
      */
     @Synchronized
-    fun addClip(projectId: String, clip: Clip): Project? {
+    fun addTrackWithClip(projectId: String, clip: Clip): Project? {
         val current = loadProject(projectId) ?: return null
-        val track = current.tracks.firstOrNull()
-        val updatedTracks: List<Track>
-        if (track == null) {
-            updatedTracks = listOf(
-                Track(
-                    id = UUID.randomUUID().toString(),
-                    name = "Track 1",
-                    colorIndex = 0,
-                    clips = listOf(clip.copy(startMs = 0L)),
-                ),
-            )
-        } else {
-            val endMs = track.clips.maxOfOrNull { it.startMs + it.durationMs } ?: 0L
-            updatedTracks = listOf(
-                track.copy(clips = track.clips + clip.copy(startMs = endMs)),
-            ) + current.tracks.drop(1)
-        }
-        return save(current.copy(tracks = updatedTracks))
+        if (current.tracks.size >= MAX_TRACKS) return null
+        val index = current.tracks.size
+        val track = Track(
+            id = UUID.randomUUID().toString(),
+            name = "Track ${index + 1}",
+            colorIndex = index % 8,
+            clips = listOf(clip.copy(startMs = clip.startMs.coerceAtLeast(0L))),
+        )
+        return save(current.copy(tracks = current.tracks + track))
     }
+
+    /** Applies [transform] to the track with [trackId] and bumps modifiedAt. */
+    @Synchronized
+    fun updateTrack(projectId: String, trackId: String, transform: (Track) -> Track): Project? {
+        val current = loadProject(projectId) ?: return null
+        if (current.tracks.none { it.id == trackId }) return null
+        val updated = current.tracks.map { if (it.id == trackId) transform(it) else it }
+        return save(current.copy(tracks = updated))
+    }
+
+    /** Persists an edited copy of the project (e.g. live mixer values). */
+    @Synchronized
+    fun saveProject(project: Project): Project = save(project)
 
     // Caller holds the monitor (or is inside @Synchronized).
     private fun save(project: Project): Project {

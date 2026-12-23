@@ -8,6 +8,20 @@ namespace {
 AudioEngine& engine() {
     return *AudioEngine::instance();
 }
+
+bool jstringToStd(JNIEnv* env, jstring value, std::string& out) {
+    if (value == nullptr) {
+        return false;
+    }
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) {
+        return false;
+    }
+    // Copy on the control thread (JNI strings must not be held), then release.
+    out.assign(chars);
+    env->ReleaseStringUTFChars(value, chars);
+    return true;
+}
 } // namespace
 
 extern "C" {
@@ -30,22 +44,87 @@ Java_com_studio_audio_AudioEngine_isRunning(JNIEnv* /*env*/, jobject /*thiz*/) {
 
 JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_startRecording(JNIEnv* env, jobject /*thiz*/, jstring wavPath) {
-    if (wavPath == nullptr) {
+    std::string path;
+    if (!jstringToStd(env, wavPath, path)) {
         return JNI_FALSE;
     }
-    const char* chars = env->GetStringUTFChars(wavPath, nullptr);
-    if (chars == nullptr) {
-        return JNI_FALSE;
-    }
-    // Copy on the control thread (JNI strings must not be held), then release.
-    const std::string path(chars);
-    env->ReleaseStringUTFChars(wavPath, chars);
     return engine().startRecording(path) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_stopRecording(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().stopRecording());
+}
+
+// --- P2 timeline / transport / mixer ---
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTimeline(JNIEnv* env, jobject /*thiz*/, jstring descriptor) {
+    std::string text;
+    if (!jstringToStd(env, descriptor, text)) {
+        return JNI_FALSE;
+    }
+    return engine().setTimeline(text) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_play(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return engine().play() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_pause(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return engine().pause() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_seek(JNIEnv* /*env*/, jobject /*thiz*/, jlong ms) {
+    return engine().seek(static_cast<long long>(ms)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setLoop(JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled,
+                                          jlong endMs) {
+    return engine().setLoop(enabled == JNI_TRUE, static_cast<long long>(endMs)) ? JNI_TRUE
+                                                                                : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackGain(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                               jfloat gain) {
+    return engine().setTrackGain(static_cast<int>(index), static_cast<float>(gain)) ? JNI_TRUE
+                                                                                   : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackPan(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                              jfloat pan) {
+    return engine().setTrackPan(static_cast<int>(index), static_cast<float>(pan)) ? JNI_TRUE
+                                                                                 : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackMuted(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                                jboolean muted) {
+    return engine().setTrackMuted(static_cast<int>(index), muted == JNI_TRUE) ? JNI_TRUE
+                                                                              : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackSolo(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                               jboolean solo) {
+    return engine().setTrackSolo(static_cast<int>(index), solo == JNI_TRUE) ? JNI_TRUE
+                                                                            : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_studio_audio_AudioEngine_getPositionMs(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jlong>(engine().positionMs());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_studio_audio_AudioEngine_getUnderrunCount(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jlong>(engine().underrunCount());
 }
 
 } // extern "C"

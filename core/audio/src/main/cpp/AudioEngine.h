@@ -10,30 +10,43 @@
 #include <thread>
 
 #include "CommandQueue.h"
+#include "FloatRing.h"
 #include "WavWriter.h"
 
+struct Timeline;
+
 // Real-time audio engine.
-//   P0: low-latency Oboe output stream that writes silence.
+//   P0: low-latency Oboe output stream.
 //   P1: Oboe input stream -> lock-free PCM ring -> writer thread -> WAV file.
+//   P2: multi-track timeline playback. A dedicated render thread decodes and
+//       mixes timeline blocks (off the real-time path) into a stereo float ring
+//       that the Oboe output callback drains; transport and mixer changes
+//       travel UI -> render thread through the SPSC command queue.
 //
 // Threading contract (must never be relaxed in later phases):
-//   * Control thread (JNI): start()/stop(), startRecording()/stopRecording().
-//     May lock mControlMutex, touch the filesystem and call Oboe control APIs.
-//   * Oboe output callback (onAudioReady, output stream): lock-free. Drains the
-//     SPSC command queue, then renders the output buffer. Never allocates,
+//   * Control thread (JNI): start()/stop(), startRecording()/stopRecording(),
+//     transport/mixer/timeline calls. May lock mControlMutex, touch the
+//     filesystem and call Oboe control APIs. Only it pushes to mCommands.
+//   * Oboe output callback (onAudioReady, output stream): lock-free. Only
+//     copies frames out of mRing and zero-fills on underrun. Never allocates,
 //     locks, logs, does I/O or calls JNI.
 //   * Oboe input callback (onAudioReady, input stream): lock-free. Only pushes
 //     captured PCM16 samples into mPcmQueue. Never touches files or logs.
+//   * Render thread (renderLoop): normal-priority thread. Drains mCommands,
+//     owns the transport/timeline/mixer state, decodes WAV blocks with pread
+//     and mixes into mRing. It is not a real-time thread but it feeds one, so
+//     it never blocks on I/O for long and never calls JNI.
 //   * Recorder writer thread (writerLoop): normal-priority thread that pops PCM
-//     from mPcmQueue and writes it to the WAV file. It is the only thread that
-//     writes sample data, so the real-time input path never does file I/O.
+//     from mPcmQueue and writes it to the WAV file.
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback,
                     public std::enable_shared_from_this<AudioEngine> {
 public:
     static std::shared_ptr<AudioEngine> instance();
 
-    // Output stream control (P0). Safe to call repeatedly.
+    // Output stream control. start() opens the stream (48 kHz stereo float) and
+    // launches the timeline render thread; stop() joins it and closes the
+    // stream. Safe to call repeatedly.
     bool start();
     bool stop();
     bool isRunning() const noexcept;
@@ -43,6 +56,30 @@ public:
     // recorded duration in milliseconds (0 when nothing usable was captured).
     bool startRecording(const std::string& wavPath);
     long long stopRecording();
+
+    // --- P2 playback / timeline ---
+
+    // Replaces the timeline with one parsed from a tab-separated descriptor:
+    //   TRACK\tgain\tpan\tmuted\tsolo      (one per track, max 8)
+    //   CLIP\ttrackIndex\tstartMs\tpath    (absolute WAV path)
+    // Tracks must precede clips. Returns false when the engine is not running
+    // or the command queue is full (caller rebuilds on the next sync).
+    bool setTimeline(const std::string& descriptor);
+
+    bool play();
+    bool pause();
+    bool seek(long long ms);
+    bool setLoop(bool enabled, long long endMs);
+    bool setTrackGain(int index, float gain);
+    bool setTrackPan(int index, float pan);
+    bool setTrackMuted(int index, bool muted);
+    bool setTrackSolo(int index, bool solo);
+
+    // Playhead as heard from the speaker: rendered position minus the frames
+    // still queued in the ring. Monotonic while playing, no drift accumulation.
+    long long positionMs() const noexcept;
+    bool isPlaying() const noexcept;
+    long long underrunCount() const noexcept;
 
     // Oboe data callback, shared by the output and input streams; the stream
     // direction selects the real-time path.
@@ -57,26 +94,32 @@ public:
 private:
     AudioEngine() = default;
 
-    // Audio-thread helpers: allocation-free and lock-free.
-    void drainCommands() noexcept;
+    // Input callback helper: allocation-free and lock-free.
     void captureInput(void* audioData, int32_t numFrames) noexcept;
 
     // Writer-thread loop: drains mPcmQueue into mWavWriter.
     void writerLoop();
 
-    // Serialises all control-path calls. No callback and no writer thread ever
-    // touches this mutex.
+    // Render-thread loop: command handling, transport, block mixing, ring feed.
+    void renderLoop();
+    void mixBlock(float* dst, const Timeline* timeline, int64_t blockStartFrame,
+                  uint32_t frames);
+    void publishPosition(int64_t frame) noexcept;
+    bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,
+                     uintptr_t ptr = 0) noexcept;
+    void clearPendingTimelines() noexcept;
+
+    // Serialises all control-path calls. No callback and no render/writer
+    // thread ever touches this mutex.
     std::mutex mControlMutex;
 
     std::shared_ptr<oboe::AudioStream> mStream;
     std::atomic<bool> mRunning{false};
 
-    // UI -> output callback command hand-off, drained at the top of each pass.
+    // UI -> render thread command hand-off.
     CommandQueue mCommands;
 
     // --- P1 recording path ---
-    // Lifecycle of mInputStream/mRecordThread is owned by the control thread.
-    // The input callback produces into mPcmQueue; the writer thread consumes.
     std::shared_ptr<oboe::AudioStream> mInputStream;
     std::thread mRecordThread;
     WavWriter mWavWriter;
@@ -85,4 +128,24 @@ private:
     std::atomic<bool> mRecordFailed{false};
     std::atomic<uint64_t> mRecordDropped{0};
     uint32_t mRecordSampleRate = 0;
+
+    // --- P2 timeline playback path ---
+    static constexpr uint32_t kRingCapacityFrames = 32768; // ~683 ms at 48 kHz
+    std::thread mRenderThread;
+    std::atomic<bool> mRenderExit{false};
+    // True only while the callback may legitimately expect audio (set after
+    // the first block lands in the ring), so priming is not counted as an
+    // underrun.
+    std::atomic<bool> mTransportPlaying{false};
+    std::atomic<bool> mPlayingFlag{false};
+    std::atomic<int64_t> mPositionUs{0};
+    std::atomic<uint64_t> mUnderruns{0};
+    FloatRing mRing{kRingCapacityFrames};
+    // Written by the control thread before the render thread starts; read only
+    // by the render thread afterwards.
+    int32_t mSampleRate = 48000;
+    int32_t mFramesPerBurst = 128;
+    oboe::AudioStream* mStreamForRender = nullptr;
+    // Owned by the render thread once a SetTimeline command is consumed.
+    Timeline* mRenderTimeline = nullptr;
 };

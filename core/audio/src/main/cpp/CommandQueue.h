@@ -6,11 +6,10 @@
 
 // Lock-free single-producer / single-consumer ring buffer.
 //
-// WHY: the UI thread produces control changes through JNI while the Oboe
-// callback consumes them on a real-time thread. Anything that can block
-// (a mutex, an allocation, file I/O) on the audio thread causes dropouts, so
-// commands travel through this fixed-size ring instead. The UI only pushes;
-// the audio callback only pops.
+// WHY: the UI thread produces control changes through JNI while the render
+// thread consumes them. Anything that can block (a mutex, an allocation, file
+// I/O) on the audio path causes dropouts, so commands travel through this
+// fixed-size ring instead. The UI only pushes; the render thread only pops.
 template <typename T, uint32_t Capacity>
 class SpscQueue {
     static_assert(Capacity > 0 && (Capacity & (Capacity - 1)) == 0,
@@ -41,7 +40,7 @@ public:
     }
 
     // Only valid while both producer and consumer are quiescent (used by the
-    // control thread between recordings, never from the audio thread).
+    // control thread between sessions, never from the audio thread).
     void reset() noexcept {
         mWrite.store(0, std::memory_order_relaxed);
         mRead.store(0, std::memory_order_relaxed);
@@ -54,18 +53,26 @@ private:
     std::atomic<uint32_t> mRead{0};
 };
 
-// Fixed-layout command. P0 has no mix state to mutate, so no command kinds are
-// dispatched yet; P1 (recording/storage) and P2 (tracks, mixer, transport)
-// add handlers in AudioEngine::drainCommands(). Keeping the type POD is what
-// lets the queue stay allocation-free.
+// Fixed-layout command. P2 adds transport, mixer and timeline commands; the
+// POD layout is what lets the queue stay allocation-free on the audio side.
 enum class CommandType : uint8_t {
     Noop = 0,
+    Play,
+    Pause,
+    Seek,          // value = position in ms
+    SetLoop,       // index = enabled (0/1), value = loop end in ms (loop starts at 0)
+    SetTrackGain,  // index = track, value = linear gain
+    SetTrackPan,   // index = track, value = -1 (left) .. 1 (right)
+    SetTrackMuted, // index = track, value > 0.5 = muted
+    SetTrackSolo,  // index = track, value > 0.5 = solo
+    SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
 };
 
 struct StudioCommand {
     CommandType type = CommandType::Noop;
     int32_t index = 0;
     float value = 0.0f;
+    uintptr_t ptr = 0;
 };
 
 using CommandQueue = SpscQueue<StudioCommand, 64>;

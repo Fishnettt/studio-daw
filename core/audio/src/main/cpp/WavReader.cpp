@@ -1,0 +1,266 @@
+#include "WavReader.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstring>
+
+namespace {
+uint16_t le16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t le32(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+bool preadExact(int fd, uint64_t offset, uint8_t* dst, size_t bytes) noexcept {
+    size_t done = 0;
+    while (done < bytes) {
+        const ssize_t n = ::pread(fd, dst + done, bytes - done,
+                                  static_cast<off_t>(offset + done));
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if (n == 0) {
+            return false;
+        }
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+} // namespace
+
+WavReader::~WavReader() {
+    close();
+}
+
+void WavReader::close() {
+    if (mFd >= 0) {
+        ::close(mFd);
+        mFd = -1;
+    }
+    mSampleRate = 0;
+    mChannels = 0;
+    mBitsPerSample = 0;
+    mFloat = false;
+    mDataOffset = 0;
+    mFrames = 0;
+    mRaw.clear();
+    mDecoded.clear();
+}
+
+bool WavReader::open(const std::string& path) {
+    close();
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || st.st_size < 12) {
+        ::close(fd);
+        return false;
+    }
+    const auto fileSize = static_cast<uint64_t>(st.st_size);
+    uint8_t riff[12];
+    if (!preadExact(fd, 0, riff, sizeof(riff)) || std::memcmp(riff, "RIFF", 4) != 0 ||
+        std::memcmp(riff + 8, "WAVE", 4) != 0) {
+        ::close(fd);
+        return false;
+    }
+
+    uint16_t formatTag = 0;
+    uint16_t channels = 0;
+    uint16_t bits = 0;
+    uint32_t rate = 0;
+    uint64_t dataOffset = 0;
+    uint64_t dataBytes = 0;
+    bool haveFmt = false;
+    bool haveData = false;
+
+    uint64_t pos = 12;
+    while (pos + 8 <= fileSize) {
+        uint8_t chunk[8];
+        if (!preadExact(fd, pos, chunk, sizeof(chunk))) {
+            break;
+        }
+        const uint32_t size = le32(chunk + 4);
+        const uint64_t body = pos + 8;
+        if (std::memcmp(chunk, "fmt ", 4) == 0) {
+            uint8_t fmt[40]{};
+            const uint32_t toRead = size < sizeof(fmt) ? size : static_cast<uint32_t>(sizeof(fmt));
+            if (size < 16 || body + size > fileSize || !preadExact(fd, body, fmt, toRead)) {
+                ::close(fd);
+                return false;
+            }
+            formatTag = le16(fmt);
+            channels = le16(fmt + 2);
+            rate = le32(fmt + 4);
+            bits = le16(fmt + 14);
+            // WAVE_FORMAT_EXTENSIBLE: the real format tag is the first two
+            // bytes of the SubFormat GUID at offset 24 of the fmt chunk.
+            if (formatTag == 0xFFFE && size >= 40 && le16(fmt + 16) >= 22) {
+                formatTag = le16(fmt + 24);
+            }
+            haveFmt = true;
+        } else if (std::memcmp(chunk, "data", 4) == 0) {
+            dataOffset = body;
+            const uint64_t available = fileSize > body ? fileSize - body : 0;
+            // Streaming writers leave the data size as 0 or 0xFFFFFFFF; fall
+            // back to the physical file size in that case.
+            dataBytes = (size == 0 || size == 0xFFFFFFFFu || size > available) ? available : size;
+            haveData = true;
+            break;
+        }
+        if (size == 0xFFFFFFFFu) {
+            break;
+        }
+        pos = body + size + (size & 1u);
+    }
+
+    if (!haveFmt || !haveData) {
+        ::close(fd);
+        return false;
+    }
+    const bool pcm = formatTag == 1 &&
+                     (bits == 16 || bits == 24 || bits == 32);
+    const bool flt = formatTag == 3 && bits == 32;
+    if ((!pcm && !flt) || (channels != 1 && channels != 2) || rate < 8000 ||
+        rate > 384000) {
+        ::close(fd);
+        return false;
+    }
+    const uint64_t bytesPerFrame =
+        static_cast<uint64_t>(channels) * (static_cast<uint64_t>(bits) / 8);
+    if (bytesPerFrame == 0) {
+        ::close(fd);
+        return false;
+    }
+
+    mFd = fd;
+    mSampleRate = rate;
+    mChannels = channels;
+    mBitsPerSample = bits;
+    mFloat = flt;
+    mDataOffset = dataOffset;
+    mFrames = dataBytes / bytesPerFrame;
+    if (mFrames == 0) {
+        close();
+        return false;
+    }
+    return true;
+}
+
+void WavReader::readRaw(uint64_t offset, uint8_t* dst, size_t bytes) const noexcept {
+    if (!preadExact(mFd, offset, dst, bytes)) {
+        std::memset(dst, 0, bytes);
+    }
+}
+
+float WavReader::sampleToFloat(const uint8_t* p) const noexcept {
+    if (mFloat) {
+        float v = 0.0f;
+        std::memcpy(&v, p, sizeof(v));
+        return std::isfinite(v) ? v : 0.0f;
+    }
+    switch (mBitsPerSample) {
+        case 16: {
+            auto v = static_cast<int16_t>(le16(p));
+            return static_cast<float>(v) / 32768.0f;
+        }
+        case 24: {
+            int32_t v = static_cast<int32_t>(p[0]) | (static_cast<int32_t>(p[1]) << 8) |
+                        (static_cast<int32_t>(p[2]) << 16);
+            if (v & 0x800000) {
+                v |= ~0xFFFFFF;
+            }
+            return static_cast<float>(v) / 8388608.0f;
+        }
+        case 32: {
+            const uint32_t u = le32(p);
+            int32_t v = 0;
+            std::memcpy(&v, &u, sizeof(v));
+            return static_cast<float>(static_cast<double>(v) / 2147483648.0);
+        }
+        default:
+            return 0.0f;
+    }
+}
+
+void WavReader::decodeFrames(const uint8_t* raw, uint32_t count, std::vector<float>& out) const {
+    out.resize(static_cast<size_t>(count) * 2);
+    const size_t bytesPerSample = mBitsPerSample / 8;
+    const size_t stride = bytesPerSample * mChannels;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t* frame = raw + static_cast<size_t>(i) * stride;
+        const float l = sampleToFloat(frame);
+        const float r = mChannels == 2 ? sampleToFloat(frame + bytesPerSample) : l;
+        out[static_cast<size_t>(i) * 2] = l;
+        out[static_cast<size_t>(i) * 2 + 1] = r;
+    }
+}
+
+void WavReader::mixInto(int64_t clipFrame,
+                        uint32_t outFrames,
+                        float* dst,
+                        size_t dstFrameOffset,
+                        float gainL,
+                        float gainR) {
+    if (mFd < 0 || outFrames == 0 || mFrames == 0) {
+        return;
+    }
+    // Output timeline runs at 48 kHz; each output frame maps linearly into the
+    // source file's own sample rate.
+    const double step = static_cast<double>(mSampleRate) / 48000.0;
+    int64_t k0 = clipFrame < 0 ? -clipFrame : 0;
+    int64_t k1 = static_cast<int64_t>(outFrames);
+    const double lastK = static_cast<double>(mFrames - 1) / step - static_cast<double>(clipFrame);
+    if (lastK < 0.0) {
+        return;
+    }
+    if (lastK + 1.0 < static_cast<double>(k1)) {
+        k1 = static_cast<int64_t>(std::floor(lastK)) + 1;
+    }
+    if (k0 >= k1) {
+        return;
+    }
+
+    const int64_t firstPos = clipFrame + k0;
+    const int64_t lastPos = clipFrame + k1 - 1;
+    int64_t srcStart = static_cast<int64_t>(std::floor(static_cast<double>(firstPos) * step));
+    int64_t srcEnd = static_cast<int64_t>(std::floor(static_cast<double>(lastPos) * step)) + 2;
+    srcStart = std::max<int64_t>(srcStart, 0);
+    srcEnd = std::min<int64_t>(srcEnd, static_cast<int64_t>(mFrames));
+    if (srcEnd <= srcStart) {
+        return;
+    }
+    const auto srcCount = static_cast<uint32_t>(srcEnd - srcStart);
+    const size_t bytes = static_cast<size_t>(srcCount) * frameBytes();
+    mRaw.resize(bytes);
+    readRaw(mDataOffset + static_cast<uint64_t>(srcStart) * frameBytes(), mRaw.data(), bytes);
+    decodeFrames(mRaw.data(), srcCount, mDecoded);
+    const int64_t decodedFrames = static_cast<int64_t>(srcCount);
+
+    for (int64_t k = k0; k < k1; ++k) {
+        const double srcPos = static_cast<double>(clipFrame + k) * step;
+        int64_t idx0 = static_cast<int64_t>(std::floor(srcPos));
+        const auto frac = static_cast<float>(srcPos - static_cast<double>(idx0));
+        int64_t i0 = idx0 - srcStart;
+        int64_t i1 = i0 + 1;
+        i0 = std::clamp<int64_t>(i0, 0, decodedFrames - 1);
+        i1 = std::clamp<int64_t>(i1, 0, decodedFrames - 1);
+        const float l = mDecoded[i0 * 2] + (mDecoded[i1 * 2] - mDecoded[i0 * 2]) * frac;
+        const float r = mDecoded[i0 * 2 + 1] + (mDecoded[i1 * 2 + 1] - mDecoded[i0 * 2 + 1]) * frac;
+        const size_t di = (dstFrameOffset + static_cast<size_t>(k)) * 2;
+        dst[di] += l * gainL;
+        dst[di + 1] += r * gainR;
+    }
+}

@@ -3,36 +3,66 @@ package com.studio.audio
 /**
  * JNI boundary for the C++ audio engine.
  *
- * Every function here is a control-path call: it may open/close Oboe streams
- * and touch the filesystem, so it must never be invoked from the audio thread
- * (it always originates on the Android main thread). The Kotlin object is
- * stateless; the engine itself is a process-wide C++ singleton.
+ * Every function here is a control-path call: it may open/close Oboe streams,
+ * touch the filesystem or push a command into the lock-free queue, so it must
+ * never be invoked from the audio thread (it always originates on the Android
+ * main thread). The Kotlin object is stateless; the engine itself is a
+ * process-wide C++ singleton.
  */
 object AudioEngine {
     init {
         System.loadLibrary("studioaudio")
     }
 
-    /** Output stream (P0): opens the low-latency silent stream if needed and starts it. */
+    /** Output stream: opens the low-latency stream + render thread if needed and starts it. */
     external fun start(): Boolean
 
-    /** Output stream (P0): stops and closes the output stream. Idempotent. */
+    /** Output stream: stops the render thread and closes the output stream. Idempotent. */
     external fun stop(): Boolean
 
-    /** Output stream (P0): true while the output stream is started and healthy. */
+    /** Output stream: true while the output stream is started and healthy. */
     external fun isRunning(): Boolean
 
     /**
-     * Recording (P1): opens the mic input stream and captures mono PCM16 into the
+     * Recording: opens the mic input stream and captures mono PCM16 into the
      * WAV file at [wavPath]. Returns false if the stream or destination cannot be
      * opened. Only one recording can be active at a time.
      */
     external fun startRecording(wavPath: String): Boolean
 
     /**
-     * Recording (P1): closes the input stream, finalises the WAV header and
+     * Recording: closes the input stream, finalises the WAV header and
      * returns the captured duration in milliseconds. Returns 0 when no usable
      * audio was captured (the caller should discard the file).
      */
     external fun stopRecording(): Long
+
+    /**
+     * Playback timeline: tab-separated TRACK/CLIP lines, e.g.
+     * `TRACK\t1.0\t0.0\t0\t0` and `CLIP\t0\t1500\t/abs/path.wav`. Replaces the
+     * engine's timeline (mixer state included) and is picked up by the render
+     * thread at the next block. False when the stream is not running.
+     */
+    external fun setTimeline(descriptor: String): Boolean
+
+    external fun play(): Boolean
+    external fun pause(): Boolean
+    external fun seek(ms: Long): Boolean
+
+    /** Loops the region [0, endMs] when [enabled]; loop end is normally the project duration. */
+    external fun setLoop(enabled: Boolean, endMs: Long): Boolean
+
+    external fun setTrackGain(index: Int, gain: Float): Boolean
+    external fun setTrackPan(index: Int, pan: Float): Boolean
+    external fun setTrackMuted(index: Int, muted: Boolean): Boolean
+    external fun setTrackSolo(index: Int, solo: Boolean): Boolean
+
+    /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
+    external fun getPositionMs(): Long
+
+    /** Playback state as seen by the render thread (false at end of project or on pause). */
+    external fun isPlaying(): Boolean
+
+    /** Number of output callbacks that ran dry while the transport was playing. */
+    external fun getUnderrunCount(): Long
 }

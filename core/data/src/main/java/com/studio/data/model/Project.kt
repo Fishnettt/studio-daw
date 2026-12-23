@@ -5,9 +5,10 @@ import com.squareup.moshi.JsonClass
 // Local JSON schema for a project. Moshi reflection adapter is used
 // (generateAdapter = false) to keep the build free of annotation processors;
 // the files are tiny, so the reflection cost is irrelevant.
-//
-// Fields that future phases need (bpm, per-track volume/pan/mute/solo) are
-// present from P1 so the on-disk schema does not have to change in P2.
+// Per-track volume/pan/mute/solo and clip startMs are persisted from P1/P2 so
+// the on-disk schema does not have to change between phases.
+const val MAX_TRACKS = 8
+
 @JsonClass(generateAdapter = false)
 data class Project(
     val id: String,
