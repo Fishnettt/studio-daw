@@ -20,6 +20,7 @@ FetchContent_MakeAvailable(oboe)
 add_library(studioaudio SHARED
     native-lib.cpp
     AudioEngine.cpp
+    WavWriter.cpp
 )
 
 target_link_libraries(studioaudio PRIVATE oboe log)

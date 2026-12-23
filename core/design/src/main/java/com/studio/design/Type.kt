@@ -15,10 +15,12 @@ val WixMadefor = FontFamily(
     Font(R.font.wix_madefor_text_medium, FontWeight.W500),
 )
 
+// Colours are intentionally NOT baked into the text styles: StudioTheme and
+// BrowserTheme supply LocalContentColor through their Surface, so the same
+// typography works on the dark editor and on the light Project Browser.
 private val Base = TextStyle(
     fontFamily = WixMadefor,
     fontWeight = FontWeight.W400,
-    color = StudioTextPrimary,
 )
 
 private val Medium = Base.copy(fontWeight = FontWeight.W500)

@@ -6,32 +6,46 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <thread>
 
 #include "CommandQueue.h"
+#include "WavWriter.h"
 
-// Real-time audio engine. Phase P0: owns one low-latency Oboe output stream and
-// writes silence. The stream + command queue are the skeleton P1/P2 fill with
-// recorded takes and mixed clips.
+// Real-time audio engine.
+//   P0: low-latency Oboe output stream that writes silence.
+//   P1: Oboe input stream -> lock-free PCM ring -> writer thread -> WAV file.
 //
 // Threading contract (must never be relaxed in later phases):
-//   * Control thread (JNI): start(), stop() - may lock mControlMutex and call
-//     Oboe control APIs. Never called from the audio callback.
-//   * Oboe callback thread: onAudioReady() - lock-free. It only drains the SPSC
-//     command queue and writes the output buffer. No allocation, no mutex, no
-//     file/device/log I/O, no JNI on this thread.
+//   * Control thread (JNI): start()/stop(), startRecording()/stopRecording().
+//     May lock mControlMutex, touch the filesystem and call Oboe control APIs.
+//   * Oboe output callback (onAudioReady, output stream): lock-free. Drains the
+//     SPSC command queue, then renders the output buffer. Never allocates,
+//     locks, logs, does I/O or calls JNI.
+//   * Oboe input callback (onAudioReady, input stream): lock-free. Only pushes
+//     captured PCM16 samples into mPcmQueue. Never touches files or logs.
+//   * Recorder writer thread (writerLoop): normal-priority thread that pops PCM
+//     from mPcmQueue and writes it to the WAV file. It is the only thread that
+//     writes sample data, so the real-time input path never does file I/O.
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback,
                     public std::enable_shared_from_this<AudioEngine> {
 public:
     static std::shared_ptr<AudioEngine> instance();
 
-    // Control path. Safe to call repeatedly; both return false only when the
-    // stream could not be opened/started.
+    // Output stream control (P0). Safe to call repeatedly.
     bool start();
     bool stop();
     bool isRunning() const noexcept;
 
-    // Real-time callback.
+    // Recording control (P1). startRecording() opens the mic stream and the
+    // destination WAV; stopRecording() finalises the file and returns the
+    // recorded duration in milliseconds (0 when nothing usable was captured).
+    bool startRecording(const std::string& wavPath);
+    long long stopRecording();
+
+    // Oboe data callback, shared by the output and input streams; the stream
+    // direction selects the real-time path.
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* oboeStream,
                                           void* audioData,
                                           int32_t numFrames) override;
@@ -43,15 +57,32 @@ public:
 private:
     AudioEngine() = default;
 
-    // Runs on the audio thread: must stay allocation-free and lock-free.
+    // Audio-thread helpers: allocation-free and lock-free.
     void drainCommands() noexcept;
+    void captureInput(void* audioData, int32_t numFrames) noexcept;
 
-    // Serialises start()/stop() on the control path only. The audio callback
-    // never touches this mutex.
+    // Writer-thread loop: drains mPcmQueue into mWavWriter.
+    void writerLoop();
+
+    // Serialises all control-path calls. No callback and no writer thread ever
+    // touches this mutex.
     std::mutex mControlMutex;
+
     std::shared_ptr<oboe::AudioStream> mStream;
     std::atomic<bool> mRunning{false};
 
-    // UI -> audio-thread command hand-off, drained at the top of every callback.
+    // UI -> output callback command hand-off, drained at the top of each pass.
     CommandQueue mCommands;
+
+    // --- P1 recording path ---
+    // Lifecycle of mInputStream/mRecordThread is owned by the control thread.
+    // The input callback produces into mPcmQueue; the writer thread consumes.
+    std::shared_ptr<oboe::AudioStream> mInputStream;
+    std::thread mRecordThread;
+    WavWriter mWavWriter;
+    SpscQueue<int16_t, 65536> mPcmQueue;
+    std::atomic<bool> mRecordActive{false};
+    std::atomic<bool> mRecordFailed{false};
+    std::atomic<uint64_t> mRecordDropped{0};
+    uint32_t mRecordSampleRate = 0;
 };

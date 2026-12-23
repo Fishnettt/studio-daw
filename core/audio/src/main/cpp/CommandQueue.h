@@ -40,6 +40,13 @@ public:
         return true;
     }
 
+    // Only valid while both producer and consumer are quiescent (used by the
+    // control thread between recordings, never from the audio thread).
+    void reset() noexcept {
+        mWrite.store(0, std::memory_order_relaxed);
+        mRead.store(0, std::memory_order_relaxed);
+    }
+
 private:
     static constexpr uint32_t kMask = Capacity - 1;
     T mSlots[Capacity]{};

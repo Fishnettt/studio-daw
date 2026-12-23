@@ -11,11 +11,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 // Single primary-action component. Pill shape (radius 9999), minimum 48 dp
 // height for finger/stylus targets, 16 dp horizontal content padding. Material3
 // Button also enforces a 48 dp minimum touch target around it.
+//
+// Default colours are the dark-Studio pair (light pill on near-black). The
+// Project Browser passes PrimaryAction/CardSurface; the record button passes
+// Accent/CardSurface.
 @Composable
 fun PillButton(
     text: String,
@@ -23,6 +28,8 @@ fun PillButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: (@Composable () -> Unit)? = null,
+    containerColor: Color = StudioTextPrimary,
+    contentColor: Color = StudioSurface,
 ) {
     Button(
         onClick = onClick,
@@ -30,8 +37,8 @@ fun PillButton(
         enabled = enabled,
         shape = RoundedCornerShape(9999.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = StudioTextPrimary,
-            contentColor = StudioSurface,
+            containerColor = containerColor,
+            contentColor = contentColor,
             disabledContainerColor = StudioBorder,
             disabledContentColor = StudioTextSecondary,
         ),
