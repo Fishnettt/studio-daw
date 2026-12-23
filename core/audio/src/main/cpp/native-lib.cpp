@@ -122,6 +122,11 @@ Java_com_studio_audio_AudioEngine_getPositionMs(JNIEnv* /*env*/, jobject /*thiz*
     return static_cast<jlong>(engine().positionMs());
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_isPlaying(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return engine().isPlaying() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_getUnderrunCount(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().underrunCount());
