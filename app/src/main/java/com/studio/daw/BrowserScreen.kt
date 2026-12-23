@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.studio.data.ProjectStore
 import com.studio.data.model.Project
-import com.studio.data.totalDurationMs
+import com.studio.data.model.totalDurationMs
 import com.studio.design.Accent
 import com.studio.design.BrowserTheme
 import com.studio.design.CardSurface
