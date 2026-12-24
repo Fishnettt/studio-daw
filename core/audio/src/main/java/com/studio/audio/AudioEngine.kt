@@ -63,6 +63,15 @@ object AudioEngine {
     /** Linear master gain (0..1 on the UI fader), applied after the track sum. */
     external fun setMasterGain(gain: Float): Boolean
 
+    /** Click track while the transport runs; accents the first beat of each bar. */
+    external fun setMetronome(enabled: Boolean, bpm: Int, beatsPerBar: Int): Boolean
+
+    /** Post-fader track peak level 0..1 for mixer meters (index 0..7). */
+    external fun getTrackPeak(index: Int): Float
+
+    /** Post-master peak level 0..1 for the master meter. */
+    external fun getMasterPeak(): Float
+
     /**
      * Offline mixdown: renders the timeline [descriptor] with the same mixer,
      * EQ, pan, mute/solo and master gain as playback into a 48 kHz stereo

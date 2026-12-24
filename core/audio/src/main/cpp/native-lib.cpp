@@ -142,6 +142,25 @@ Java_com_studio_audio_AudioEngine_exportWav(JNIEnv* env, jobject /*thiz*/, jstri
     return static_cast<jlong>(engine().exportWav(text, path));
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setMetronome(JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled,
+                                               jint bpm, jint beatsPerBar) {
+    return engine().setMetronome(enabled == JNI_TRUE, static_cast<int>(bpm),
+                                 static_cast<int>(beatsPerBar))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getTrackPeak(JNIEnv* /*env*/, jobject /*thiz*/, jint index) {
+    return static_cast<jfloat>(engine().trackPeak(static_cast<int>(index)));
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getMasterPeak(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(engine().masterPeak());
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_getPositionMs(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().positionMs());

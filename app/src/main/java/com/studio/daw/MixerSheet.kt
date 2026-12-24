@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
+import com.studio.audio.AudioEngine
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.design.Accent
@@ -55,6 +57,7 @@ import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -87,6 +90,16 @@ fun MixerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var eqIndex by remember { mutableStateOf<Int?>(null) }
+    var masterPeak by remember { mutableFloatStateOf(0f) }
+    var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            masterPeak = AudioEngine.getMasterPeak()
+            trackPeaks = List(MAX_TRACKS) { i -> AudioEngine.getTrackPeak(i) }
+            delay(50L)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -128,6 +141,7 @@ fun MixerSheet(
             ) {
                 MasterStrip(
                     volume = masterVolume,
+                    peak = masterPeak,
                     onChange = onMasterVolumeChange,
                     onFinished = onMasterVolumeFinished,
                 )
@@ -135,6 +149,7 @@ fun MixerSheet(
                     ChannelStrip(
                         index = index,
                         track = track,
+                        peak = trackPeaks.getOrElse(index) { 0f },
                         onVolumeChange = { onVolumeChange(index, it) },
                         onVolumeChangeFinished = { onVolumeChangeFinished(index) },
                         onPanChange = { onPanChange(index, it) },
@@ -176,6 +191,7 @@ fun MixerSheet(
 @Composable
 private fun MasterStrip(
     volume: Float,
+    peak: Float,
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
 ) {
@@ -218,6 +234,14 @@ private fun MasterStrip(
                 .width(44.dp)
                 .height(140.dp),
         )
+        Spacer(Modifier.height(6.dp))
+        MeterBar(
+            peak = peak,
+            color = StudioTextPrimary,
+            modifier = Modifier
+                .width(40.dp)
+                .height(4.dp),
+        )
         Spacer(Modifier.height(4.dp))
         Text(
             text = "Out",
@@ -232,6 +256,7 @@ private fun MasterStrip(
 private fun ChannelStrip(
     index: Int,
     track: Track,
+    peak: Float,
     onVolumeChange: (Float) -> Unit,
     onVolumeChangeFinished: () -> Unit,
     onPanChange: (Float) -> Unit,
@@ -281,6 +306,14 @@ private fun ChannelStrip(
             modifier = Modifier
                 .width(44.dp)
                 .height(140.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        MeterBar(
+            peak = peak,
+            color = color,
+            modifier = Modifier
+                .width(40.dp)
+                .height(4.dp),
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -340,6 +373,29 @@ private fun ChannelStrip(
                 maxLines = 1,
             )
         }
+    }
+}
+
+// Horizontal peak meter: -60 dB..0 dB mapped to 0..1 width.
+@Composable
+private fun MeterBar(peak: Float, color: Color, modifier: Modifier = Modifier) {
+    val clamped = peak.coerceIn(0f, 1f)
+    val level = if (clamped <= 0.0001f) {
+        0f
+    } else {
+        ((20f * log10(clamped) + 60f) / 60f).coerceIn(0f, 1f)
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(2.dp))
+            .background(StudioBorder.copy(alpha = 0.6f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(level)
+                .height(4.dp)
+                .background(if (level > 0.92f) Accent else color),
+        )
     }
 }
 

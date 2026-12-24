@@ -77,6 +77,15 @@ public:
     bool setTrackEq(int index, float lowDb, float midDb, float highDb);
     bool setMasterGain(float gain);
 
+    // Metronome (click) while the transport runs: synthesized in the render
+    // thread, accents beat 1 of each bar. bpm is clamped to 40..240.
+    bool setMetronome(bool enabled, int bpm, int beatsPerBar);
+
+    // Post-fader peak levels (0..1) for the mixer meters. Decayed in the
+    // render thread; control-path reads are lock-free.
+    float trackPeak(int index) const noexcept;
+    float masterPeak() const noexcept;
+
     // Offline mixdown (P3): renders the descriptor timeline (same mixer, EQ,
     // pan, mute/solo and master gain as live playback) to a 48 kHz stereo
     // PCM16 WAV at outPath. Control-path call, synchronous; returns the
@@ -111,9 +120,10 @@ private:
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
     // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
-    // trackScratch must hold at least frames*2 floats.
+    // trackScratch must hold at least frames*2 floats. writeMeters updates the
+    // peak meters (render thread only; export passes false).
     void mixBlock(float* dst, float* trackScratch, Timeline* timeline,
-                  int64_t blockStartFrame, uint32_t frames);
+                  int64_t blockStartFrame, uint32_t frames, bool writeMeters);
     void publishPosition(int64_t frame) noexcept;
     bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,
                      uintptr_t ptr = 0, float value2 = 0.0f, float value3 = 0.0f) noexcept;
@@ -158,4 +168,9 @@ private:
     oboe::AudioStream* mStreamForRender = nullptr;
     // Owned by the render thread once a SetTimeline command is consumed.
     Timeline* mRenderTimeline = nullptr;
+
+    // Peak meters (P4): written by the render thread, read by the UI.
+    static constexpr int kMeterTracks = 8;
+    std::atomic<float> mTrackPeak[kMeterTracks]{};
+    std::atomic<float> mMasterPeak{0.0f};
 };

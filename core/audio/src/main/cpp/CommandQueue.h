@@ -67,6 +67,7 @@ enum class CommandType : uint8_t {
     SetTrackSolo,  // index = track, value > 0.5 = solo
     SetTrackEq,    // index = track, value/value2/value3 = low/mid/high dB
     SetMasterGain, // value = linear master gain
+    SetMetronome,  // index = enabled, value = bpm, value2 = beats per bar
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
 };
 

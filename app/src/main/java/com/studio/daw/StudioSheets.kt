@@ -1,0 +1,587 @@
+package com.studio.daw
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.studio.data.model.MAX_TRACKS
+import com.studio.data.model.Track
+import com.studio.design.Accent
+import com.studio.design.StudioBorder
+import com.studio.design.StudioSurface
+import com.studio.design.StudioSurfaceElevated
+import com.studio.design.StudioTextPrimary
+import com.studio.design.StudioTextSecondary
+import com.studio.design.TrackColors
+import kotlin.math.roundToInt
+
+// Bottom sheets and dialogs used by the Studio editor. All are dark-theme,
+// dark-scrim ModalBottomSheets with 48-56 dp rows and plain-language labels.
+
+@Composable
+private fun SheetHeader(title: String, subtitle: String? = null) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = StudioTextPrimary,
+    )
+    if (subtitle != null) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioTextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: StudioIconKind,
+    title: String,
+    subtitle: String,
+    iconColor: Color,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioSurface)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = if (enabled) 0.18f else 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            StudioIcon(
+                kind = icon,
+                tint = if (enabled) iconColor else StudioTextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.size(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) StudioTextPrimary else StudioTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewTrackSheet(
+    trackCount: Int,
+    onRecord: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val room = trackCount < MAX_TRACKS
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurfaceElevated,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SheetHeader(
+                title = "Add a track",
+                subtitle = if (room) {
+                    "Track ${trackCount + 1} of $MAX_TRACKS. Each take or imported file gets its own track."
+                } else {
+                    "All $MAX_TRACKS tracks are in use. Delete a track to add another."
+                },
+            )
+            Spacer(Modifier.height(4.dp))
+            SheetActionRow(
+                icon = StudioIconKind.Record,
+                title = "Record audio",
+                subtitle = "Use the phone mic or a wired headset",
+                iconColor = Accent,
+                onClick = onRecord,
+                enabled = room,
+            )
+            SheetActionRow(
+                icon = StudioIconKind.Import,
+                title = "Import WAV",
+                subtitle = "Pick a .wav file stored on this phone",
+                iconColor = StudioTextPrimary,
+                onClick = onImport,
+                enabled = room,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrackOptionsSheet(
+    index: Int,
+    track: Track,
+    trackCount: Int,
+    onRename: (String) -> Unit,
+    onColor: (Int) -> Unit,
+    onDuplicate: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var name by remember(track.id) { mutableStateOf(track.name) }
+    var colorIndex by remember(track.id) { mutableIntStateOf(track.colorIndex) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurfaceElevated,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+        ) {
+            SheetHeader(title = "Track ${index + 1}", subtitle = "Rename, colour, reorder or remove this track.")
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 24) name = it },
+                    singleLine = true,
+                    label = { Text("Track name") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onRename(name) }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Accent,
+                        unfocusedBorderColor = StudioBorder,
+                        focusedTextColor = StudioTextPrimary,
+                        unfocusedTextColor = StudioTextPrimary,
+                        cursorColor = Accent,
+                        focusedLabelColor = Accent,
+                        unfocusedLabelColor = StudioTextSecondary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                TextButton(
+                    onClick = { onRename(name) },
+                    enabled = name.trim().isNotEmpty() && name.trim() != track.name,
+                ) {
+                    Text("Save", color = Accent)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Track colour",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TrackColors.forEachIndexed { i, color ->
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                            .border(
+                                width = if (colorIndex == i) 3.dp else 0.dp,
+                                color = if (colorIndex == i) StudioTextPrimary else Color.Transparent,
+                                shape = CircleShape,
+                            )
+                            .clickable {
+                                colorIndex = i
+                                onColor(i)
+                            },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            SheetActionRow(
+                icon = StudioIconKind.Copy,
+                title = "Duplicate track",
+                subtitle = if (trackCount >= MAX_TRACKS) "Track limit reached" else "Copy this track and its clips below it",
+                iconColor = StudioTextPrimary,
+                onClick = onDuplicate,
+                enabled = trackCount < MAX_TRACKS,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StudioActionChip(
+                    text = "Move up",
+                    icon = StudioIconKind.Up,
+                    onClick = onMoveUp,
+                    enabled = index > 0,
+                    modifier = Modifier.weight(1f),
+                    container = StudioSurface,
+                )
+                StudioActionChip(
+                    text = "Move down",
+                    icon = StudioIconKind.Down,
+                    onClick = onMoveDown,
+                    enabled = index < trackCount - 1,
+                    modifier = Modifier.weight(1f),
+                    container = StudioSurface,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            SheetActionRow(
+                icon = StudioIconKind.Trash,
+                title = "Delete track",
+                subtitle = "You can bring it back with Undo",
+                iconColor = Accent,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectSettingsSheet(
+    bpm: Int,
+    snapEnabled: Boolean,
+    metronomeEnabled: Boolean,
+    onBpmChange: (Int) -> Unit,
+    onSnapChange: (Boolean) -> Unit,
+    onMetronomeChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var localBpm by remember { mutableFloatStateOf(bpm.toFloat()) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurfaceElevated,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            SheetHeader(
+                title = "Project settings",
+                subtitle = "Tempo, grid and click track for this project.",
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Tempo", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+                    Text(
+                        text = "4/4 time · beats guide the grid and metronome",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextSecondary,
+                    )
+                }
+                StudioChip(
+                    text = "−",
+                    onClick = {
+                        val next = (localBpm.roundToInt() - 1).coerceIn(40, 240)
+                        localBpm = next.toFloat()
+                        onBpmChange(next)
+                    },
+                    modifier = Modifier.size(width = 40.dp, height = 40.dp),
+                    contentDescription = "Tempo down",
+                )
+                Text(
+                    text = "${localBpm.roundToInt()}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = StudioTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                )
+                StudioChip(
+                    text = "+",
+                    onClick = {
+                        val next = (localBpm.roundToInt() + 1).coerceIn(40, 240)
+                        localBpm = next.toFloat()
+                        onBpmChange(next)
+                    },
+                    modifier = Modifier.size(width = 40.dp, height = 40.dp),
+                    contentDescription = "Tempo up",
+                )
+            }
+            Slider(
+                value = localBpm,
+                onValueChange = { localBpm = it },
+                onValueChangeFinished = {
+                    val rounded = localBpm.roundToInt().coerceIn(40, 240)
+                    localBpm = rounded.toFloat()
+                    if (rounded != bpm) onBpmChange(rounded)
+                },
+                valueRange = 40f..240f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Accent,
+                    activeTrackColor = Accent,
+                    inactiveTrackColor = StudioBorder,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                ),
+            )
+            Spacer(Modifier.height(4.dp))
+            SettingSwitchRow(
+                title = "Snap to beat",
+                subtitle = "Moving and trimming clips lines up with the grid",
+                checked = snapEnabled,
+                onChange = onSnapChange,
+            )
+            Spacer(Modifier.height(6.dp))
+            SettingSwitchRow(
+                title = "Click track",
+                subtitle = "Metronome click while playing and recording",
+                checked = metronomeEnabled,
+                onChange = onMetronomeChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioSurface)
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = StudioSurface,
+                checkedTrackColor = Accent,
+                uncheckedThumbColor = StudioTextSecondary,
+                uncheckedTrackColor = StudioBorder,
+                uncheckedBorderColor = StudioBorder,
+            ),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HelpSheet(onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurfaceElevated,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            SheetHeader(
+                title = "How Studio works",
+                subtitle = "A quick tour. Everything is saved on this phone as you go.",
+            )
+            HelpSection(
+                "1 · Make sound",
+                listOf(
+                    "Tap the red Record button to record a new track. Playback keeps running so you can record along with your other tracks.",
+                    "Tap Add (under the track list) to record or import a WAV file.",
+                    "Wear headphones while recording to stop the speaker leaking into the mic.",
+                    "Turn on the Click track for a steady beat, and set the tempo under the BPM button.",
+                ),
+            )
+            HelpSection(
+                "2 · Arrange",
+                listOf(
+                    "Tap a clip to select it. Drag the clip to move it; drag the white grips on its edges to trim it.",
+                    "Use the clip bar to Split at the playhead, Loop (repeat it right after itself) or Delete.",
+                    "Pinch with two fingers to zoom the timeline; the − + Fit buttons also work.",
+                    "Tap empty timeline to move the playhead. Use Snap to lock edits to the beat.",
+                ),
+            )
+            HelpSection(
+                "3 · Mix",
+                listOf(
+                    "Tap Mix for faders, pan, mute/solo, EQ and master volume. Meters show the level of each track.",
+                    "Tap a track header to rename it, change its colour, reorder, duplicate or delete it.",
+                    "Each track has a 3-band EQ (Low 250 Hz, Mid 1 kHz, High 4 kHz, ±12 dB). Flat is off.",
+                    "Loop replays the whole project until you stop it.",
+                ),
+            )
+            HelpSection(
+                "4 · Finish",
+                listOf(
+                    "Tap ⋮ → Export mixdown to render a 48 kHz, 16-bit stereo WAV, then share it.",
+                    "Undo and Redo (top bar) cover arranging, recording, importing and track changes.",
+                    "Everything stays on your phone: no account, no upload, up to 8 tracks.",
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HelpSection(title: String, lines: List<String>) {
+    Spacer(Modifier.height(14.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = Accent,
+    )
+    Spacer(Modifier.height(4.dp))
+    lines.forEach { line ->
+        Row(modifier = Modifier.padding(vertical = 4.dp)) {
+            Text("•", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
+            Spacer(Modifier.size(8.dp))
+            Text(
+                text = line,
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+fun RenameDialog(
+    title: String,
+    initial: String,
+    label: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var value by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurfaceElevated,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { if (it.length <= 32) value = it },
+                singleLine = true,
+                label = { Text(label) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (value.trim().isNotEmpty()) onConfirm(value)
+                }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Accent,
+                    unfocusedBorderColor = StudioBorder,
+                    focusedTextColor = StudioTextPrimary,
+                    unfocusedTextColor = StudioTextPrimary,
+                    cursorColor = Accent,
+                    focusedLabelColor = Accent,
+                    unfocusedLabelColor = StudioTextSecondary,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (value.trim().isNotEmpty()) onConfirm(value) },
+                enabled = value.trim().isNotEmpty(),
+            ) {
+                Text("Save", color = Accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = StudioTextSecondary)
+            }
+        },
+    )
+}

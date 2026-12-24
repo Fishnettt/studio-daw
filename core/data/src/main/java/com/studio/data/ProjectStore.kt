@@ -86,15 +86,27 @@ class ProjectStore(private val projectsDir: File) {
     @Synchronized
     fun addTrackWithClip(projectId: String, clip: Clip): Project? {
         val current = loadProject(projectId) ?: return null
-        if (current.tracks.size >= MAX_TRACKS) return null
         val index = current.tracks.size
-        val track = Track(
-            id = UUID.randomUUID().toString(),
-            name = "Track ${index + 1}",
-            colorIndex = index % 8,
-            clips = listOf(clip.copy(startMs = clip.startMs.coerceAtLeast(0L))),
+        return addTrack(
+            projectId,
+            Track(
+                id = UUID.randomUUID().toString(),
+                name = "Track ${index + 1}",
+                colorIndex = index % 8,
+                clips = listOf(clip),
+            ),
         )
-        return save(current.copy(tracks = current.tracks + track))
+    }
+
+    /** Appends a fully described track (name, colour, clips) if there is room. */
+    @Synchronized
+    fun addTrack(projectId: String, track: Track): Project? {
+        val current = loadProject(projectId) ?: return null
+        if (current.tracks.size >= MAX_TRACKS) return null
+        val normalized = track.copy(
+            clips = track.clips.map { it.copy(startMs = it.startMs.coerceAtLeast(0L)) },
+        )
+        return save(current.copy(tracks = current.tracks + normalized))
     }
 
     /** Applies [transform] to the track with [trackId] and bumps modifiedAt. */

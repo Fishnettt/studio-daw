@@ -5,16 +5,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,8 +25,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,10 +47,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -58,15 +70,16 @@ import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.safeSourceOffsetMs
+import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
 import com.studio.design.Accent
-import com.studio.design.CardSurface
-import com.studio.design.PillButton
 import com.studio.design.StudioSurface
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import com.studio.design.StudioTheme
+import com.studio.design.TrackColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,11 +90,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-// P2 Studio editor: BandLab-style dark transport bar, pinch-zoom multi-track
-// timeline (recording and WAV import each create a track at the playhead),
-// and a bottom-sheet mixer. All audio goes through the native engine: the
-// timeline is pushed once per structural change, mixer moves are pushed as
-// live commands, and the playhead is polled from the engine's heard position.
+private const val MIN_SPLIT_MS = 150L
+private const val MAX_UNDO = 40
+private const val RECORDING_ROLL_MS = 3_600_000L
+
 @Composable
 fun EditorScreen(
     projectId: String,
@@ -90,170 +102,409 @@ fun EditorScreen(
 ) {
     SystemBarIcons(darkIcons = false)
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var project by remember(projectId) { mutableStateOf(store.loadProject(projectId)) }
-    var recording by remember(projectId) { mutableStateOf(false) }
-    var recordStartMs by remember(projectId) { mutableStateOf(0L) }
-    var elapsedMs by remember(projectId) { mutableStateOf(0L) }
-    var activeClipId by remember(projectId) { mutableStateOf<String?>(null) }
-    var status by remember(projectId) { mutableStateOf<String?>(null) }
-    var playing by remember(projectId) { mutableStateOf(false) }
-    var playStartedAt by remember(projectId) { mutableStateOf(0L) }
-    var loopEnabled by remember(projectId) { mutableStateOf(false) }
-    var playheadMs by remember(projectId) { mutableStateOf(0L) }
     var engineReady by remember(projectId) { mutableStateOf(false) }
-    var mixerOpen by remember(projectId) { mutableStateOf(false) }
-    var exporting by remember(projectId) { mutableStateOf(false) }
-    var exportResult by remember(projectId) { mutableStateOf<ExportResult?>(null) }
-    var dpPerSecond by rememberSaveable(projectId) { mutableStateOf(36f) }
+    var playing by remember(projectId) { mutableStateOf(false) }
+    var recording by remember(projectId) { mutableStateOf(false) }
+    var activeClipId by remember(projectId) { mutableStateOf<String?>(null) }
+    var recordStartMs by remember(projectId) { mutableStateOf(0L) }
+    var playheadMs by remember(projectId) { mutableStateOf(0L) }
+    var loopEnabled by rememberSaveable(projectId) { mutableStateOf(false) }
+    var dpPerSecond by rememberSaveable(projectId) { mutableFloatStateOf(48f) }
+    var timelineWidthPx by remember { mutableStateOf(0) }
+    var selectedClip by remember(projectId) { mutableStateOf<ClipRef?>(null) }
+    var status by remember(projectId) { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var newTrackOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var mixerOpen by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
+    var renameProjectOpen by remember { mutableStateOf(false) }
+    var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<ExportResult?>(null) }
+    val undoStack = remember(projectId) { mutableStateListOf<Project>() }
+    val redoStack = remember(projectId) { mutableStateListOf<Project>() }
 
-    fun persist() {
-        val current = project ?: return
-        project = store.saveProject(current)
+    fun pushHistory(prev: Project) {
+        undoStack.add(prev)
+        while (undoStack.size > MAX_UNDO) undoStack.removeAt(0)
+        redoStack.clear()
     }
 
-    fun updateTrack(index: Int, transform: (Track) -> Track) {
-        val current = project ?: return
-        if (index !in current.tracks.indices) return
-        project = current.copy(
-            tracks = current.tracks.mapIndexed { i, t -> if (i == index) transform(t) else t },
-        )
+    /** Commits a user-visible project edit into undo history and saves it. */
+    fun commit(newProject: Project) {
+        val prev = project ?: return
+        if (newProject == prev) return
+        pushHistory(prev)
+        project = store.saveProject(newProject)
     }
 
-    fun changeVolume(index: Int, value: Float, persistNow: Boolean) {
+    fun mutateTrack(index: Int, transform: (Track) -> Track): Project? {
+        val current = project ?: return null
+        val track = current.tracks.getOrNull(index) ?: return null
+        val updated = store.updateTrack(current.id, track.id, transform) ?: return null
+        project = updated
+        return updated
+    }
+
+    fun changeVolume(index: Int, value: Float) {
         val v = value.coerceIn(0f, 1f)
-        updateTrack(index) { it.copy(volume = v) }
+        mutateTrack(index) { it.copy(volume = v) }
         AudioEngine.setTrackGain(index, v)
-        if (persistNow) persist()
     }
 
-    fun changePan(index: Int, value: Float, persistNow: Boolean) {
+    fun changePan(index: Int, value: Float) {
         val p = value.coerceIn(-1f, 1f)
-        updateTrack(index) { it.copy(pan = p) }
+        mutateTrack(index) { it.copy(pan = p) }
         AudioEngine.setTrackPan(index, p)
-        if (persistNow) persist()
     }
 
-    fun toggleMute(index: Int) {
-        val track = project?.tracks?.getOrNull(index) ?: return
-        val next = !track.muted
-        updateTrack(index) { it.copy(muted = next) }
-        AudioEngine.setTrackMuted(index, next)
-        persist()
-    }
-
-    fun toggleSolo(index: Int) {
-        val track = project?.tracks?.getOrNull(index) ?: return
-        val next = !track.solo
-        updateTrack(index) { it.copy(solo = next) }
-        AudioEngine.setTrackSolo(index, next)
-        persist()
-    }
-
-    fun changeMasterVolume(value: Float, persistNow: Boolean) {
-        val current = project ?: return
+    fun changeMasterVolume(value: Float) {
         val v = value.coerceIn(0f, 1f)
-        project = current.copy(masterVolume = v)
+        val current = project ?: return
+        project = store.saveProject(current.copy(masterVolume = v))
         AudioEngine.setMasterGain(v)
-        if (persistNow) persist()
     }
 
     fun changeEq(index: Int, low: Float, mid: Float, high: Float) {
-        val l = low.coerceIn(-12f, 12f)
-        val m = mid.coerceIn(-12f, 12f)
-        val h = high.coerceIn(-12f, 12f)
-        updateTrack(index) { it.copy(eqLowDb = l, eqMidDb = m, eqHighDb = h) }
-        AudioEngine.setTrackEq(index, l, m, h)
+        mutateTrack(index) { it.copy(eqLowDb = low, eqMidDb = mid, eqHighDb = high) }
+        AudioEngine.setTrackEq(index, low, mid, high)
     }
 
-    fun startExport() {
-        if (exporting || recording) return
+    fun toggleMute(index: Int) {
         val current = project ?: return
-        if (current.totalDurationMs() <= 0L) {
-            status = "Nothing to export yet."
+        val track = current.tracks.getOrNull(index) ?: return
+        val next = !track.muted
+        commit(
+            current.copy(
+                tracks = current.tracks.map { if (it.id == track.id) it.copy(muted = next) else it },
+            ),
+        )
+        AudioEngine.setTrackMuted(index, next)
+    }
+
+    fun toggleSolo(index: Int) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        val next = !track.solo
+        commit(
+            current.copy(
+                tracks = current.tracks.map { if (it.id == track.id) it.copy(solo = next) else it },
+            ),
+        )
+        AudioEngine.setTrackSolo(index, next)
+    }
+
+    // --- Project level edits ---
+
+    fun renameProject(newName: String) {
+        val current = project ?: return
+        val trimmed = newName.trim().ifEmpty { current.name }.take(48)
+        if (trimmed == current.name) return
+        commit(current.copy(name = trimmed))
+    }
+
+    fun setBpm(value: Int) {
+        val current = project ?: return
+        val clamped = value.coerceIn(40, 240)
+        if (clamped == current.bpm) return
+        commit(current.copy(bpm = clamped))
+    }
+
+    fun setSnap(enabled: Boolean) {
+        val current = project ?: return
+        if (current.snapEnabled == enabled) return
+        commit(current.copy(snapEnabled = enabled))
+    }
+
+    fun setMetronomeEnabled(enabled: Boolean) {
+        val current = project ?: return
+        if (current.metronomeEnabled == enabled) return
+        commit(current.copy(metronomeEnabled = enabled))
+    }
+
+    // --- Track edits ---
+
+    fun renameTrack(index: Int, newName: String) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        val trimmed = newName.trim().ifEmpty { track.name }.take(32)
+        if (trimmed == track.name) return
+        commit(current.copy(tracks = current.tracks.map { if (it.id == track.id) it.copy(name = trimmed) else it }))
+    }
+
+    fun recolorTrack(index: Int, colorIndex: Int) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        if (track.colorIndex == colorIndex) return
+        commit(
+            current.copy(
+                tracks = current.tracks.map { if (it.id == track.id) it.copy(colorIndex = colorIndex) else it },
+            ),
+        )
+    }
+
+    fun duplicateTrack(index: Int) {
+        if (recording) {
+            status = "Stop recording before changing tracks."
             return
         }
-        exporting = true
-        status = "Rendering mixdown…"
-        scope.launch {
-            val (result, error) = withContext(Dispatchers.IO) {
-                exportProject(context, store, current)
-            }
-            exporting = false
-            if (result != null) {
-                exportResult = result
-                status = null
-            } else {
-                status = error ?: "Export failed."
+        val current = project ?: return
+        if (current.tracks.size >= MAX_TRACKS) {
+            status = "All 8 tracks are in use. Delete a track to duplicate another."
+            return
+        }
+        val track = current.tracks.getOrNull(index) ?: return
+        val copiedClips = track.clips.map { it.copy(id = UUID.randomUUID().toString()) }
+        val usedNames = current.tracks.map { it.name.trim().lowercase() }.toSet()
+        val base = (track.name.trim().ifEmpty { "Track" } + " copy").take(24)
+        var name = base
+        var n = 2
+        while (name.lowercase() in usedNames && n < 100) {
+            name = (base.take(22) + " " + n)
+            n++
+        }
+        val copy = track.copy(id = UUID.randomUUID().toString(), name = name, clips = copiedClips)
+        val list = current.tracks.toMutableList().apply { add(index + 1, copy) }
+        selectedClip = null
+        trackSheetIndex = null
+        commit(current.copy(tracks = list))
+        status = "Duplicated track — clips share the same audio file."
+    }
+
+    fun moveTrack(index: Int, delta: Int) {
+        if (recording) {
+            status = "Stop recording before changing tracks."
+            return
+        }
+        val current = project ?: return
+        val target = index + delta
+        if (index !in current.tracks.indices || target !in current.tracks.indices) return
+        val list = current.tracks.toMutableList()
+        val item = list.removeAt(index)
+        list.add(target, item)
+        selectedClip = selectedClip?.let { ref ->
+            when (ref.trackIndex) {
+                index -> ref.copy(trackIndex = target)
+                target -> ref.copy(trackIndex = index)
+                else -> ref
             }
         }
+        trackSheetIndex = null
+        commit(current.copy(tracks = list))
+    }
+
+    fun deleteTrack(index: Int) {
+        if (recording) {
+            status = "Stop recording before deleting a track."
+            return
+        }
+        val current = project ?: return
+        if (index !in current.tracks.indices) return
+        val list = current.tracks.toMutableList().also { it.removeAt(index) }
+        selectedClip = selectedClip?.let { ref ->
+            when {
+                ref.trackIndex == index -> null
+                ref.trackIndex > index -> ref.copy(trackIndex = ref.trackIndex - 1)
+                else -> ref
+            }
+        }
+        trackSheetIndex = null
+        commit(current.copy(tracks = list))
+        status = "Track deleted — Undo brings it back until you close the project."
+    }
+
+    // --- Clip edits ---
+
+    fun replaceTrackClips(trackIndex: Int, clips: List<Clip>) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(trackIndex) ?: return
+        commit(
+            current.copy(
+                tracks = current.tracks.map { if (it.id == track.id) it.copy(clips = clips) else it },
+            ),
+        )
+    }
+
+    fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.clips.none { it.id == ref.clipId }) return
+        val clips = track.clips.map { clip ->
+            if (clip.id != ref.clipId) {
+                clip
+            } else {
+                val offset = sourceOffsetMs.coerceIn(0L, (clip.sourceLengthMs() - 1L).coerceAtLeast(0L))
+                val maxDuration = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+                clip.copy(
+                    startMs = startMs.coerceAtLeast(0L),
+                    durationMs = durationMs.coerceIn(1L, maxDuration),
+                    sourceOffsetMs = offset,
+                    sourceDurationMs = clip.sourceLengthMs(),
+                )
+            }
+        }
+        replaceTrackClips(ref.trackIndex, clips)
+    }
+
+    fun splitClip(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val cut = playheadMs
+        if (cut <= clip.startMs + MIN_SPLIT_MS || cut >= clip.startMs + clip.durationMs - MIN_SPLIT_MS) {
+            status = "Move the playhead inside the clip to split it."
+            return
+        }
+        val leftDuration = cut - clip.startMs
+        val offset = clip.safeSourceOffsetMs()
+        val sourceLen = clip.sourceLengthMs()
+        val left = clip.copy(
+            durationMs = leftDuration,
+            sourceOffsetMs = offset,
+            sourceDurationMs = sourceLen,
+        )
+        val right = clip.copy(
+            id = UUID.randomUUID().toString(),
+            startMs = cut,
+            durationMs = clip.durationMs - leftDuration,
+            sourceOffsetMs = offset + leftDuration,
+            sourceDurationMs = sourceLen,
+        )
+        val clips = track.clips.map { if (it.id == clip.id) left else it } + right
+        selectedClip = ClipRef(ref.trackIndex, right.id)
+        replaceTrackClips(ref.trackIndex, clips)
+        status = "Clip split at the playhead."
+    }
+
+    fun loopClip(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val copy = clip.copy(
+            id = UUID.randomUUID().toString(),
+            startMs = clip.startMs + clip.durationMs,
+        )
+        selectedClip = ClipRef(ref.trackIndex, copy.id)
+        replaceTrackClips(ref.trackIndex, track.clips + copy)
+    }
+
+    fun deleteClip(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.clips.none { it.id == ref.clipId }) return
+        if (selectedClip == ref) selectedClip = null
+        replaceTrackClips(ref.trackIndex, track.clips.filterNot { it.id == ref.clipId })
+        status = "Clip removed — Undo brings it back."
+    }
+
+    // --- Transport / recording ---
+
+    fun seekTo(ms: Long) {
+        val target = ms.coerceAtLeast(0L)
+        playheadMs = target
+        AudioEngine.seek(target)
     }
 
     fun finishRecording() {
-        if (!recording && activeClipId == null) {
-            return
-        }
+        val current = project
         val clipId = activeClipId
+        val startMs = recordStartMs
+        AudioEngine.pause()
         val durationMs = AudioEngine.stopRecording()
-        recording = false
         activeClipId = null
-        elapsedMs = 0L
-        if (clipId == null) {
+        recording = false
+        playing = false
+        if (current == null) return
+        AudioEngine.setLoop(loopEnabled, current.totalDurationMs())
+        AudioEngine.seek(startMs)
+        playheadMs = startMs
+        if (clipId == null) return
+        if (durationMs < 120L) {
+            store.clipFile(current, Clip(id = clipId, file = "clips/$clipId.wav", durationMs = 0L)).delete()
+            status = "Recording was too short — hold Record and play for longer."
             return
         }
-        val file = store.newClipFile(projectId, clipId)
-        if (durationMs <= 0L) {
-            file.delete()
-            status = "Nothing was recorded."
-            return
-        }
-        val updated = store.addTrackWithClip(
-            projectId,
-            Clip(
-                id = clipId,
-                file = "clips/$clipId.wav",
-                startMs = recordStartMs,
-                durationMs = durationMs,
-            ),
+        val clip = Clip(
+            id = UUID.randomUUID().toString(),
+            file = "clips/$clipId.wav",
+            startMs = startMs,
+            durationMs = durationMs,
+            sourceOffsetMs = 0L,
+            sourceDurationMs = durationMs,
         )
-        if (updated == null) {
-            file.delete()
-            status = "Could not save the take."
-        } else {
-            project = updated
-            status = "Recorded ${formatDuration(durationMs)} on a new track."
+        val colorIndex = (0 until TrackColors.size).firstOrNull { c ->
+            current.tracks.none { it.colorIndex == c }
+        } ?: (current.tracks.size % TrackColors.size)
+        val newTrack = Track(
+            id = UUID.randomUUID().toString(),
+            name = nextTrackName(current.tracks, "Recording"),
+            colorIndex = colorIndex,
+            clips = listOf(clip),
+        )
+        val updated = store.addTrack(current.id, newTrack) ?: run {
+            status = "Could not save the recording."
+            return
         }
+        pushHistory(current)
+        project = updated
+        val newIndex = updated.tracks.indexOfFirst { it.id == newTrack.id }
+        selectedClip = if (newIndex >= 0) ClipRef(newIndex, clip.id) else null
+        status = "Recorded ${formatTimer(durationMs)} on a new track."
     }
 
     fun beginRecording() {
-        if (recording) {
+        val current = project ?: return
+        if (recording || exporting) return
+        if (!engineReady) {
+            status = "Audio engine is not ready yet."
             return
         }
-        if ((project?.tracks?.size ?: 0) >= MAX_TRACKS) {
-            status = "8-track limit reached."
+        if (current.tracks.size >= MAX_TRACKS) {
+            status = "All 8 tracks are in use. Delete a track to record another."
             return
-        }
-        if (playing) {
-            AudioEngine.pause()
-            playing = false
-            playheadMs = AudioEngine.getPositionMs().coerceAtLeast(0L)
         }
         val clipId = UUID.randomUUID().toString()
-        val startMs = playheadMs.coerceAtLeast(0L)
-        val file = store.newClipFile(projectId, clipId)
-        if (AudioEngine.startRecording(file.absolutePath)) {
-            activeClipId = clipId
-            recordStartMs = startMs
-            elapsedMs = 0L
-            recording = true
-            playheadMs = startMs
-            status = null
-        } else {
-            file.delete()
-            status = "Could not start recording."
+        val file = store.newClipFile(current.id, clipId)
+        if (!AudioEngine.startRecording(file.absolutePath)) {
+            status = "Could not start the recorder. Check microphone permission."
+            return
         }
+        val startMs = playheadMs.coerceAtLeast(0L)
+        activeClipId = clipId
+        recordStartMs = startMs
+        recording = true
+        playheadMs = startMs
+        selectedClip = null
+        // Roll the existing tracks (and click) under the new recording.
+        AudioEngine.setLoop(true, RECORDING_ROLL_MS)
+        AudioEngine.seek(startMs)
+        AudioEngine.play()
+        playing = true
+        status = "Recording — wear headphones so the mic doesn't pick up playback."
     }
+
+    val recordingState = rememberUpdatedState(recording)
+    val activeClipState = rememberUpdatedState(activeClipId != null)
+    val durationState = rememberUpdatedState(project?.totalDurationMs() ?: 0L)
+    val playingState = rememberUpdatedState(playing)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -261,11 +512,12 @@ fun EditorScreen(
         if (granted) {
             beginRecording()
         } else {
-            status = "Microphone permission is required to record."
+            status = "Microphone permission is needed to record. You can still import WAV files."
         }
     }
 
     fun toggleRecord() {
+        if (exporting) return
         if (recording) {
             finishRecording()
         } else if (ContextCompat.checkSelfPermission(
@@ -279,35 +531,66 @@ fun EditorScreen(
         }
     }
 
-    fun seekTo(ms: Long) {
-        if (recording) return
-        val target = ms.coerceAtLeast(0L)
-        AudioEngine.seek(target)
-        playheadMs = target
-    }
-
     fun togglePlay() {
-        if (recording) return
-        if (playing) {
-            AudioEngine.pause()
-            playing = false
-            playheadMs = AudioEngine.getPositionMs().coerceAtLeast(0L)
-            return
-        }
+        if (exporting || recording) return
         val current = project ?: return
         val duration = current.totalDurationMs()
-        if (duration <= 0L) {
-            status = "Add audio or record first."
+        if (playing) {
+            AudioEngine.pause()
+            AudioEngine.setLoop(loopEnabled, duration)
+            playheadMs = AudioEngine.getPositionMs().coerceAtLeast(0L)
+            playing = false
             return
         }
-        if (!loopEnabled && playheadMs >= duration) {
-            AudioEngine.seek(0L)
-            playheadMs = 0L
+        if (duration <= 0L && !current.metronomeEnabled) {
+            status = "Record or import a clip first, or turn on the Click to practise with the metronome."
+            return
+        }
+        var start = playheadMs.coerceAtLeast(0L)
+        if (duration > 0L && start >= duration) start = 0L
+        AudioEngine.setLoop(loopEnabled, duration)
+        if (start != playheadMs) {
+            AudioEngine.seek(start)
+            playheadMs = start
         }
         AudioEngine.play()
         playing = true
-        playStartedAt = SystemClock.elapsedRealtime()
-        status = null
+    }
+
+    fun startExport() {
+        val current = project ?: return
+        if (exporting) return
+        if (recording) {
+            status = "Stop recording before exporting."
+            return
+        }
+        if (current.totalDurationMs() <= 0L) {
+            status = "Add a clip before exporting a mixdown."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        exporting = true
+        status = "Exporting mixdown…"
+        scope.launch {
+            val (result, error) = withContext(Dispatchers.IO) { exportProject(context, store, current) }
+            exporting = false
+            if (result != null) {
+                exportResult = result
+                status = "Mixdown saved to exports/."
+            } else {
+                status = error ?: "Export failed."
+            }
+        }
+    }
+
+    fun leaveEditor() {
+        if (recording || activeClipId != null) finishRecording()
+        AudioEngine.pause()
+        playing = false
+        onBack()
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -315,345 +598,750 @@ fun EditorScreen(
     ) { uri ->
         if (uri != null) {
             val current = project
-            if (current == null) {
-                status = "Project not found."
-            } else if (current.tracks.size >= MAX_TRACKS) {
-                status = "8-track limit reached."
-            } else {
-                val clipId = UUID.randomUUID().toString()
-                val startMs = playheadMs.coerceAtLeast(0L)
-                scope.launch {
-                    val (updated, error) = withContext(Dispatchers.IO) {
-                        importWav(context, store, projectId, uri, clipId, startMs)
+            when {
+                recording -> status = "Stop recording before importing."
+                current == null -> status = "Project is no longer available."
+                current.tracks.size >= MAX_TRACKS -> status = "All 8 tracks are in use. Delete a track to import another."
+                else -> {
+                    val clipId = UUID.randomUUID().toString()
+                    val startMs = if (current.snapEnabled) {
+                        snapToBeat(playheadMs.coerceAtLeast(0L), current.bpm)
+                    } else {
+                        playheadMs.coerceAtLeast(0L)
                     }
-                    if (updated != null) {
-                        project = updated
+                    scope.launch {
+                        val (updated, error) = withContext(Dispatchers.IO) {
+                            importWav(context, store, current.id, uri, clipId, startMs)
+                        }
+                        if (updated != null) {
+                            val before = project
+                            if (before != null && before.id == current.id) pushHistory(before)
+                            project = updated
+                            val newIndex = updated.tracks.indexOfFirst { t -> t.clips.any { it.id == clipId } }
+                            selectedClip = if (newIndex >= 0) ClipRef(newIndex, clipId) else null
+                            val length = updated.tracks.getOrNull(newIndex)?.clips?.firstOrNull { it.id == clipId }?.durationMs ?: 0L
+                            status = "Imported ${formatTimer(length)} clip at the playhead."
+                        } else {
+                            status = error ?: "Could not import the file."
+                        }
                     }
-                    status = error ?: "Audio added on a new track."
                 }
             }
         }
     }
 
-    // Engine session + lifecycle. Leaving the app (home, screen off) finalises
-    // any take and pauses playback; leaving the editor shuts the engine down.
-    val lifecycleOwner = LocalLifecycleOwner.current
+    // --- Undo / redo ---
+
+    fun restoreEngine(target: Project) {
+        if (!engineReady) return
+        AudioEngine.setTimeline(buildTimelineDescriptor(target, store))
+        AudioEngine.setMasterGain(target.masterVolume)
+        target.tracks.forEachIndexed { index, track ->
+            AudioEngine.setTrackGain(index, track.volume)
+            AudioEngine.setTrackPan(index, track.pan)
+            AudioEngine.setTrackMuted(index, track.muted)
+            AudioEngine.setTrackSolo(index, track.solo)
+            AudioEngine.setTrackEq(index, track.eqLowDb, track.eqMidDb, track.eqHighDb)
+        }
+        AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
+        AudioEngine.setLoop(loopEnabled, target.totalDurationMs())
+    }
+
+    fun undo() {
+        val prev = project ?: return
+        if (undoStack.isEmpty() || recording) return
+        val target = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(prev)
+        project = store.saveProject(target)
+        selectedClip = selectedClip?.let { ref ->
+            val track = target.tracks.getOrNull(ref.trackIndex)
+            if (track?.clips?.any { it.id == ref.clipId } == true) ref else null
+        }
+        AudioEngine.pause()
+        playing = false
+        restoreEngine(target)
+    }
+
+    fun redo() {
+        val prev = project ?: return
+        if (redoStack.isEmpty() || recording) return
+        val target = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(prev)
+        while (undoStack.size > MAX_UNDO) undoStack.removeAt(0)
+        project = store.saveProject(target)
+        selectedClip = selectedClip?.let { ref ->
+            val track = target.tracks.getOrNull(ref.trackIndex)
+            if (track?.clips?.any { it.id == ref.clipId } == true) ref else null
+        }
+        AudioEngine.pause()
+        playing = false
+        restoreEngine(target)
+    }
+
     DisposableEffect(projectId) {
         engineReady = AudioEngine.start()
         if (!engineReady) {
-            status = "Audio engine could not start."
+            status = "Audio could not start on this device. Editing still works; playback is unavailable."
         }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                if (recording || activeClipId != null) {
-                    finishRecording()
-                }
-                if (playing) {
-                    AudioEngine.pause()
-                    playing = false
-                }
+                if (recordingState.value || activeClipState.value) finishRecording()
+                AudioEngine.pause()
+                playing = false
+                status = "Paused when the app went to the background."
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            if (recording || activeClipId != null) {
-                finishRecording()
-            }
-            AudioEngine.pause()
+            if (recordingState.value || activeClipState.value) finishRecording()
             AudioEngine.stop()
         }
     }
 
-    // Structural signature: the native timeline is only rebuilt when tracks or
-    // clips change. Mixer moves never trigger a rebuild; they are live commands.
-    val structureKey = project?.let { p ->
-        p.tracks.joinToString("|") { track ->
-            track.id + ":" + track.clips.joinToString(",") { clip ->
-                clip.id + "@" + clip.startMs + "=" + clip.file
+    val current = project
+    if (current == null) {
+        StudioTheme {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(StudioSurface)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            ) {
+                StudioIconButton(
+                    kind = StudioIconKind.Back,
+                    contentDescription = "Back to projects",
+                    onClick = onBack,
+                    modifier = Modifier.padding(8.dp),
+                )
+                Text(
+                    text = "Project not found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = StudioTextSecondary,
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
         }
-    } ?: ""
+        return
+    }
+
+    val selectedRef = selectedClip
+    val selectedInfo = selectedRef?.let { ref ->
+        current.tracks.getOrNull(ref.trackIndex)
+            ?.clips
+            ?.firstOrNull { it.id == ref.clipId }
+            ?.let { ref to it }
+    }
+    val structureKey = projectStructureKey(current)
+    val bpmNow = current.bpm
+    val metronomeNow = current.metronomeEnabled
+    val loopEndMs = current.totalDurationMs()
 
     LaunchedEffect(engineReady) {
-        if (engineReady) {
-            AudioEngine.seek(playheadMs.coerceAtLeast(0L))
-        }
+        if (engineReady) AudioEngine.seek(playheadMs)
     }
 
     LaunchedEffect(structureKey, engineReady) {
-        val current = project
-        if (engineReady && current != null) {
-            AudioEngine.setTimeline(buildTimelineDescriptor(current, store))
-        }
+        if (engineReady) AudioEngine.setTimeline(buildTimelineDescriptor(current, store))
     }
 
-    val loopEndMs = project?.totalDurationMs() ?: 0L
-    LaunchedEffect(loopEnabled, loopEndMs, engineReady) {
-        if (engineReady) {
-            AudioEngine.setLoop(loopEnabled, loopEndMs)
-        }
+    LaunchedEffect(engineReady, bpmNow, metronomeNow) {
+        if (engineReady) AudioEngine.setMetronome(metronomeNow, bpmNow, 4)
     }
 
-    // UI-only timer while recording; persisted duration comes from the WAV writer.
-    LaunchedEffect(recording) {
-        if (recording) {
-            val startedAt = SystemClock.elapsedRealtime()
-            while (true) {
-                elapsedMs = SystemClock.elapsedRealtime() - startedAt
-                delay(50L)
-            }
-        }
+    LaunchedEffect(loopEnabled, loopEndMs, engineReady, recording) {
+        if (engineReady && !recording) AudioEngine.setLoop(loopEnabled, loopEndMs)
     }
 
-    // Playhead polling: the engine reports the heard position, so the line on
-    // screen tracks the audio without accumulating drift.
-    LaunchedEffect(projectId, recording, engineReady) {
+    LaunchedEffect(current.id, recording, engineReady) {
         if (!engineReady) return@LaunchedEffect
         while (true) {
-            if (!recording) {
-                if (playing && !AudioEngine.isPlaying() &&
-                    SystemClock.elapsedRealtime() - playStartedAt > 400L
-                ) {
+            if (recording) {
+                val pos = AudioEngine.getPositionMs()
+                playheadMs = pos.coerceAtLeast(recordStartMs)
+            } else if (playingState.value) {
+                val pos = AudioEngine.getPositionMs()
+                playheadMs = pos.coerceAtLeast(0L)
+                val duration = durationState.value
+                if (!AudioEngine.isPlaying() && pos >= duration - 400L) {
+                    AudioEngine.pause()
                     playing = false
+                    playheadMs = duration.coerceAtLeast(0L)
+                    status = "Reached the end of the project."
                 }
-                playheadMs = AudioEngine.getPositionMs().coerceAtLeast(0L)
+            } else {
+                val pos = AudioEngine.getPositionMs()
+                if (pos != playheadMs) playheadMs = pos
             }
             delay(50L)
         }
+    }
+
+    LaunchedEffect(status) {
+        val message = status ?: return@LaunchedEffect
+        delay(4500L)
+        if (status == message) status = null
     }
 
     StudioTheme {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(StudioSurface)
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            val current = project
-            if (current == null) {
-                Column(
+            Column(modifier = Modifier.fillMaxSize()) {
+                // --- Top bar: back, project name, undo/redo, overflow menu ---
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StudioIconButton(
+                        kind = StudioIconKind.Back,
+                        contentDescription = "Back to projects",
+                        onClick = { leaveEditor() },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(enabled = !recording) { renameProjectOpen = true }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = current.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = StudioTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (recording) "Recording…" else "Saved automatically · tap to rename",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (recording) Accent else StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                    StudioIconButton(
+                        kind = StudioIconKind.Undo,
+                        contentDescription = "Undo",
+                        onClick = { undo() },
+                        enabled = undoStack.isNotEmpty() && !recording,
+                    )
+                    StudioIconButton(
+                        kind = StudioIconKind.Redo,
+                        contentDescription = "Redo",
+                        onClick = { redo() },
+                        enabled = redoStack.isNotEmpty() && !recording,
+                    )
+                    Box {
+                        StudioIconButton(
+                            kind = StudioIconKind.More,
+                            contentDescription = "Project menu",
+                            onClick = { menuOpen = true },
+                        )
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = StudioSurfaceElevated,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Export mixdown", color = StudioTextPrimary) },
+                                onClick = { menuOpen = false; startExport() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add track", color = StudioTextPrimary) },
+                                enabled = current.tracks.size < MAX_TRACKS && !recording,
+                                onClick = { menuOpen = false; newTrackOpen = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Project settings", color = StudioTextPrimary) },
+                                onClick = { menuOpen = false; settingsOpen = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename project", color = StudioTextPrimary) },
+                                enabled = !recording,
+                                onClick = { menuOpen = false; renameProjectOpen = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Help & tips", color = StudioTextPrimary) },
+                                onClick = { menuOpen = false; helpOpen = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Close project", color = StudioTextPrimary) },
+                                onClick = { menuOpen = false; leaveEditor() },
+                            )
+                        }
+                    }
+                }
+
+                // --- Info strip: position, snap, tempo, zoom ---
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(StudioSurfaceElevated)
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Project not found",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = formatPosition(playheadMs, bpmNow),
+                        style = MaterialTheme.typography.labelMedium,
                         color = StudioTextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(16.dp))
-                    PillButton(text = "Back to projects", onClick = onBack)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        StudioChip(
+                            text = "Snap",
+                            onClick = { setSnap(!current.snapEnabled) },
+                            active = current.snapEnabled,
+                            contentDescription = if (current.snapEnabled) "Snap to beat on" else "Snap to beat off",
+                        )
+                        StudioChip(
+                            text = "$bpmNow BPM",
+                            onClick = { settingsOpen = true },
+                            contentDescription = "Tempo and metronome settings",
+                        )
+                        StudioChip(
+                            text = "−",
+                            onClick = { dpPerSecond = (dpPerSecond * 0.8f).coerceIn(12f, 240f) },
+                            modifier = Modifier.width(36.dp),
+                            contentDescription = "Zoom out",
+                        )
+                        StudioChip(
+                            text = "+",
+                            onClick = { dpPerSecond = (dpPerSecond * 1.25f).coerceIn(12f, 240f) },
+                            modifier = Modifier.width(36.dp),
+                            contentDescription = "Zoom in",
+                        )
+                        StudioChip(
+                            text = "Fit",
+                            onClick = {
+                                if (timelineWidthPx > 0) {
+                                    val headerPx = with(density) { 72.dp.toPx() }
+                                    val usable = (timelineWidthPx - headerPx).coerceAtLeast(1f)
+                                    val seconds = maxOf(20f, loopEndMs / 1000f + 4f)
+                                    val fitDp = usable / density.density / seconds
+                                    dpPerSecond = fitDp.coerceIn(12f, 240f)
+                                }
+                            },
+                            contentDescription = "Fit project to width",
+                        )
+                    }
                 }
-            } else {
-                val tracks = current.tracks
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Transport bar: fixed at the top.
+
+                status?.let { message ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .background(StudioSurfaceElevated)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
-                        TextButton(
-                            onClick = {
-                                if (recording || activeClipId != null) {
-                                    finishRecording()
-                                }
-                                AudioEngine.pause()
-                                playing = false
-                                onBack()
-                            },
-                        ) {
-                            Text(
-                                text = "Back",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = StudioTextPrimary,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = current.name,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = formatTimer(if (recording) elapsedMs else playheadMs),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = StudioTextPrimary,
-                                )
-                                if (recording) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "REC",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Accent,
-                                    )
-                                }
-                            }
-                        }
-                        PillButton(
-                            text = if (playing) "Pause" else "Play",
-                            onClick = { togglePlay() },
-                            modifier = Modifier.height(48.dp),
-                            enabled = !recording,
-                            icon = { TransportGlyph(playing = playing) },
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        PillButton(
-                            text = if (recording) "Stop" else "Rec",
-                            onClick = { toggleRecord() },
-                            modifier = Modifier.height(48.dp),
-                            containerColor = if (recording) StudioTextPrimary else Accent,
-                            contentColor = if (recording) StudioSurface else CardSurface,
-                            icon = { RecordGlyph(recording = recording) },
-                        )
-                    }
-
-                    status?.let { message ->
                         Text(
                             text = message,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StudioTextPrimary,
+                        )
+                    }
+                }
+
+                // --- Arrangement timeline ---
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onSizeChanged { timelineWidthPx = it.width },
+                ) {
+                    TimelineView(
+                        tracks = current.tracks,
+                        bpm = bpmNow,
+                        durationMs = loopEndMs,
+                        playheadMs = playheadMs,
+                        dpPerSecond = dpPerSecond,
+                        selectedClip = selectedInfo?.first,
+                        recording = recording,
+                        recordStartMs = recordStartMs,
+                        snapEnabled = current.snapEnabled,
+                        following = playing || recording,
+                        clipFile = { clip -> store.clipFile(current, clip) },
+                        onZoom = { dpPerSecond = it.coerceIn(12f, 240f) },
+                        onSeek = { ms -> seekTo(ms) },
+                        onSelectClip = { ref -> selectedClip = ref },
+                        onToggleMute = { index -> toggleMute(index) },
+                        onToggleSolo = { index -> toggleSolo(index) },
+                        onOpenTrack = { index -> trackSheetIndex = index },
+                        onAddTrack = { newTrackOpen = true },
+                        onClipEdited = { ref, startMs, durationMs, sourceOffsetMs ->
+                            editClip(ref, startMs, durationMs, sourceOffsetMs)
+                        },
+                        onEmptyRecord = { toggleRecord() },
+                        onEmptyImport = { importLauncher.launch(arrayOf("audio/*")) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // --- Selected clip action bar ---
+                if (selectedInfo != null) {
+                    val clip = selectedInfo.second
+                    val canSplit = !recording && playheadMs > clip.startMs + MIN_SPLIT_MS &&
+                        playheadMs < clip.startMs + clip.durationMs - MIN_SPLIT_MS
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(StudioSurfaceElevated)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "Drag clip to move · drag the white edge grips to trim",
+                            style = MaterialTheme.typography.labelSmall,
                             color = StudioTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                         )
-                    }
-
-                    TimelineView(
-                        tracks = tracks,
-                        durationMs = current.totalDurationMs(),
-                        playheadMs = if (recording) recordStartMs else playheadMs,
-                        dpPerSecond = dpPerSecond,
-                        onZoom = { dpPerSecond = it },
-                        onSeek = { seekTo(it) },
-                        onToggleMute = { toggleMute(it) },
-                        onToggleSolo = { toggleSolo(it) },
-                        clipFile = { clip -> store.clipFile(current, clip) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    )
-
-                    // Bottom toolbar: import, loop, mixer, offline export.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PillButton(
-                            text = "Import",
-                            onClick = {
-                                val latest = project
-                                if (recording) {
-                                    status = "Stop recording first."
-                                } else if ((latest?.tracks?.size ?: 0) >= MAX_TRACKS) {
-                                    status = "8-track limit reached."
-                                } else {
-                                    importLauncher.launch(arrayOf("audio/*"))
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !recording,
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = StudioTextPrimary,
-                        )
-                        PillButton(
-                            text = "Loop",
-                            onClick = { loopEnabled = !loopEnabled },
-                            modifier = Modifier.weight(1f),
-                            containerColor = if (loopEnabled) StudioTextPrimary else StudioSurfaceElevated,
-                            contentColor = if (loopEnabled) StudioSurface else StudioTextPrimary,
-                        )
-                        PillButton(
-                            text = "Mixer",
-                            onClick = { mixerOpen = true },
-                            modifier = Modifier.weight(1f),
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = StudioTextPrimary,
-                        )
-                        PillButton(
-                            text = if (exporting) "…" else "Export",
-                            onClick = { startExport() },
-                            modifier = Modifier.weight(1f),
-                            enabled = !recording && !exporting,
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = StudioTextPrimary,
-                        )
-                    }
-                }
-
-                if (mixerOpen) {
-                    MixerSheet(
-                        tracks = tracks,
-                        masterVolume = current.masterVolume,
-                        onMasterVolumeChange = { value -> changeMasterVolume(value, false) },
-                        onMasterVolumeFinished = { persist() },
-                        onVolumeChange = { index, value -> changeVolume(index, value, false) },
-                        onVolumeChangeFinished = { persist() },
-                        onPanChange = { index, value -> changePan(index, value, false) },
-                        onPanChangeFinished = { persist() },
-                        onToggleMute = { toggleMute(it) },
-                        onToggleSolo = { toggleSolo(it) },
-                        onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
-                        onEqFinished = { persist() },
-                        onDismiss = { mixerOpen = false },
-                    )
-                }
-
-                val result = exportResult
-                if (result != null) {
-                    AlertDialog(
-                        onDismissRequest = { exportResult = null },
-                        containerColor = StudioSurfaceElevated,
-                        titleContentColor = StudioTextPrimary,
-                        textContentColor = StudioTextPrimary,
-                        title = {
-                            Text(
-                                text = "Mixdown ready",
-                                style = MaterialTheme.typography.titleMedium,
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StudioActionChip(
+                                text = "Split",
+                                icon = StudioIconKind.Scissors,
+                                enabled = canSplit,
+                                onClick = { splitClip(selectedInfo.first) },
                             )
+                            StudioActionChip(
+                                text = "Loop",
+                                icon = StudioIconKind.Copy,
+                                enabled = !recording,
+                                onClick = { loopClip(selectedInfo.first) },
+                            )
+                            StudioActionChip(
+                                text = "Delete",
+                                icon = StudioIconKind.Trash,
+                                enabled = !recording,
+                                onClick = { deleteClip(selectedInfo.first) },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            StudioActionChip(
+                                text = "Done",
+                                icon = StudioIconKind.Close,
+                                onClick = { selectedClip = null },
+                            )
+                        }
+                    }
+                }
+
+                // --- Bottom transport ---
+                TransportBar(
+                    playing = playing,
+                    recording = recording,
+                    loopEnabled = loopEnabled,
+                    metronomeEnabled = metronomeNow,
+                    exporting = exporting,
+                    onRewind = { seekTo(0L) },
+                    onPlayPause = { togglePlay() },
+                    onRecord = { toggleRecord() },
+                    onLoop = {
+                        loopEnabled = !loopEnabled
+                        status = if (loopEnabled) "Loop on — playback repeats the project." else "Loop off."
+                    },
+                    onMetronome = { setMetronomeEnabled(!metronomeNow) },
+                    onMixer = { if (!exporting) mixerOpen = true },
+                )
+            }
+
+            // --- Sheets and dialogs ---
+            if (newTrackOpen) {
+                NewTrackSheet(
+                    trackCount = current.tracks.size,
+                    onRecord = {
+                        newTrackOpen = false
+                        toggleRecord()
+                    },
+                    onImport = {
+                        newTrackOpen = false
+                        importLauncher.launch(arrayOf("audio/*"))
+                    },
+                    onDismiss = { newTrackOpen = false },
+                )
+            }
+
+            val sheetIndex = trackSheetIndex
+            if (sheetIndex != null) {
+                val track = current.tracks.getOrNull(sheetIndex)
+                if (track != null) {
+                    TrackOptionsSheet(
+                        index = sheetIndex,
+                        track = track,
+                        trackCount = current.tracks.size,
+                        onRename = { name ->
+                            renameTrack(sheetIndex, name)
+                            trackSheetIndex = null
                         },
-                        text = {
-                            Column {
-                                Text(
-                                    text = result.file.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = StudioTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "WAV · 48 kHz · 16-bit stereo · " +
-                                        formatDuration(result.durationMs) + " · " +
-                                        formatFileSize(result.file.length()),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StudioTextSecondary,
-                                )
-                            }
+                        onColor = { colorIndex ->
+                            recolorTrack(sheetIndex, colorIndex)
+                            trackSheetIndex = null
                         },
-                        confirmButton = {
-                            TextButton(onClick = { shareWav(context, result.file) }) {
-                                Text("Share", color = Accent)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { exportResult = null }) {
-                                Text("Done", color = StudioTextSecondary)
-                            }
-                        },
+                        onDuplicate = { duplicateTrack(sheetIndex) },
+                        onMoveUp = { moveTrack(sheetIndex, -1) },
+                        onMoveDown = { moveTrack(sheetIndex, 1) },
+                        onDelete = { deleteTrack(sheetIndex) },
+                        onDismiss = { trackSheetIndex = null },
                     )
                 }
             }
+
+            if (mixerOpen) {
+                MixerSheet(
+                    tracks = current.tracks,
+                    masterVolume = current.masterVolume,
+                    onMasterVolumeChange = { value -> changeMasterVolume(value) },
+                    onMasterVolumeFinished = {},
+                    onVolumeChange = { index, value -> changeVolume(index, value) },
+                    onVolumeChangeFinished = {},
+                    onPanChange = { index, value -> changePan(index, value) },
+                    onPanChangeFinished = {},
+                    onToggleMute = { index -> toggleMute(index) },
+                    onToggleSolo = { index -> toggleSolo(index) },
+                    onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
+                    onEqFinished = {},
+                    onDismiss = { mixerOpen = false },
+                )
+            }
+
+            if (settingsOpen) {
+                ProjectSettingsSheet(
+                    bpm = bpmNow,
+                    snapEnabled = current.snapEnabled,
+                    metronomeEnabled = metronomeNow,
+                    onBpmChange = { value -> setBpm(value) },
+                    onSnapChange = { enabled -> setSnap(enabled) },
+                    onMetronomeChange = { enabled -> setMetronomeEnabled(enabled) },
+                    onDismiss = { settingsOpen = false },
+                )
+            }
+
+            if (helpOpen) {
+                HelpSheet(onDismiss = { helpOpen = false })
+            }
+
+            if (renameProjectOpen) {
+                RenameDialog(
+                    title = "Rename project",
+                    initial = current.name,
+                    label = "Project name",
+                    onConfirm = { name ->
+                        renameProject(name)
+                        renameProjectOpen = false
+                    },
+                    onDismiss = { renameProjectOpen = false },
+                )
+            }
+
+            exportResult?.let { result ->
+                AlertDialog(
+                    onDismissRequest = { exportResult = null },
+                    containerColor = StudioSurfaceElevated,
+                    titleContentColor = StudioTextPrimary,
+                    textContentColor = StudioTextPrimary,
+                    title = { Text("Mixdown ready") },
+                    text = {
+                        Column {
+                            Text(
+                                text = result.file.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = StudioTextPrimary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${formatDuration(result.durationMs)} · ${formatFileSize(result.file.length())} · 48 kHz stereo WAV",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextSecondary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Saved in the exports/ folder.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextSecondary,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { shareWav(context, result.file) }) {
+                            Text("Share", color = Accent)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { exportResult = null }) {
+                            Text("Done", color = StudioTextPrimary)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+// --- Transport bar ---
+
+@Composable
+private fun TransportBar(
+    playing: Boolean,
+    recording: Boolean,
+    loopEnabled: Boolean,
+    metronomeEnabled: Boolean,
+    exporting: Boolean,
+    onRewind: () -> Unit,
+    onPlayPause: () -> Unit,
+    onRecord: () -> Unit,
+    onLoop: () -> Unit,
+    onMetronome: () -> Unit,
+    onMixer: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(76.dp)
+            .background(StudioSurfaceElevated)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TransportItem(
+            label = "Start",
+            icon = StudioIconKind.Rewind,
+            onClick = onRewind,
+            modifier = Modifier.weight(1f),
+        )
+        TransportItem(
+            label = if (playing) "Pause" else "Play",
+            icon = if (playing) StudioIconKind.Pause else StudioIconKind.Play,
+            onClick = onPlayPause,
+            modifier = Modifier.weight(1f),
+            filled = true,
+        )
+        TransportItem(
+            label = if (recording) "Stop" else "Record",
+            icon = if (recording) StudioIconKind.Stop else StudioIconKind.Record,
+            onClick = onRecord,
+            modifier = Modifier.weight(1f),
+            circleColor = if (recording) Accent else Accent.copy(alpha = 0.16f),
+            iconTint = if (recording) Color.White else Accent,
+            labelColor = if (recording) Accent else StudioTextSecondary,
+        )
+        TransportItem(
+            label = "Loop",
+            icon = StudioIconKind.Loop,
+            onClick = onLoop,
+            modifier = Modifier.weight(1f),
+            active = loopEnabled,
+        )
+        TransportItem(
+            label = "Click",
+            icon = StudioIconKind.Click,
+            onClick = onMetronome,
+            modifier = Modifier.weight(1f),
+            active = metronomeEnabled,
+        )
+        TransportItem(
+            label = "Mix",
+            icon = StudioIconKind.Mixer,
+            onClick = onMixer,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun TransportItem(
+    label: String,
+    icon: StudioIconKind,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    filled: Boolean = false,
+    circleColor: Color = Color.Transparent,
+    iconTint: Color = StudioTextPrimary,
+    labelColor: Color = StudioTextSecondary,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        filled -> StudioTextPrimary
+                        active -> Accent.copy(alpha = 0.18f)
+                        else -> circleColor
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            StudioIcon(
+                kind = icon,
+                tint = when {
+                    filled -> StudioSurface
+                    active -> Accent
+                    else -> iconTint
+                },
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) Accent else labelColor,
+            maxLines = 1,
+        )
+    }
+}
+
+// --- Helpers ---
+
+private fun formatPosition(ms: Long, bpm: Int): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val msPerBeat = 60_000.0 / bpm.coerceIn(40, 240)
+    val totalBeats = (safeMs / msPerBeat).toLong()
+    val bar = totalBeats / 4L + 1L
+    val beat = totalBeats % 4L + 1L
+    return "${formatTimer(safeMs)} · $bar.$beat"
+}
+
+private fun nextTrackName(tracks: List<Track>, base: String): String {
+    val used = tracks.map { it.name.trim().lowercase() }.toSet()
+    var n = 1
+    while ("$base $n".lowercase() in used) n++
+    return "$base $n"
+}
+
+private fun projectStructureKey(project: Project): String = buildString {
+    append(project.tracks.size)
+    project.tracks.forEach { track ->
+        append('|').append(track.id)
+        track.clips.forEach { clip ->
+            append(';').append(clip.id).append(',').append(clip.startMs).append(',')
+            append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
+            append(',').append(clip.file)
         }
     }
 }
@@ -670,6 +1358,7 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     project.tracks.forEachIndexed { index, track ->
         track.clips.forEach { clip ->
             append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
+            append(clip.durationMs).append('\t').append(clip.safeSourceOffsetMs()).append('\t')
             append(store.clipFile(project, clip).absolutePath).append('\n')
         }
     }
@@ -749,9 +1438,28 @@ private fun importWav(
         file.delete()
         return null to "Only WAV files (PCM or float) are supported."
     }
-    val updated = store.addTrackWithClip(
+    val existing = store.loadProject(projectId)
+    if (existing == null) {
+        file.delete()
+        return null to "Project not found."
+    }
+    val updated = store.addTrack(
         projectId,
-        Clip(id = clipId, file = "clips/$clipId.wav", startMs = startMs, durationMs = info.durationMs),
+        Track(
+            id = UUID.randomUUID().toString(),
+            name = nextTrackName(existing.tracks, "Imported"),
+            colorIndex = nextTrackColor(existing.tracks),
+            clips = listOf(
+                Clip(
+                    id = clipId,
+                    file = "clips/$clipId.wav",
+                    startMs = startMs,
+                    durationMs = info.durationMs,
+                    sourceOffsetMs = 0L,
+                    sourceDurationMs = info.durationMs,
+                ),
+            ),
+        ),
     )
     if (updated == null) {
         file.delete()
@@ -760,57 +1468,6 @@ private fun importWav(
     return updated to null
 }
 
-// Hand-drawn play/pause glyph: triangle while stopped, two bars while playing.
-@Composable
-private fun TransportGlyph(playing: Boolean) {
-    val color = LocalContentColor.current
-    Canvas(modifier = Modifier.size(14.dp)) {
-        if (playing) {
-            val barW = size.width * 0.26f
-            val barH = size.height * 0.78f
-            val top = (size.height - barH) / 2f
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(size.width * 0.16f, top),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(size.width * 0.58f, top),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
-        } else {
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(size.width * 0.2f, size.height * 0.12f)
-                lineTo(size.width * 0.86f, size.height * 0.5f)
-                lineTo(size.width * 0.2f, size.height * 0.88f)
-                close()
-            }
-            drawPath(path, color)
-        }
-    }
-}
-
-// Hand-drawn record glyph: filled circle while idle, rounded square while
-// recording. Inherits the button's content colour for correct contrast.
-@Composable
-private fun RecordGlyph(recording: Boolean) {
-    val color = LocalContentColor.current
-    Canvas(modifier = Modifier.size(14.dp)) {
-        if (recording) {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(size.width * 0.18f, size.height * 0.18f),
-                size = Size(size.width * 0.64f, size.height * 0.64f),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
-        } else {
-            drawCircle(
-                color = color,
-                radius = size.minDimension * 0.38f,
-            )
-        }
-    }
-}
+private fun nextTrackColor(tracks: List<Track>): Int =
+    (0 until TrackColors.size).firstOrNull { c -> tracks.none { it.colorIndex == c } }
+        ?: (tracks.size % TrackColors.size)

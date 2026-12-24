@@ -18,6 +18,9 @@ data class Project(
     val bpm: Int = 120,
     /** Linear master gain, 0..1 on the mixer master fader. */
     val masterVolume: Float = 1.0f,
+    /** UI workspace preferences kept with the project (grid snap, click track). */
+    val snapEnabled: Boolean = true,
+    val metronomeEnabled: Boolean = false,
     val tracks: List<Track> = emptyList(),
 )
 
@@ -45,7 +48,18 @@ data class Clip(
     /** Position on the project timeline in milliseconds. */
     val startMs: Long = 0L,
     val durationMs: Long,
+    /** Trim: ms into the source WAV where this clip starts playing. */
+    val sourceOffsetMs: Long = 0L,
+    /** Full length of the source WAV in ms; 0 for legacy clips (not extendable). */
+    val sourceDurationMs: Long = 0L,
 )
+
+/** Full source length of a clip; legacy clips only know offset + current duration. */
+fun Clip.sourceLengthMs(): Long =
+    if (sourceDurationMs > 0L) sourceDurationMs else sourceOffsetMs + durationMs
+
+/** Source offset actually used for playback (never negative). */
+fun Clip.safeSourceOffsetMs(): Long = sourceOffsetMs.coerceIn(0L, (sourceLengthMs() - 1L).coerceAtLeast(0L))
 
 /** End of the last clip on the timeline; 0 for an empty project. */
 fun Project.totalDurationMs(): Long =

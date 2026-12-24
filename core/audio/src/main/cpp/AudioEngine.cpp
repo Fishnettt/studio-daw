@@ -116,6 +116,49 @@ void configureBiquad(Biquad& q, FilterKind kind, float f0, float qValue, float d
     q.a2 = static_cast<float>(a2 / a0);
 }
 
+// P4 click track: deterministic from the absolute project frame, so clicks
+// stay on the beat across blocks and need no per-block state in the render
+// thread. Accents beat 1 of each bar.
+void addMetronome(float* dst, int64_t startFrame, uint32_t frames, int bpm, int beatsPerBar) noexcept {
+    if (bpm <= 0 || frames == 0) {
+        return;
+    }
+    if (beatsPerBar <= 0) {
+        beatsPerBar = 4;
+    }
+    constexpr double kPi = 3.14159265358979323846;
+    const double sr = kTimelineRate;
+    const double beatFrames = 60.0 * sr / static_cast<double>(bpm);
+    const int64_t clickFrames = static_cast<int64_t>(std::llround(0.05 * sr));
+    const int64_t blockEnd = startFrame + static_cast<int64_t>(frames);
+    int64_t beat = static_cast<int64_t>(std::floor(static_cast<double>(startFrame) / beatFrames));
+    for (;; ++beat) {
+        const int64_t beatStart =
+            static_cast<int64_t>(std::llround(static_cast<double>(beat) * beatFrames));
+        if (beatStart >= blockEnd) {
+            break;
+        }
+        if (beatStart + clickFrames <= startFrame) {
+            continue;
+        }
+        const bool accent = ((beat % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+        const double freq = accent ? 1500.0 : 1000.0;
+        const double amp = accent ? 0.65 : 0.45;
+        const int64_t from = std::max<int64_t>(beatStart, startFrame);
+        const int64_t to = std::min<int64_t>(beatStart + clickFrames, blockEnd);
+        for (int64_t fr = from; fr < to; ++fr) {
+            const double t = static_cast<double>(fr - beatStart) / sr;
+            const double attack = std::min(1.0, t / 0.001);
+            const double env = attack * std::exp(-t / 0.012);
+            const float click =
+                static_cast<float>(std::sin(2.0 * kPi * freq * t) * env * amp);
+            const size_t idx = static_cast<size_t>(fr - startFrame) * 2;
+            dst[idx] = std::clamp(dst[idx] + click, -1.0f, 1.0f);
+            dst[idx + 1] = std::clamp(dst[idx + 1] + click, -1.0f, 1.0f);
+        }
+    }
+}
+
 std::vector<std::string> splitTabs(const std::string& line) {
     std::vector<std::string> tokens;
     size_t start = 0;
@@ -152,6 +195,9 @@ struct Timeline {
         int trackIndex = 0;
         int64_t startFrame = 0;
         int64_t endFrame = 0;
+        // Frames into the source file where this (possibly trimmed) clip
+        // starts. Non-destructive: trimming only changes the descriptor.
+        int64_t sourceOffsetFrames = 0;
         std::unique_ptr<WavReader> reader;
     };
     TrackMix tracks[kMaxTracks];
@@ -214,27 +260,60 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 timeline->masterGain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
             }
         } else if (tokens[0] == "CLIP") {
-            if (tokens.size() < 4 || timeline->trackCount == 0) {
+            if (timeline->trackCount == 0) {
                 continue;
             }
-            const long trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+            long trackIndex = 0;
+            double startMs = 0.0;
+            double durationMs = 0.0;
+            double sourceOffsetMs = 0.0;
+            std::string path;
+            if (tokens.size() >= 6) {
+                // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
+                trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+                startMs = std::strtod(tokens[2].c_str(), nullptr);
+                durationMs = std::strtod(tokens[3].c_str(), nullptr);
+                sourceOffsetMs = std::strtod(tokens[4].c_str(), nullptr);
+                path = tokens[5];
+            } else if (tokens.size() >= 4) {
+                // Legacy format: CLIP, track, startMs, path (full file).
+                trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+                startMs = std::strtod(tokens[2].c_str(), nullptr);
+                path = tokens[3];
+            } else {
+                continue;
+            }
             if (trackIndex < 0 || trackIndex >= timeline->trackCount) {
                 continue;
             }
-            const double startMs = std::strtod(tokens[2].c_str(), nullptr);
             auto reader = std::make_unique<WavReader>();
-            if (!reader->open(tokens[3])) {
+            if (!reader->open(path)) {
                 __android_log_print(ANDROID_LOG_WARN, kTag,
-                                    "skipping unreadable clip: %s", tokens[3].c_str());
+                                    "skipping unreadable clip: %s", path.c_str());
+                continue;
+            }
+            const double outFrames = static_cast<double>(reader->frames()) * kTimelineRate /
+                                     static_cast<double>(reader->sampleRate());
+            const int64_t fileFrames = static_cast<int64_t>(std::llround(outFrames));
+            int64_t offsetFrames = static_cast<int64_t>(
+                std::llround(std::max(0.0, sourceOffsetMs) * kMsToTimelineFrames));
+            if (offsetFrames > fileFrames) {
+                offsetFrames = fileFrames;
+            }
+            const int64_t available = fileFrames - offsetFrames;
+            int64_t clipFrames = durationMs > 0.0
+                ? static_cast<int64_t>(std::llround(durationMs * kMsToTimelineFrames))
+                : available;
+            clipFrames = std::min(clipFrames, available);
+            if (clipFrames <= 0) {
                 continue;
             }
             Timeline::Clip clip;
             clip.trackIndex = static_cast<int>(trackIndex);
             clip.startFrame = static_cast<int64_t>(
                 std::llround(std::max(0.0, startMs) * kMsToTimelineFrames));
-            const double outFrames = static_cast<double>(reader->frames()) * kTimelineRate /
-                                     static_cast<double>(reader->sampleRate());
-            clip.endFrame = clip.startFrame + static_cast<int64_t>(std::llround(outFrames));
+            clip.endFrame = clip.startFrame + clipFrames;
+            clip.sourceOffsetFrames = offsetFrames;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -443,6 +522,24 @@ bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
 }
 
+bool AudioEngine::setMetronome(bool enabled, int bpm, int beatsPerBar) {
+    const int clampedBpm = std::clamp(bpm, 40, 240);
+    const int beats = beatsPerBar > 0 ? beatsPerBar : 4;
+    return pushCommand(CommandType::SetMetronome, enabled ? 1 : 0,
+                       static_cast<float>(clampedBpm), 0, static_cast<float>(beats));
+}
+
+float AudioEngine::trackPeak(int index) const noexcept {
+    if (index < 0 || index >= kMaxTracks) {
+        return 0.0f;
+    }
+    return mTrackPeak[index].load(std::memory_order_relaxed);
+}
+
+float AudioEngine::masterPeak() const noexcept {
+    return mMasterPeak.load(std::memory_order_relaxed);
+}
+
 bool AudioEngine::play() {
     return pushCommand(CommandType::Play);
 }
@@ -502,11 +599,20 @@ void AudioEngine::publishPosition(int64_t frame) noexcept {
 }
 
 void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
-                           int64_t blockStartFrame, uint32_t frames) {
+                           int64_t blockStartFrame, uint32_t frames, bool writeMeters) {
     if (!timeline || frames == 0) {
         return;
     }
     const size_t samples = static_cast<size_t>(frames) * 2;
+    constexpr float kMeterDecay = 0.88f;
+    if (writeMeters) {
+        for (int t = 0; t < kMaxTracks; ++t) {
+            const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
+            mTrackPeak[t].store(prev * kMeterDecay, std::memory_order_relaxed);
+        }
+        const float prevMaster = mMasterPeak.load(std::memory_order_relaxed);
+        mMasterPeak.store(prevMaster * kMeterDecay, std::memory_order_relaxed);
+    }
     bool anySolo = false;
     for (int i = 0; i < timeline->trackCount; ++i) {
         anySolo = anySolo || timeline->tracks[i].solo;
@@ -540,18 +646,21 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
             if (clip.endFrame <= blockStartFrame || clip.startFrame >= blockEndFrame) {
                 continue;
             }
-            int64_t clipFrame = blockStartFrame - clip.startFrame;
-            size_t dstOffset = 0;
-            if (clipFrame < 0) {
-                // Clip begins partway through this block.
-                dstOffset = static_cast<size_t>(-clipFrame);
-                clipFrame = 0;
-            }
-            if (dstOffset >= frames) {
+            // Intersect [blockStart, blockEnd) with [clip.startFrame, clip.endFrame)
+            // so trimmed clips end exactly where the arrangement says.
+            const int64_t overlapStart = std::max(blockStartFrame, clip.startFrame);
+            const int64_t overlapEnd = std::min(blockEndFrame, clip.endFrame);
+            if (overlapEnd <= overlapStart) {
                 continue;
             }
-            clip.reader->mixInto(clipFrame, frames - static_cast<uint32_t>(dstOffset),
-                                 trackScratch, dstOffset, 1.0f, 1.0f);
+            const size_t dstOffset = static_cast<size_t>(overlapStart - blockStartFrame);
+            const uint32_t outFrames = static_cast<uint32_t>(overlapEnd - overlapStart);
+            if (dstOffset >= frames || outFrames == 0) {
+                continue;
+            }
+            const int64_t clipFrame = overlapStart - clip.startFrame + clip.sourceOffsetFrames;
+            clip.reader->mixInto(clipFrame, outFrames, trackScratch,
+                                 static_cast<size_t>(dstOffset), 1.0f, 1.0f);
             hasAudio = true;
         }
         if (!hasAudio) {
@@ -568,15 +677,32 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
         }
         const float gL = gainL[t];
         const float gR = gainR[t];
+        float trackPeakValue = 0.0f;
         for (size_t i = 0; i < samples; i += 2) {
-            dst[i] += trackScratch[i] * gL;
-            dst[i + 1] += trackScratch[i + 1] * gR;
+            const float l = trackScratch[i] * gL;
+            const float r = trackScratch[i + 1] * gR;
+            dst[i] += l;
+            dst[i + 1] += r;
+            trackPeakValue =
+                std::max(trackPeakValue, std::max(std::fabs(l), std::fabs(r)));
+        }
+        if (writeMeters) {
+            const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
+            mTrackPeak[t].store(std::max(prev, std::min(1.0f, trackPeakValue)),
+                                std::memory_order_relaxed);
         }
     }
 
     const float master = timeline->masterGain;
+    float masterPeakValue = 0.0f;
     for (size_t i = 0; i < samples; ++i) {
-        dst[i] = std::clamp(dst[i] * master, -1.0f, 1.0f);
+        const float out = std::clamp(dst[i] * master, -1.0f, 1.0f);
+        dst[i] = out;
+        masterPeakValue = std::max(masterPeakValue, std::fabs(out));
+    }
+    if (writeMeters) {
+        const float prev = mMasterPeak.load(std::memory_order_relaxed);
+        mMasterPeak.store(std::max(prev, masterPeakValue), std::memory_order_relaxed);
     }
 }
 
@@ -595,6 +721,15 @@ void AudioEngine::renderLoop() {
     bool loopEnabled = false;
     int64_t loopEndFrame = 0;
     int64_t renderFrame = 0;
+    bool metronomeEnabled = false;
+    int metronomeBpm = 120;
+    int metronomeBeats = 4;
+    auto resetMeters = [this]() {
+        for (int i = 0; i < kMaxTracks; ++i) {
+            mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
+        }
+        mMasterPeak.store(0.0f, std::memory_order_relaxed);
+    };
 
     auto publish = [this](int64_t frame) { publishPosition(frame); };
 
@@ -612,7 +747,9 @@ void AudioEngine::renderLoop() {
                     break;
                 }
                 case CommandType::Play: {
-                    if (mRenderTimeline && mRenderTimeline->endFrame > 0 &&
+                    // Only auto-rewind from the project end when looping is off:
+                    // overdub recording enables a long loop and starts at the end.
+                    if (!loopEnabled && mRenderTimeline && mRenderTimeline->endFrame > 0 &&
                         renderFrame >= mRenderTimeline->endFrame) {
                         renderFrame = 0;
                     }
@@ -631,6 +768,7 @@ void AudioEngine::renderLoop() {
                         mPlayingFlag.store(false, std::memory_order_release);
                         publish(renderFrame);
                     }
+                    resetMeters();
                     break;
                 }
                 case CommandType::Seek: {
@@ -694,6 +832,13 @@ void AudioEngine::renderLoop() {
                     }
                     break;
                 }
+                case CommandType::SetMetronome: {
+                    metronomeEnabled = command.index != 0;
+                    metronomeBpm = std::clamp(static_cast<int>(std::lround(command.value)), 40, 240);
+                    const int beats = static_cast<int>(std::lround(command.value2));
+                    metronomeBeats = beats > 0 ? beats : 4;
+                    break;
+                }
                 case CommandType::Noop:
                 default:
                     break;
@@ -748,6 +893,7 @@ void AudioEngine::renderLoop() {
                 mTransportPlaying.store(false, std::memory_order_release);
                 mPlayingFlag.store(false, std::memory_order_release);
                 publish(renderFrame);
+                resetMeters();
                 continue;
             }
             if (renderFrame + static_cast<int64_t>(frames) > timelineEnd) {
@@ -764,7 +910,10 @@ void AudioEngine::renderLoop() {
         }
 
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
-        mixBlock(block.data(), trackScratch.data(), timeline, renderFrame, frames);
+        mixBlock(block.data(), trackScratch.data(), timeline, renderFrame, frames, true);
+        if (metronomeEnabled) {
+            addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats);
+        }
         mRing.write(block.data(), frames);
         renderFrame += static_cast<int64_t>(frames);
         if (loopEnabled && loopEndFrame > 0 && renderFrame >= loopEndFrame) {
@@ -789,6 +938,7 @@ void AudioEngine::renderLoop() {
             mTransportPlaying.store(false, std::memory_order_release);
             mPlayingFlag.store(false, std::memory_order_release);
             publish(renderFrame);
+            resetMeters();
         }
     }
 
@@ -828,7 +978,7 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
             static_cast<uint32_t>(std::min<int64_t>(kExportBlockFrames, total - pos));
         const size_t samples = static_cast<size_t>(frames) * 2;
         std::fill_n(mix.data(), samples, 0.0f);
-        mixBlock(mix.data(), trackScratch.data(), timeline.get(), pos, frames);
+        mixBlock(mix.data(), trackScratch.data(), timeline.get(), pos, frames, false);
         for (size_t i = 0; i < samples; ++i) {
             const float clamped = std::clamp(mix[i], -1.0f, 1.0f);
             pcm[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));
