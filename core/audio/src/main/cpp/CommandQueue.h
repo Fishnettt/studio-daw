@@ -65,6 +65,8 @@ enum class CommandType : uint8_t {
     SetTrackPan,   // index = track, value = -1 (left) .. 1 (right)
     SetTrackMuted, // index = track, value > 0.5 = muted
     SetTrackSolo,  // index = track, value > 0.5 = solo
+    SetTrackEq,    // index = track, value/value2/value3 = low/mid/high dB
+    SetMasterGain, // value = linear master gain
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
 };
 
@@ -72,6 +74,8 @@ struct StudioCommand {
     CommandType type = CommandType::Noop;
     int32_t index = 0;
     float value = 0.0f;
+    float value2 = 0.0f;
+    float value3 = 0.0f;
     uintptr_t ptr = 0;
 };
 

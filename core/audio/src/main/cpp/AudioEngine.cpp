@@ -34,6 +34,88 @@ constexpr int kMaxTracks = 8;
 constexpr double kTimelineRate = 48000.0;
 constexpr double kMsToTimelineFrames = kTimelineRate / 1000.0;
 
+// --- P3 per-track 3-band EQ: RBJ biquads, zero-latency and RT-safe ---
+// Direct form II transposed, one state pair per channel. Flat (0 dB) bands
+// are unity coefficients and the whole chain is skipped when inactive.
+struct Biquad {
+    float b0 = 1.0f;
+    float b1 = 0.0f;
+    float b2 = 0.0f;
+    float a1 = 0.0f;
+    float a2 = 0.0f;
+    float z1[2] = {0.0f, 0.0f};
+    float z2[2] = {0.0f, 0.0f};
+
+    void reset() noexcept {
+        b0 = 1.0f;
+        b1 = 0.0f;
+        b2 = 0.0f;
+        a1 = 0.0f;
+        a2 = 0.0f;
+        z1[0] = z1[1] = 0.0f;
+        z2[0] = z2[1] = 0.0f;
+    }
+
+    float process(float x, int channel) noexcept {
+        const float y = b0 * x + z1[channel];
+        z1[channel] = b1 * x - a1 * y + z2[channel];
+        z2[channel] = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+constexpr float kEqLowHz = 250.0f;
+constexpr float kEqMidHz = 1000.0f;
+constexpr float kEqHighHz = 4000.0f;
+constexpr float kEqMaxDb = 12.0f;
+
+enum class FilterKind { LowShelf, Peak, HighShelf };
+
+void configureBiquad(Biquad& q, FilterKind kind, float f0, float qValue, float db, double sampleRate) {
+    q.reset();
+    if (std::fabs(db) < 0.05f) {
+        return;
+    }
+    const double A = std::pow(10.0, static_cast<double>(db) / 40.0);
+    const double w0 = 2.0 * 3.14159265358979323846 * static_cast<double>(f0) / sampleRate;
+    const double cosw = std::cos(w0);
+    const double sinw = std::sin(w0);
+    double b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0;
+    if (kind == FilterKind::Peak) {
+        const double alpha = sinw / (2.0 * static_cast<double>(qValue));
+        b0 = 1.0 + alpha * A;
+        b1 = -2.0 * cosw;
+        b2 = 1.0 - alpha * A;
+        a0 = 1.0 + alpha / A;
+        a1 = -2.0 * cosw;
+        a2 = 1.0 - alpha / A;
+    } else {
+        // Shelf slope S = 1.
+        const double alpha = sinw * 0.70710678118654752;
+        const double shelf = 2.0 * std::sqrt(A) * alpha;
+        if (kind == FilterKind::LowShelf) {
+            b0 = A * ((A + 1.0) - (A - 1.0) * cosw + shelf);
+            b1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cosw);
+            b2 = A * ((A + 1.0) - (A - 1.0) * cosw - shelf);
+            a0 = (A + 1.0) + (A - 1.0) * cosw + shelf;
+            a1 = -2.0 * ((A - 1.0) + (A + 1.0) * cosw);
+            a2 = (A + 1.0) + (A - 1.0) * cosw - shelf;
+        } else {
+            b0 = A * ((A + 1.0) + (A - 1.0) * cosw + shelf);
+            b1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cosw);
+            b2 = A * ((A + 1.0) + (A - 1.0) * cosw - shelf);
+            a0 = (A + 1.0) - (A - 1.0) * cosw + shelf;
+            a1 = 2.0 * ((A - 1.0) - (A + 1.0) * cosw);
+            a2 = (A + 1.0) - (A - 1.0) * cosw - shelf;
+        }
+    }
+    q.b0 = static_cast<float>(b0 / a0);
+    q.b1 = static_cast<float>(b1 / a0);
+    q.b2 = static_cast<float>(b2 / a0);
+    q.a1 = static_cast<float>(a1 / a0);
+    q.a2 = static_cast<float>(a2 / a0);
+}
+
 std::vector<std::string> splitTabs(const std::string& line) {
     std::vector<std::string> tokens;
     size_t start = 0;
@@ -60,6 +142,11 @@ struct Timeline {
         float pan = 0.0f;
         bool muted = false;
         bool solo = false;
+        float eqLowDb = 0.0f;
+        float eqMidDb = 0.0f;
+        float eqHighDb = 0.0f;
+        bool eqActive = false;
+        Biquad eq[3];
     };
     struct Clip {
         int trackIndex = 0;
@@ -71,8 +158,93 @@ struct Timeline {
     int trackCount = 0;
     std::vector<Clip> clips;
     int64_t endFrame = 0;
+    float masterGain = 1.0f;
 };
 
+namespace {
+void configureTrackEq(Timeline::TrackMix& mix) {
+    configureBiquad(mix.eq[0], FilterKind::LowShelf, kEqLowHz, 0.7f, mix.eqLowDb, kTimelineRate);
+    configureBiquad(mix.eq[1], FilterKind::Peak, kEqMidHz, 0.9f, mix.eqMidDb, kTimelineRate);
+    configureBiquad(mix.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, mix.eqHighDb, kTimelineRate);
+    mix.eqActive = std::fabs(mix.eqLowDb) >= 0.05f || std::fabs(mix.eqMidDb) >= 0.05f ||
+                   std::fabs(mix.eqHighDb) >= 0.05f;
+}
+} // namespace
+
+
+namespace {
+// Parses the tab-separated descriptor (TRACK / MASTER / CLIP lines) into a
+// ready-to-render Timeline: files are opened and EQ coefficients computed here
+// on the calling (control) thread so the render thread only does math.
+std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
+    std::unique_ptr<Timeline> timeline(new (std::nothrow) Timeline());
+    if (!timeline) {
+        return nullptr;
+    }
+    size_t lineStart = 0;
+    while (lineStart < descriptor.size()) {
+        const size_t lineEnd = descriptor.find('\n', lineStart);
+        const size_t stop = lineEnd == std::string::npos ? descriptor.size() : lineEnd;
+        const std::string line = descriptor.substr(lineStart, stop - lineStart);
+        lineStart = stop + 1;
+        if (line.empty()) {
+            continue;
+        }
+        const std::vector<std::string> tokens = splitTabs(line);
+        if (tokens.empty()) {
+            continue;
+        }
+        if (tokens[0] == "TRACK") {
+            if (tokens.size() < 5 || timeline->trackCount >= kMaxTracks) {
+                continue;
+            }
+            Timeline::TrackMix& mix = timeline->tracks[timeline->trackCount++];
+            mix.gain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
+            mix.pan = std::clamp(std::strtof(tokens[2].c_str(), nullptr), -1.0f, 1.0f);
+            mix.muted = std::strtol(tokens[3].c_str(), nullptr, 10) != 0;
+            mix.solo = std::strtol(tokens[4].c_str(), nullptr, 10) != 0;
+            if (tokens.size() >= 8) {
+                mix.eqLowDb = std::clamp(std::strtof(tokens[5].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                mix.eqMidDb = std::clamp(std::strtof(tokens[6].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                mix.eqHighDb = std::clamp(std::strtof(tokens[7].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+            }
+            configureTrackEq(mix);
+        } else if (tokens[0] == "MASTER") {
+            if (tokens.size() >= 2) {
+                timeline->masterGain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
+            }
+        } else if (tokens[0] == "CLIP") {
+            if (tokens.size() < 4 || timeline->trackCount == 0) {
+                continue;
+            }
+            const long trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+            if (trackIndex < 0 || trackIndex >= timeline->trackCount) {
+                continue;
+            }
+            const double startMs = std::strtod(tokens[2].c_str(), nullptr);
+            auto reader = std::make_unique<WavReader>();
+            if (!reader->open(tokens[3])) {
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                                    "skipping unreadable clip: %s", tokens[3].c_str());
+                continue;
+            }
+            Timeline::Clip clip;
+            clip.trackIndex = static_cast<int>(trackIndex);
+            clip.startFrame = static_cast<int64_t>(
+                std::llround(std::max(0.0, startMs) * kMsToTimelineFrames));
+            const double outFrames = static_cast<double>(reader->frames()) * kTimelineRate /
+                                     static_cast<double>(reader->sampleRate());
+            clip.endFrame = clip.startFrame + static_cast<int64_t>(std::llround(outFrames));
+            clip.reader = std::move(reader);
+            if (clip.endFrame > timeline->endFrame) {
+                timeline->endFrame = clip.endFrame;
+            }
+            timeline->clips.push_back(std::move(clip));
+        }
+    }
+    return timeline;
+}
+} // namespace
 
 std::shared_ptr<AudioEngine> AudioEngine::instance() {
     // Intentionally leaked singleton: avoids static-destruction ordering
@@ -215,7 +387,7 @@ bool AudioEngine::isRunning() const noexcept {
 // ---------------------------------------------------------------------------
 
 bool AudioEngine::pushCommand(CommandType type, int32_t index, float value,
-                              uintptr_t ptr) noexcept {
+                              uintptr_t ptr, float value2, float value3) noexcept {
     if (!mRunning.load(std::memory_order_acquire)) {
         return false;
     }
@@ -223,6 +395,8 @@ bool AudioEngine::pushCommand(CommandType type, int32_t index, float value,
     command.type = type;
     command.index = index;
     command.value = value;
+    command.value2 = value2;
+    command.value3 = value3;
     command.ptr = ptr;
     return mCommands.tryPush(command);
 }
@@ -241,65 +415,10 @@ bool AudioEngine::setTimeline(const std::string& descriptor) {
     if (!mRunning.load(std::memory_order_acquire)) {
         return false;
     }
-    std::unique_ptr<Timeline> timeline(new (std::nothrow) Timeline());
+    std::unique_ptr<Timeline> timeline = buildTimeline(descriptor);
     if (!timeline) {
         return false;
     }
-
-    size_t lineStart = 0;
-    while (lineStart < descriptor.size()) {
-        const size_t lineEnd = descriptor.find('\n', lineStart);
-        const size_t stop = lineEnd == std::string::npos ? descriptor.size() : lineEnd;
-        const std::string line = descriptor.substr(lineStart, stop - lineStart);
-        lineStart = stop + 1;
-        if (line.empty()) {
-            continue;
-        }
-        const std::vector<std::string> tokens = splitTabs(line);
-        if (tokens.empty()) {
-            continue;
-        }
-        if (tokens[0] == "TRACK") {
-            if (tokens.size() < 5 || timeline->trackCount >= kMaxTracks) {
-                continue;
-            }
-            Timeline::TrackMix& mix = timeline->tracks[timeline->trackCount++];
-            mix.gain = std::strtof(tokens[1].c_str(), nullptr);
-            mix.pan = std::strtof(tokens[2].c_str(), nullptr);
-            mix.muted = std::strtol(tokens[3].c_str(), nullptr, 10) != 0;
-            mix.solo = std::strtol(tokens[4].c_str(), nullptr, 10) != 0;
-            mix.gain = std::clamp(mix.gain, 0.0f, 2.0f);
-            mix.pan = std::clamp(mix.pan, -1.0f, 1.0f);
-        } else if (tokens[0] == "CLIP") {
-            if (tokens.size() < 4 || timeline->trackCount == 0) {
-                continue;
-            }
-            const long trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
-            if (trackIndex < 0 || trackIndex >= timeline->trackCount) {
-                continue;
-            }
-            const double startMs = std::strtod(tokens[2].c_str(), nullptr);
-            auto reader = std::make_unique<WavReader>();
-            if (!reader->open(tokens[3])) {
-                __android_log_print(ANDROID_LOG_WARN, kTag,
-                                    "skipping unreadable clip: %s", tokens[3].c_str());
-                continue;
-            }
-            Timeline::Clip clip;
-            clip.trackIndex = static_cast<int>(trackIndex);
-            clip.startFrame = static_cast<int64_t>(
-                std::llround(std::max(0.0, startMs) * kMsToTimelineFrames));
-            const double outFrames = static_cast<double>(reader->frames()) * kTimelineRate /
-                                     static_cast<double>(reader->sampleRate());
-            clip.endFrame = clip.startFrame + static_cast<int64_t>(std::llround(outFrames));
-            clip.reader = std::move(reader);
-            if (clip.endFrame > timeline->endFrame) {
-                timeline->endFrame = clip.endFrame;
-            }
-            timeline->clips.push_back(std::move(clip));
-        }
-    }
-
     const int trackCount = timeline->trackCount;
     const size_t clipCount = timeline->clips.size();
     Timeline* raw = timeline.release();
@@ -311,6 +430,17 @@ bool AudioEngine::setTimeline(const std::string& descriptor) {
     __android_log_print(ANDROID_LOG_INFO, kTag, "timeline queued: %d tracks, %zu clips",
                         trackCount, clipCount);
     return true;
+}
+
+bool AudioEngine::setTrackEq(int index, float lowDb, float midDb, float highDb) {
+    return pushCommand(CommandType::SetTrackEq, index,
+                       std::clamp(lowDb, -kEqMaxDb, kEqMaxDb), 0,
+                       std::clamp(midDb, -kEqMaxDb, kEqMaxDb),
+                       std::clamp(highDb, -kEqMaxDb, kEqMaxDb));
+}
+
+bool AudioEngine::setMasterGain(float gain) {
+    return pushCommand(CommandType::SetMasterGain, 0, gain);
 }
 
 bool AudioEngine::play() {
@@ -371,11 +501,12 @@ void AudioEngine::publishPosition(int64_t frame) noexcept {
     mPositionUs.store(us, std::memory_order_relaxed);
 }
 
-void AudioEngine::mixBlock(float* dst, const Timeline* timeline, int64_t blockStartFrame,
-                           uint32_t frames) {
+void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
+                           int64_t blockStartFrame, uint32_t frames) {
     if (!timeline || frames == 0) {
         return;
     }
+    const size_t samples = static_cast<size_t>(frames) * 2;
     bool anySolo = false;
     for (int i = 0; i < timeline->trackCount; ++i) {
         anySolo = anySolo || timeline->tracks[i].solo;
@@ -396,35 +527,56 @@ void AudioEngine::mixBlock(float* dst, const Timeline* timeline, int64_t blockSt
     }
 
     const int64_t blockEndFrame = blockStartFrame + static_cast<int64_t>(frames);
-    for (const Timeline::Clip& clip : timeline->clips) {
-        if (clip.trackIndex < 0 || clip.trackIndex >= timeline->trackCount) {
+    for (int t = 0; t < timeline->trackCount; ++t) {
+        if (gainL[t] == 0.0f && gainR[t] == 0.0f) {
             continue;
         }
-        if (clip.endFrame <= blockStartFrame || clip.startFrame >= blockEndFrame) {
+        std::fill_n(trackScratch, samples, 0.0f);
+        bool hasAudio = false;
+        for (const Timeline::Clip& clip : timeline->clips) {
+            if (clip.trackIndex != t) {
+                continue;
+            }
+            if (clip.endFrame <= blockStartFrame || clip.startFrame >= blockEndFrame) {
+                continue;
+            }
+            int64_t clipFrame = blockStartFrame - clip.startFrame;
+            size_t dstOffset = 0;
+            if (clipFrame < 0) {
+                // Clip begins partway through this block.
+                dstOffset = static_cast<size_t>(-clipFrame);
+                clipFrame = 0;
+            }
+            if (dstOffset >= frames) {
+                continue;
+            }
+            clip.reader->mixInto(clipFrame, frames - static_cast<uint32_t>(dstOffset),
+                                 trackScratch, dstOffset, 1.0f, 1.0f);
+            hasAudio = true;
+        }
+        if (!hasAudio) {
             continue;
         }
-        const float gL = gainL[clip.trackIndex];
-        const float gR = gainR[clip.trackIndex];
-        if (gL == 0.0f && gR == 0.0f) {
-            continue;
+        Timeline::TrackMix& mix = timeline->tracks[t];
+        if (mix.eqActive) {
+            for (size_t i = 0; i < samples; i += 2) {
+                trackScratch[i] = mix.eq[2].process(
+                    mix.eq[1].process(mix.eq[0].process(trackScratch[i], 0), 0), 0);
+                trackScratch[i + 1] = mix.eq[2].process(
+                    mix.eq[1].process(mix.eq[0].process(trackScratch[i + 1], 1), 1), 1);
+            }
         }
-        int64_t clipFrame = blockStartFrame - clip.startFrame;
-        size_t dstOffset = 0;
-        if (clipFrame < 0) {
-            // Clip begins partway through this block.
-            dstOffset = static_cast<size_t>(-clipFrame);
-            clipFrame = 0;
+        const float gL = gainL[t];
+        const float gR = gainR[t];
+        for (size_t i = 0; i < samples; i += 2) {
+            dst[i] += trackScratch[i] * gL;
+            dst[i + 1] += trackScratch[i + 1] * gR;
         }
-        if (dstOffset >= frames) {
-            continue;
-        }
-        clip.reader->mixInto(clipFrame, frames - static_cast<uint32_t>(dstOffset), dst,
-                             dstOffset, gL, gR);
     }
 
-    const size_t samples = static_cast<size_t>(frames) * 2;
+    const float master = timeline->masterGain;
     for (size_t i = 0; i < samples; ++i) {
-        dst[i] = std::clamp(dst[i], -1.0f, 1.0f);
+        dst[i] = std::clamp(dst[i] * master, -1.0f, 1.0f);
     }
 }
 
@@ -434,6 +586,7 @@ void AudioEngine::renderLoop() {
     constexpr uint32_t kMaxTargetFill = 8192;
 
     std::vector<float> block(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    std::vector<float> trackScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     uint32_t targetFill = kInitialTargetFill;
     uint64_t seenUnderruns = 0;
     const double msToFrames = static_cast<double>(mSampleRate) / 1000.0;
@@ -523,6 +676,24 @@ void AudioEngine::renderLoop() {
                     }
                     break;
                 }
+                case CommandType::SetTrackEq: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->trackCount) {
+                        break;
+                    }
+                    Timeline::TrackMix& mix = mRenderTimeline->tracks[command.index];
+                    mix.eqLowDb = std::clamp(command.value, -kEqMaxDb, kEqMaxDb);
+                    mix.eqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
+                    mix.eqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
+                    configureTrackEq(mix);
+                    break;
+                }
+                case CommandType::SetMasterGain: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->masterGain = std::clamp(command.value, 0.0f, 2.0f);
+                    }
+                    break;
+                }
                 case CommandType::Noop:
                 default:
                     break;
@@ -564,7 +735,7 @@ void AudioEngine::renderLoop() {
             continue;
         }
 
-        const Timeline* timeline = mRenderTimeline;
+        Timeline* timeline = mRenderTimeline;
         const int64_t timelineEnd = timeline ? timeline->endFrame : 0;
         if (loopEnabled && loopEndFrame > 0 && renderFrame >= loopEndFrame) {
             renderFrame = 0;
@@ -593,7 +764,7 @@ void AudioEngine::renderLoop() {
         }
 
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
-        mixBlock(block.data(), timeline, renderFrame, frames);
+        mixBlock(block.data(), trackScratch.data(), timeline, renderFrame, frames);
         mRing.write(block.data(), frames);
         renderFrame += static_cast<int64_t>(frames);
         if (loopEnabled && loopEndFrame > 0 && renderFrame >= loopEndFrame) {
@@ -625,6 +796,59 @@ void AudioEngine::renderLoop() {
     mRenderTimeline = nullptr;
     mTransportPlaying.store(false, std::memory_order_release);
     mPlayingFlag.store(false, std::memory_order_release);
+}
+
+// ---------------------------------------------------------------------------
+// Offline mixdown export (P3)
+// ---------------------------------------------------------------------------
+
+long long AudioEngine::exportWav(const std::string& descriptor, const std::string& outPath) {
+    std::unique_ptr<Timeline> timeline = buildTimeline(descriptor);
+    if (!timeline || timeline->endFrame <= 0) {
+        __android_log_print(ANDROID_LOG_WARN, kTag, "export: empty timeline");
+        return 0;
+    }
+    if (outPath.empty()) {
+        return 0;
+    }
+    WavWriter writer;
+    if (!writer.open(outPath, static_cast<uint32_t>(kOutputSampleRate),
+                     static_cast<uint16_t>(kChannelCount), 16)) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "export: cannot open %s", outPath.c_str());
+        return 0;
+    }
+    constexpr uint32_t kExportBlockFrames = 1024;
+    std::vector<float> mix(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<float> trackScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<int16_t> pcm(static_cast<size_t>(kExportBlockFrames) * 2, 0);
+    const int64_t total = timeline->endFrame;
+    int64_t pos = 0;
+    while (pos < total) {
+        const uint32_t frames =
+            static_cast<uint32_t>(std::min<int64_t>(kExportBlockFrames, total - pos));
+        const size_t samples = static_cast<size_t>(frames) * 2;
+        std::fill_n(mix.data(), samples, 0.0f);
+        mixBlock(mix.data(), trackScratch.data(), timeline.get(), pos, frames);
+        for (size_t i = 0; i < samples; ++i) {
+            const float clamped = std::clamp(mix[i], -1.0f, 1.0f);
+            pcm[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));
+        }
+        if (!writer.write(pcm.data(), samples)) {
+            writer.finalize();
+            __android_log_print(ANDROID_LOG_ERROR, kTag, "export: write failed");
+            return 0;
+        }
+        pos += static_cast<int64_t>(frames);
+    }
+    if (!writer.finalize()) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "export: finalize failed");
+        return 0;
+    }
+    const long long durationMs = static_cast<long long>(
+        (total * 1000) / static_cast<int64_t>(kOutputSampleRate));
+    __android_log_print(ANDROID_LOG_INFO, kTag, "export: %s, %lld ms",
+                        outPath.c_str(), durationMs);
+    return durationMs;
 }
 
 // ---------------------------------------------------------------------------

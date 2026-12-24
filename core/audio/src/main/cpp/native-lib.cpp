@@ -117,6 +117,31 @@ Java_com_studio_audio_AudioEngine_setTrackSolo(JNIEnv* /*env*/, jobject /*thiz*/
                                                                             : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackEq(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                             jfloat lowDb, jfloat midDb, jfloat highDb) {
+    return engine().setTrackEq(static_cast<int>(index), static_cast<float>(lowDb),
+                               static_cast<float>(midDb), static_cast<float>(highDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*/, jfloat gain) {
+    return engine().setMasterGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_studio_audio_AudioEngine_exportWav(JNIEnv* env, jobject /*thiz*/, jstring descriptor,
+                                            jstring outPath) {
+    std::string text;
+    std::string path;
+    if (!jstringToStd(env, descriptor, text) || !jstringToStd(env, outPath, path)) {
+        return 0;
+    }
+    return static_cast<jlong>(engine().exportWav(text, path));
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_getPositionMs(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().positionMs());

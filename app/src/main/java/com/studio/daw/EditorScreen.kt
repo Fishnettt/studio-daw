@@ -2,6 +2,7 @@ package com.studio.daw
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,6 +71,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 // P2 Studio editor: BandLab-style dark transport bar, pinch-zoom multi-track
@@ -97,6 +104,8 @@ fun EditorScreen(
     var playheadMs by remember(projectId) { mutableStateOf(0L) }
     var engineReady by remember(projectId) { mutableStateOf(false) }
     var mixerOpen by remember(projectId) { mutableStateOf(false) }
+    var exporting by remember(projectId) { mutableStateOf(false) }
+    var exportResult by remember(projectId) { mutableStateOf<ExportResult?>(null) }
     var dpPerSecond by rememberSaveable(projectId) { mutableStateOf(36f) }
 
     fun persist() {
@@ -140,6 +149,45 @@ fun EditorScreen(
         updateTrack(index) { it.copy(solo = next) }
         AudioEngine.setTrackSolo(index, next)
         persist()
+    }
+
+    fun changeMasterVolume(value: Float, persistNow: Boolean) {
+        val current = project ?: return
+        val v = value.coerceIn(0f, 1f)
+        project = current.copy(masterVolume = v)
+        AudioEngine.setMasterGain(v)
+        if (persistNow) persist()
+    }
+
+    fun changeEq(index: Int, low: Float, mid: Float, high: Float) {
+        val l = low.coerceIn(-12f, 12f)
+        val m = mid.coerceIn(-12f, 12f)
+        val h = high.coerceIn(-12f, 12f)
+        updateTrack(index) { it.copy(eqLowDb = l, eqMidDb = m, eqHighDb = h) }
+        AudioEngine.setTrackEq(index, l, m, h)
+    }
+
+    fun startExport() {
+        if (exporting || recording) return
+        val current = project ?: return
+        if (current.totalDurationMs() <= 0L) {
+            status = "Nothing to export yet."
+            return
+        }
+        exporting = true
+        status = "Rendering mixdown…"
+        scope.launch {
+            val (result, error) = withContext(Dispatchers.IO) {
+                exportProject(context, store, current)
+            }
+            exporting = false
+            if (result != null) {
+                exportResult = result
+                status = null
+            } else {
+                status = error ?: "Export failed."
+            }
+        }
     }
 
     fun finishRecording() {
@@ -493,7 +541,7 @@ fun EditorScreen(
                             .padding(top = 4.dp),
                     )
 
-                    // Bottom toolbar: add audio, loop, mixer.
+                    // Bottom toolbar: import, loop, mixer, offline export.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -502,7 +550,7 @@ fun EditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PillButton(
-                            text = "Add audio",
+                            text = "Import",
                             onClick = {
                                 val latest = project
                                 if (recording) {
@@ -532,19 +580,77 @@ fun EditorScreen(
                             containerColor = StudioSurfaceElevated,
                             contentColor = StudioTextPrimary,
                         )
+                        PillButton(
+                            text = if (exporting) "…" else "Export",
+                            onClick = { startExport() },
+                            modifier = Modifier.weight(1f),
+                            enabled = !recording && !exporting,
+                            containerColor = StudioSurfaceElevated,
+                            contentColor = StudioTextPrimary,
+                        )
                     }
                 }
 
                 if (mixerOpen) {
                     MixerSheet(
                         tracks = tracks,
+                        masterVolume = current.masterVolume,
+                        onMasterVolumeChange = { value -> changeMasterVolume(value, false) },
+                        onMasterVolumeFinished = { persist() },
                         onVolumeChange = { index, value -> changeVolume(index, value, false) },
                         onVolumeChangeFinished = { persist() },
                         onPanChange = { index, value -> changePan(index, value, false) },
                         onPanChangeFinished = { persist() },
                         onToggleMute = { toggleMute(it) },
                         onToggleSolo = { toggleSolo(it) },
+                        onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
+                        onEqFinished = { persist() },
                         onDismiss = { mixerOpen = false },
+                    )
+                }
+
+                val result = exportResult
+                if (result != null) {
+                    AlertDialog(
+                        onDismissRequest = { exportResult = null },
+                        containerColor = StudioSurfaceElevated,
+                        titleContentColor = StudioTextPrimary,
+                        textContentColor = StudioTextPrimary,
+                        title = {
+                            Text(
+                                text = "Mixdown ready",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        },
+                        text = {
+                            Column {
+                                Text(
+                                    text = result.file.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = StudioTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "WAV · 48 kHz · 16-bit stereo · " +
+                                        formatDuration(result.durationMs) + " · " +
+                                        formatFileSize(result.file.length()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { shareWav(context, result.file) }) {
+                                Text("Share", color = Accent)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { exportResult = null }) {
+                                Text("Done", color = StudioTextSecondary)
+                            }
+                        },
                     )
                 }
             }
@@ -556,14 +662,65 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     project.tracks.forEach { track ->
         append("TRACK\t").append(track.volume).append('\t').append(track.pan).append('\t')
         append(if (track.muted) '1' else '0').append('\t')
-        append(if (track.solo) '1' else '0').append('\n')
+        append(if (track.solo) '1' else '0').append('\t')
+        append(track.eqLowDb).append('\t').append(track.eqMidDb).append('\t')
+        append(track.eqHighDb).append('\n')
     }
+    append("MASTER\t").append(project.masterVolume).append('\n')
     project.tracks.forEachIndexed { index, track ->
         track.clips.forEach { clip ->
             append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
             append(store.clipFile(project, clip).absolutePath).append('\n')
         }
     }
+}
+
+private data class ExportResult(val file: File, val durationMs: Long)
+
+private fun exportProject(
+    context: Context,
+    store: ProjectStore,
+    project: Project,
+): Pair<ExportResult?, String?> {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "exports")
+    if (!dir.exists() && !dir.mkdirs()) {
+        return null to "Could not create the export folder."
+    }
+    val safeName = project.name.trim().lowercase()
+        .replace(Regex("[^a-z0-9_-]+"), "_")
+        .trim('_')
+        .ifEmpty { "studio" }
+        .take(32)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val file = File(dir, safeName + "_" + stamp + ".wav")
+    val descriptor = buildTimelineDescriptor(project, store)
+    val durationMs = AudioEngine.exportWav(descriptor, file.absolutePath)
+    if (durationMs <= 0L) {
+        file.delete()
+        return null to "Export failed. Check that the clips still exist."
+    }
+    return ExportResult(file, durationMs) to null
+}
+
+private fun shareWav(context: Context, file: File) {
+    try {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share mixdown"))
+    } catch (e: Exception) {
+        // Share sheet unavailable: the file still exists in exports/.
+    }
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024f)
+    else -> "$bytes B"
 }
 
 private fun importWav(

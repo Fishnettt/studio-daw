@@ -74,6 +74,14 @@ public:
     bool setTrackPan(int index, float pan);
     bool setTrackMuted(int index, bool muted);
     bool setTrackSolo(int index, bool solo);
+    bool setTrackEq(int index, float lowDb, float midDb, float highDb);
+    bool setMasterGain(float gain);
+
+    // Offline mixdown (P3): renders the descriptor timeline (same mixer, EQ,
+    // pan, mute/solo and master gain as live playback) to a 48 kHz stereo
+    // PCM16 WAV at outPath. Control-path call, synchronous; returns the
+    // rendered duration in ms, or 0 on failure/empty timeline.
+    long long exportWav(const std::string& descriptor, const std::string& outPath);
 
     // Playhead as heard from the speaker: rendered position minus the frames
     // still queued in the ring. Monotonic while playing, no drift accumulation.
@@ -102,11 +110,13 @@ private:
 
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
-    void mixBlock(float* dst, const Timeline* timeline, int64_t blockStartFrame,
-                  uint32_t frames);
+    // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
+    // trackScratch must hold at least frames*2 floats.
+    void mixBlock(float* dst, float* trackScratch, Timeline* timeline,
+                  int64_t blockStartFrame, uint32_t frames);
     void publishPosition(int64_t frame) noexcept;
     bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,
-                     uintptr_t ptr = 0) noexcept;
+                     uintptr_t ptr = 0, float value2 = 0.0f, float value3 = 0.0f) noexcept;
     void clearPendingTimelines() noexcept;
 
     // Serialises all control-path calls. No callback and no render/writer

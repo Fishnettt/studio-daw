@@ -16,6 +16,8 @@ data class Project(
     val createdAt: Long,
     val modifiedAt: Long,
     val bpm: Int = 120,
+    /** Linear master gain, 0..1 on the mixer master fader. */
+    val masterVolume: Float = 1.0f,
     val tracks: List<Track> = emptyList(),
 )
 
@@ -28,6 +30,10 @@ data class Track(
     val pan: Float = 0.0f,
     val muted: Boolean = false,
     val solo: Boolean = false,
+    /** Per-track 3-band EQ gains in dB (-12..+12), default flat. */
+    val eqLowDb: Float = 0.0f,
+    val eqMidDb: Float = 0.0f,
+    val eqHighDb: Float = 0.0f,
     val clips: List<Clip> = emptyList(),
 )
 

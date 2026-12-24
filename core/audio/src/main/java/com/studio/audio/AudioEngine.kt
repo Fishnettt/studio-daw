@@ -57,6 +57,20 @@ object AudioEngine {
     external fun setTrackMuted(index: Int, muted: Boolean): Boolean
     external fun setTrackSolo(index: Int, solo: Boolean): Boolean
 
+    /** Per-track 3-band EQ: low shelf 250 Hz, peak 1 kHz, high shelf 4 kHz; each -12..+12 dB. */
+    external fun setTrackEq(index: Int, lowDb: Float, midDb: Float, highDb: Float): Boolean
+
+    /** Linear master gain (0..1 on the UI fader), applied after the track sum. */
+    external fun setMasterGain(gain: Float): Boolean
+
+    /**
+     * Offline mixdown: renders the timeline [descriptor] with the same mixer,
+     * EQ, pan, mute/solo and master gain as playback into a 48 kHz stereo
+     * PCM16 WAV at [outPath]. Synchronous; call from a background thread.
+     * Returns the duration in ms, or 0 when nothing could be rendered.
+     */
+    external fun exportWav(descriptor: String, outPath: String): Long
+
     /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
     external fun getPositionMs(): Long
 
