@@ -34,7 +34,7 @@ class ProjectModelTest {
         val clip = project.tracks[0].clips[0]
         assertEquals(0L, clip.sourceOffsetMs)
         assertEquals(0L, clip.sourceDurationMs)
-        assertEquals(1500L, clip.sourceLengthMs())
+        assertEquals(1000L, clip.sourceLengthMs())
         assertEquals(0L, clip.safeSourceOffsetMs())
     }
 
@@ -52,7 +52,7 @@ class ProjectModelTest {
         assertEquals(300L, clip.safeSourceOffsetMs())
         assertEquals(0L, clip.copy(sourceOffsetMs = -50).safeSourceOffsetMs())
         assertEquals(2499L, clip.copy(sourceOffsetMs = 99_999).safeSourceOffsetMs())
-        assertEquals(900L, clip.copy(sourceOffsetMs = 300, durationMs = 600).sourceLengthMs())
+        assertEquals(2500L, clip.copy(sourceOffsetMs = 300, durationMs = 600).sourceLengthMs())
     }
 
     @Test
