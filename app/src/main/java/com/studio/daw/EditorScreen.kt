@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,7 @@ import com.studio.data.model.safeSourceOffsetMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
 import com.studio.design.Accent
+import com.studio.design.StudioBorder
 import com.studio.design.StudioSurface
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
