@@ -26,7 +26,7 @@ jobs:
 
       - name: Host audio tests (WAV reader/writer)
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra \
+          g++ -std=c++17 -O2 -Wall -Wextra -Icore/audio/src/main/cpp \
             core/audio/src/main/cpp/WavWriter.cpp \
             core/audio/src/main/cpp/WavReader.cpp \
             core/audio/src/test/cpp/wav_test.cpp \
