@@ -18,6 +18,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -26,4 +29,5 @@ dependencies {
     implementation(libs.kotlin.reflect)
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
+    testImplementation(libs.junit)
 }

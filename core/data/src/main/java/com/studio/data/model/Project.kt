@@ -7,7 +7,7 @@ import com.squareup.moshi.JsonClass
 // the files are tiny, so the reflection cost is irrelevant.
 // Per-track volume/pan/mute/solo and clip startMs are persisted from P1/P2 so
 // the on-disk schema does not have to change between phases.
-const val MAX_TRACKS = 8
+const val MAX_TRACKS = 16
 
 @JsonClass(generateAdapter = false)
 data class Project(

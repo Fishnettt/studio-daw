@@ -8,7 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 // Wix Madefor Text (Google Fonts, SIL OFL) ships as static 400/500 TTFs under
-// res/font. BandLab Sans is licensed and cannot be embedded; one family across
+// res/font. One family across
 // the whole app keeps labels, timecode and body copy coherent.
 val WixMadefor = FontFamily(
     Font(R.font.wix_madefor_text_regular, FontWeight.W400),

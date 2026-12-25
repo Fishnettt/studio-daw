@@ -60,7 +60,7 @@ public:
     // --- P2 playback / timeline ---
 
     // Replaces the timeline with one parsed from a tab-separated descriptor:
-    //   TRACK\tgain\tpan\tmuted\tsolo      (one per track, max 8)
+    //   TRACK\tgain\tpan\tmuted\tsolo      (one per track, max 16)
     //   CLIP\ttrackIndex\tstartMs\tpath    (absolute WAV path)
     // Tracks must precede clips. Returns false when the engine is not running
     // or the command queue is full (caller rebuilds on the next sync).
@@ -170,7 +170,7 @@ private:
     Timeline* mRenderTimeline = nullptr;
 
     // Peak meters (P4): written by the render thread, read by the UI.
-    static constexpr int kMeterTracks = 8;
+    static constexpr int kMeterTracks = 16;
     std::atomic<float> mTrackPeak[kMeterTracks]{};
     std::atomic<float> mMasterPeak{0.0f};
 };

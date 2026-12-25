@@ -24,6 +24,18 @@ jobs:
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
 
+      - name: Host audio tests (WAV reader/writer)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra \
+            core/audio/src/main/cpp/WavWriter.cpp \
+            core/audio/src/main/cpp/WavReader.cpp \
+            core/audio/src/test/cpp/wav_test.cpp \
+            -o /tmp/studio_wav_test
+          /tmp/studio_wav_test
+
+      - name: Unit tests
+        run: ./gradlew :core:data:testDebugUnitTest --no-daemon
+
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 

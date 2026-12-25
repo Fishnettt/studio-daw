@@ -819,7 +819,7 @@ fun EditorScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (recording) "Recording…" else "Saved automatically · tap to rename",
+                            text = if (recording) "Recording…" else "Saved · tap to rename",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (recording) Accent else StudioTextSecondary,
                             maxLines = 1,

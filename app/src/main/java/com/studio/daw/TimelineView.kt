@@ -100,7 +100,7 @@ internal fun snapToBeat(ms: Long, bpm: Int): Long {
     return ((ms / beat).roundToLong() * beat).toLong()
 }
 
-// BandLab-style arrangement view:
+// Arrangement view:
 //  - fixed track headers on the left (tap a header for track options, + below),
 //  - bar/beat grid ruler + lanes on the right that scroll and pinch-zoom,
 //  - clips: tap to select, drag to move, drag the white edge grips to trim,
@@ -240,7 +240,7 @@ fun TimelineView(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "8-track limit",
+                        text = "$MAX_TRACKS-track limit",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextSecondary,
                         maxLines = 1,

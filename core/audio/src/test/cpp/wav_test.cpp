@@ -1,0 +1,125 @@
+// Host-side regression tests for the WAV reader/writer used by the native
+// engine. Built and run on Linux CI (no Android or Oboe dependency).
+#include "WavReader.h"
+#include "WavWriter.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+static int failures = 0;
+
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                          \
+        }                                                                        \
+    } while (0)
+
+int main() {
+    const std::string stereoPath = "/tmp/studio_wav_test_stereo.wav";
+    {
+        WavWriter writer;
+        CHECK(writer.open(stereoPath, 48000, 2, 16));
+        std::vector<int16_t> frames(480 * 2);
+        for (int i = 0; i < 480; ++i) {
+            frames[2 * i] = 16384;      // +0.5 left
+            frames[2 * i + 1] = -8192;  // -0.25 right
+        }
+        CHECK(writer.write(frames.data(), frames.size()));
+        CHECK(writer.framesWritten() == 480);
+        CHECK(writer.finalize());
+        // Writing after finalize must fail cleanly.
+        int16_t extra = 0;
+        CHECK(!writer.write(&extra, 1));
+    }
+    {
+        WavReader reader;
+        CHECK(reader.open(stereoPath));
+        CHECK(reader.sampleRate() == 48000);
+        CHECK(reader.frames() == 480);
+
+        std::vector<float> out(100 * 2, 0.0f);
+        reader.mixInto(0, 100, out.data(), 0, 1.0f, 1.0f);
+        for (int i = 0; i < 100; ++i) {
+            CHECK(std::fabs(out[2 * i] - 0.5f) < 0.01f);
+            CHECK(std::fabs(out[2 * i + 1] + 0.25f) < 0.01f);
+        }
+
+        // Read past the end: valid frames only, remainder stays untouched.
+        std::vector<float> tail(32 * 2, 0.0f);
+        reader.mixInto(470, 32, tail.data(), 0, 1.0f, 1.0f);
+        CHECK(std::fabs(tail[0] - 0.5f) < 0.01f);
+        CHECK(std::fabs(tail[2 * 9] - 0.5f) < 0.01f);
+        CHECK(std::fabs(tail[2 * 10]) < 1e-6f);
+
+        // Negative clip frame: first 4 output frames are silence.
+        std::vector<float> neg(8 * 2, 0.0f);
+        reader.mixInto(-4, 8, neg.data(), 0, 1.0f, 1.0f);
+        CHECK(std::fabs(neg[0]) < 1e-6f);
+        CHECK(std::fabs(neg[2 * 3]) < 1e-6f);
+        CHECK(std::fabs(neg[2 * 4] - 0.5f) < 0.01f);
+
+        // dstFrameOffset and separate channel gains.
+        std::vector<float> offs(16 * 2, 0.0f);
+        reader.mixInto(0, 4, offs.data(), 4, 0.5f, 2.0f);
+        CHECK(std::fabs(offs[2 * 4] - 0.25f) < 0.01f);
+        CHECK(std::fabs(offs[2 * 4 + 1] + 0.5f) < 0.01f);
+        CHECK(std::fabs(offs[0]) < 1e-6f);
+        reader.close();
+        CHECK(!reader.isOpen());
+    }
+
+    // Mono 24 kHz file read at 48 kHz (linear resample, mono to stereo).
+    const std::string monoPath = "/tmp/studio_wav_test_mono.wav";
+    {
+        WavWriter writer;
+        CHECK(writer.open(monoPath, 24000, 1, 16));
+        std::vector<int16_t> samples(2400);
+        for (int i = 0; i < 2400; ++i) {
+            samples[i] = static_cast<int16_t>(std::sin(i * 0.05) * 12000.0);
+        }
+        CHECK(writer.write(samples.data(), samples.size()));
+        CHECK(writer.finalize());
+    }
+    {
+        WavReader reader;
+        CHECK(reader.open(monoPath));
+        CHECK(reader.sampleRate() == 24000);
+        CHECK(reader.frames() == 2400);
+        std::vector<float> out(4800 * 2, 0.0f);
+        reader.mixInto(0, 4800, out.data(), 0, 0.5f, 0.5f);
+        bool anySignal = false;
+        for (float value : out) {
+            CHECK(std::isfinite(value));
+            if (std::fabs(value) > 0.05f) anySignal = true;
+        }
+        CHECK(anySignal);
+    }
+
+    // Reject a non-WAV file and a missing path.
+    {
+        FILE* f = std::fopen("/tmp/studio_wav_test_bad.wav", "wb");
+        if (f) {
+            std::fputs("not a wave file", f);
+            std::fclose(f);
+        }
+        WavReader reader;
+        CHECK(!reader.open("/tmp/studio_wav_test_bad.wav"));
+        CHECK(!reader.open("/tmp/studio_wav_test_missing.wav"));
+    }
+
+    std::remove(stereoPath.c_str());
+    std::remove(monoPath.c_str());
+    std::remove("/tmp/studio_wav_test_bad.wav");
+
+    if (failures == 0) {
+        std::printf("wav_test: all checks passed\n");
+        return 0;
+    }
+    std::printf("wav_test: %d checks failed\n", failures);
+    return 1;
+}

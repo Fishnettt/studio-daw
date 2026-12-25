@@ -30,7 +30,7 @@ constexpr int32_t kRecordChannels = 1;
 constexpr size_t kWriterChunkSamples = 1024;
 
 // Timeline mixing constants.
-constexpr int kMaxTracks = 8;
+constexpr int kMaxTracks = 16;
 constexpr double kTimelineRate = 48000.0;
 constexpr double kMsToTimelineFrames = kTimelineRate / 1000.0;
 

@@ -67,7 +67,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Mixer bottom sheet, HumHouse-style: a Master strip followed by one narrow
+// Mixer bottom sheet: a Master strip followed by one narrow
 // strip per track. Each track strip carries volume, pan, mute/solo and an EQ
 // button that opens the 3-band Studio EQ with its live response curve. Values
 // apply to the engine immediately while dragging and persist on release.
