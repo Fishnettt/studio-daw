@@ -129,6 +129,7 @@ fun TimelineView(
     onClipEdited: (ClipRef, Long, Long, Long) -> Unit,
     onEmptyRecord: () -> Unit,
     onEmptyImport: () -> Unit,
+    simpleMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scrollX = rememberScrollState()
@@ -222,6 +223,7 @@ fun TimelineView(
                     track = track,
                     index = index,
                     selected = selectedClip?.trackIndex == index,
+                    simpleMode = simpleMode,
                     onToggleMute = { onToggleMute(index) },
                     onToggleSolo = { onToggleSolo(index) },
                     onOpen = { onOpenTrack(index) },
@@ -734,6 +736,7 @@ private fun TrackHeader(
     track: Track,
     index: Int,
     selected: Boolean,
+    simpleMode: Boolean,
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
     onOpen: () -> Unit,
@@ -789,25 +792,27 @@ private fun TrackHeader(
                 stroke = 2.dp,
             )
         }
-        Spacer(Modifier.height(3.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            TrackToggle(
-                label = "M",
-                active = track.muted,
-                activeColor = color,
-                onClick = onToggleMute,
-                modifier = Modifier.weight(1f),
-            )
-            TrackToggle(
-                label = "S",
-                active = track.solo,
-                activeColor = color,
-                onClick = onToggleSolo,
-                modifier = Modifier.weight(1f),
-            )
+        if (!simpleMode) {
+            Spacer(Modifier.height(3.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                TrackToggle(
+                    label = "M",
+                    active = track.muted,
+                    activeColor = color,
+                    onClick = onToggleMute,
+                    modifier = Modifier.weight(1f),
+                )
+                TrackToggle(
+                    label = "S",
+                    active = track.solo,
+                    activeColor = color,
+                    onClick = onToggleSolo,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -940,7 +945,7 @@ private fun EmptyTimelineCard(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Record with your mic or import a WAV file. Up to 8 tracks, right on your phone.",
+            text = "Record with your mic or import a WAV file. Up to $MAX_TRACKS tracks, right on your phone.",
             style = MaterialTheme.typography.bodySmall,
             color = StudioTextSecondary,
             textAlign = TextAlign.Center,

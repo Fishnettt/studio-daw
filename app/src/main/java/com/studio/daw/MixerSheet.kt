@@ -87,8 +87,56 @@ fun MixerSheet(
     onEqChange: (Int, Float, Float, Float) -> Unit,
     onEqFinished: (Int) -> Unit,
     onDismiss: () -> Unit,
+    simpleMode: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioSurfaceElevated,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        MixerPanel(
+            tracks = tracks,
+            masterVolume = masterVolume,
+            onMasterVolumeChange = onMasterVolumeChange,
+            onMasterVolumeFinished = onMasterVolumeFinished,
+            onVolumeChange = onVolumeChange,
+            onVolumeChangeFinished = onVolumeChangeFinished,
+            onPanChange = onPanChange,
+            onPanChangeFinished = onPanChangeFinished,
+            onToggleMute = onToggleMute,
+            onToggleSolo = onToggleSolo,
+            onEqChange = onEqChange,
+            onEqFinished = onEqFinished,
+            simpleMode = simpleMode,
+            modifier = Modifier.padding(bottom = 20.dp),
+        )
+    }
+}
+
+/**
+ * Mixer strips shared by the Studio Mix view (full screen) and the
+ * bottom-sheet mixer. Simple mode hides the pan slider and EQ button.
+ */
+@Composable
+fun MixerPanel(
+    tracks: List<Track>,
+    masterVolume: Float,
+    onMasterVolumeChange: (Float) -> Unit,
+    onMasterVolumeFinished: () -> Unit,
+    onVolumeChange: (Int, Float) -> Unit,
+    onVolumeChangeFinished: (Int) -> Unit,
+    onPanChange: (Int, Float) -> Unit,
+    onPanChangeFinished: (Int) -> Unit,
+    onToggleMute: (Int) -> Unit,
+    onToggleSolo: (Int) -> Unit,
+    onEqChange: (Int, Float, Float, Float) -> Unit,
+    onEqFinished: (Int) -> Unit,
+    simpleMode: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     var eqIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -101,73 +149,69 @@ fun MixerSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
-        contentColor = StudioTextPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
-    ) {
-        Column(
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 20.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Mixer",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = StudioTextPrimary,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "${tracks.size} of $MAX_TRACKS tracks",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioTextSecondary,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MasterStrip(
-                    volume = masterVolume,
-                    peak = masterPeak,
-                    onChange = onMasterVolumeChange,
-                    onFinished = onMasterVolumeFinished,
-                )
-                tracks.forEachIndexed { index, track ->
-                    ChannelStrip(
-                        index = index,
-                        track = track,
-                        peak = trackPeaks.getOrElse(index) { 0f },
-                        onVolumeChange = { onVolumeChange(index, it) },
-                        onVolumeChangeFinished = { onVolumeChangeFinished(index) },
-                        onPanChange = { onPanChange(index, it) },
-                        onPanChangeFinished = { onPanChangeFinished(index) },
-                        onToggleMute = { onToggleMute(index) },
-                        onToggleSolo = { onToggleSolo(index) },
-                        onOpenEq = { eqIndex = index },
-                    )
-                }
-            }
-            if (tracks.isEmpty()) {
-                Text(
-                    text = "No tracks to mix yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = StudioTextSecondary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            Text(
+                text = "Mix",
+                style = MaterialTheme.typography.titleSmall,
+                color = StudioTextPrimary,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "${tracks.size} of $MAX_TRACKS tracks",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MasterStrip(
+                volume = masterVolume,
+                peak = masterPeak,
+                onChange = onMasterVolumeChange,
+                onFinished = onMasterVolumeFinished,
+            )
+            tracks.forEachIndexed { index, track ->
+                ChannelStrip(
+                    index = index,
+                    track = track,
+                    peak = trackPeaks.getOrElse(index) { 0f },
+                    simpleMode = simpleMode,
+                    onVolumeChange = { onVolumeChange(index, it) },
+                    onVolumeChangeFinished = { onVolumeChangeFinished(index) },
+                    onPanChange = { onPanChange(index, it) },
+                    onPanChangeFinished = { onPanChangeFinished(index) },
+                    onToggleMute = { onToggleMute(index) },
+                    onToggleSolo = { onToggleSolo(index) },
+                    onOpenEq = { eqIndex = index },
                 )
             }
+        }
+        if (tracks.isEmpty()) {
+            Text(
+                text = "No tracks to mix yet. Add a track in Record view first.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = StudioTextSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        } else if (simpleMode) {
+            Text(
+                text = "Simple mode shows volume, mute and solo. Switch to Pro for pan and EQ.",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
     }
 
@@ -257,6 +301,7 @@ private fun ChannelStrip(
     index: Int,
     track: Track,
     peak: Float,
+    simpleMode: Boolean,
     onVolumeChange: (Float) -> Unit,
     onVolumeChangeFinished: () -> Unit,
     onPanChange: (Float) -> Unit,
@@ -315,63 +360,86 @@ private fun ChannelStrip(
                 .width(40.dp)
                 .height(4.dp),
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Pan",
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondary,
-            maxLines = 1,
-        )
-        Slider(
-            value = track.pan,
-            onValueChange = onPanChange,
-            onValueChangeFinished = onPanChangeFinished,
-            valueRange = -1f..1f,
-            colors = SliderDefaults.colors(
-                thumbColor = color,
-                activeTrackColor = color,
-                inactiveTrackColor = StudioBorder,
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
-            modifier = Modifier.width(48.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TrackToggle(
-                label = "M",
-                active = track.muted,
-                activeColor = color,
-                onClick = onToggleMute,
-                modifier = Modifier.weight(1f),
-            )
-            TrackToggle(
-                label = "S",
-                active = track.solo,
-                activeColor = color,
-                onClick = onToggleSolo,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (eqActive) color else StudioBorder.copy(alpha = 0.7f))
-                .clickable(onClick = onOpenEq),
-            contentAlignment = Alignment.Center,
-        ) {
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "EQ",
+                text = "Pan",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (eqActive) StudioSurface else StudioTextSecondary,
+                color = StudioTextSecondary,
                 maxLines = 1,
             )
+            Slider(
+                value = track.pan,
+                onValueChange = onPanChange,
+                onValueChangeFinished = onPanChangeFinished,
+                valueRange = -1f..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = color,
+                    activeTrackColor = color,
+                    inactiveTrackColor = StudioBorder,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                ),
+                modifier = Modifier.width(48.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TrackToggle(
+                    label = "M",
+                    active = track.muted,
+                    activeColor = color,
+                    onClick = onToggleMute,
+                    modifier = Modifier.weight(1f),
+                )
+                TrackToggle(
+                    label = "S",
+                    active = track.solo,
+                    activeColor = color,
+                    onClick = onToggleSolo,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (eqActive) color else StudioBorder.copy(alpha = 0.7f))
+                    .clickable(onClick = onOpenEq),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "EQ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (eqActive) StudioSurface else StudioTextSecondary,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TrackToggle(
+                    label = "M",
+                    active = track.muted,
+                    activeColor = color,
+                    onClick = onToggleMute,
+                    modifier = Modifier.weight(1f),
+                )
+                TrackToggle(
+                    label = "S",
+                    active = track.solo,
+                    activeColor = color,
+                    onClick = onToggleSolo,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

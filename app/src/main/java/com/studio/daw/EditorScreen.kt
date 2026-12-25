@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +99,7 @@ private const val RECORDING_ROLL_MS = 3_600_000L
 fun EditorScreen(
     projectId: String,
     store: ProjectStore,
+    initialStatus: String? = null,
     onBack: () -> Unit,
 ) {
     SystemBarIcons(darkIcons = false)
@@ -117,11 +119,13 @@ fun EditorScreen(
     var dpPerSecond by rememberSaveable(projectId) { mutableFloatStateOf(48f) }
     var timelineWidthPx by remember { mutableStateOf(0) }
     var selectedClip by remember(projectId) { mutableStateOf<ClipRef?>(null) }
-    var status by remember(projectId) { mutableStateOf<String?>(null) }
+    var status by remember(projectId) { mutableStateOf(initialStatus) }
     var menuOpen by remember { mutableStateOf(false) }
     var newTrackOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var mixerOpen by remember { mutableStateOf(false) }
+    // Studio section: 0 = Record (arrangement), 1 = Mix. Simple mode is default.
+    var section by rememberSaveable(projectId) { mutableStateOf(0) }
+    var proMode by rememberSaveable { mutableStateOf(false) }
     var helpOpen by remember { mutableStateOf(false) }
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
@@ -256,7 +260,7 @@ fun EditorScreen(
         }
         val current = project ?: return
         if (current.tracks.size >= MAX_TRACKS) {
-            status = "All 8 tracks are in use. Delete a track to duplicate another."
+            status = "All $MAX_TRACKS tracks are in use. Delete a track to duplicate another."
             return
         }
         val track = current.tracks.getOrNull(index) ?: return
@@ -478,7 +482,7 @@ fun EditorScreen(
             return
         }
         if (current.tracks.size >= MAX_TRACKS) {
-            status = "All 8 tracks are in use. Delete a track to record another."
+            status = "All $MAX_TRACKS tracks are in use. Delete a track to record another."
             return
         }
         val clipId = UUID.randomUUID().toString()
@@ -601,7 +605,7 @@ fun EditorScreen(
             when {
                 recording -> status = "Stop recording before importing."
                 current == null -> status = "Project is no longer available."
-                current.tracks.size >= MAX_TRACKS -> status = "All 8 tracks are in use. Delete a track to import another."
+                current.tracks.size >= MAX_TRACKS -> status = "All $MAX_TRACKS tracks are in use. Delete a track to import another."
                 else -> {
                     val clipId = UUID.randomUUID().toString()
                     val startMs = if (current.snapEnabled) {
@@ -878,7 +882,33 @@ fun EditorScreen(
                     }
                 }
 
-                // --- Info strip: position, snap, tempo, zoom ---
+                // --- Studio section (Record / Mix) and Simple / Pro switch ---
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .background(StudioSurface)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ModeSegment(
+                        options = listOf("Record", "Mix"),
+                        selected = section,
+                        onSelect = { index ->
+                            if (!recording && !exporting) section = index
+                        },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    ModeSegment(
+                        options = listOf("Simple", "Pro"),
+                        selected = if (proMode) 1 else 0,
+                        onSelect = { index -> proMode = index == 1 },
+                    )
+                }
+
+                // --- Info strip: position, snap, tempo, zoom (Pro mode, Record view) ---
+                if (proMode && section == 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -938,6 +968,8 @@ fun EditorScreen(
                     }
                 }
 
+                }
+
                 status?.let { message ->
                     Row(
                         modifier = Modifier
@@ -953,6 +985,27 @@ fun EditorScreen(
                     }
                 }
 
+                if (section == 1) {
+                    MixerPanel(
+                        tracks = current.tracks,
+                        masterVolume = current.masterVolume,
+                        onMasterVolumeChange = { value -> changeMasterVolume(value) },
+                        onMasterVolumeFinished = {},
+                        onVolumeChange = { index, value -> changeVolume(index, value) },
+                        onVolumeChangeFinished = {},
+                        onPanChange = { index, value -> changePan(index, value) },
+                        onPanChangeFinished = {},
+                        onToggleMute = { index -> toggleMute(index) },
+                        onToggleSolo = { index -> toggleSolo(index) },
+                        onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
+                        onEqFinished = {},
+                        simpleMode = !proMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                    )
+                } else {
                 // --- Arrangement timeline ---
                 Box(
                     modifier = Modifier
@@ -984,6 +1037,7 @@ fun EditorScreen(
                         },
                         onEmptyRecord = { toggleRecord() },
                         onEmptyImport = { importLauncher.launch(arrayOf("audio/*")) },
+                        simpleMode = !proMode,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1040,6 +1094,8 @@ fun EditorScreen(
                     }
                 }
 
+                }
+
                 // --- Bottom transport ---
                 TransportBar(
                     playing = playing,
@@ -1047,15 +1103,21 @@ fun EditorScreen(
                     loopEnabled = loopEnabled,
                     metronomeEnabled = metronomeNow,
                     exporting = exporting,
+                    mixActive = section == 1,
                     onRewind = { seekTo(0L) },
                     onPlayPause = { togglePlay() },
-                    onRecord = { toggleRecord() },
+                    onRecord = {
+                        if (!exporting) {
+                            if (!recording) section = 0
+                            toggleRecord()
+                        }
+                    },
                     onLoop = {
                         loopEnabled = !loopEnabled
                         status = if (loopEnabled) "Loop on — playback repeats the project." else "Loop off."
                     },
                     onMetronome = { setMetronomeEnabled(!metronomeNow) },
-                    onMixer = { if (!exporting) mixerOpen = true },
+                    onMixer = { if (!exporting && !recording) section = 1 },
                 )
             }
 
@@ -1098,24 +1160,6 @@ fun EditorScreen(
                         onDismiss = { trackSheetIndex = null },
                     )
                 }
-            }
-
-            if (mixerOpen) {
-                MixerSheet(
-                    tracks = current.tracks,
-                    masterVolume = current.masterVolume,
-                    onMasterVolumeChange = { value -> changeMasterVolume(value) },
-                    onMasterVolumeFinished = {},
-                    onVolumeChange = { index, value -> changeVolume(index, value) },
-                    onVolumeChangeFinished = {},
-                    onPanChange = { index, value -> changePan(index, value) },
-                    onPanChangeFinished = {},
-                    onToggleMute = { index -> toggleMute(index) },
-                    onToggleSolo = { index -> toggleSolo(index) },
-                    onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
-                    onEqFinished = {},
-                    onDismiss = { mixerOpen = false },
-                )
             }
 
             if (settingsOpen) {
@@ -1200,6 +1244,7 @@ private fun TransportBar(
     loopEnabled: Boolean,
     metronomeEnabled: Boolean,
     exporting: Boolean,
+    mixActive: Boolean,
     onRewind: () -> Unit,
     onPlayPause: () -> Unit,
     onRecord: () -> Unit,
@@ -1256,7 +1301,48 @@ private fun TransportBar(
             icon = StudioIconKind.Mixer,
             onClick = onMixer,
             modifier = Modifier.weight(1f),
+            active = mixActive,
         )
+    }
+}
+
+@Composable
+private fun ModeSegment(
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioSurfaceElevated)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { index, label ->
+            val active = index == selected
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) StudioBorder else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (active) "$label, selected" else label
+                    }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) StudioTextPrimary else StudioTextSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -1412,7 +1498,7 @@ private fun formatFileSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun importWav(
+internal fun importWav(
     context: Context,
     store: ProjectStore,
     projectId: String,
@@ -1420,6 +1506,10 @@ private fun importWav(
     clipId: String,
     startMs: Long,
 ): Pair<Project?, String?> {
+    val before = store.loadProject(projectId) ?: return null to "Project not found."
+    if (before.tracks.size >= MAX_TRACKS) {
+        return null to "This project already has $MAX_TRACKS tracks."
+    }
     val file = store.newClipFile(projectId, clipId)
     val copied = try {
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -1431,12 +1521,12 @@ private fun importWav(
     }
     if (!copied) {
         file.delete()
-        return null to "Could not read the selected file."
+        return null to "Could not copy the selected file. Check free storage and try again."
     }
     val info = WavFiles.readInfo(file)
     if (info == null) {
         file.delete()
-        return null to "Only WAV files (PCM or float) are supported."
+        return null to "Only WAV files (PCM or float) can be imported right now. Pick a .wav file."
     }
     val existing = store.loadProject(projectId)
     if (existing == null) {

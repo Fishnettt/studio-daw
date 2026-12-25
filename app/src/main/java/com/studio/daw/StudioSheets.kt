@@ -505,7 +505,7 @@ fun HelpSheet(onDismiss: () -> Unit) {
                 listOf(
                     "Tap ⋮ → Export mixdown to render a 48 kHz, 16-bit stereo WAV, then share it.",
                     "Undo and Redo (top bar) cover arranging, recording, importing and track changes.",
-                    "Everything stays on your phone: no account, no upload, up to 8 tracks.",
+                    "Everything stays on your phone: no account, no upload, up to $MAX_TRACKS tracks.",
                 ),
             )
         }

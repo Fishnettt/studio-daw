@@ -41,7 +41,7 @@ import com.studio.design.StudioTextPrimary
 enum class StudioIconKind {
     Back, Undo, Redo, More, Play, Pause, Record, Stop, Rewind,
     Loop, Click, Mixer, Plus, Trash, Scissors, Copy, Close,
-    Up, Down, Export, Import, Minus, Check,
+    Up, Down, Export, Import, Minus, Check, Home, Library, Template, Chevron,
 }
 
 @Composable
@@ -171,6 +171,21 @@ fun StudioIcon(
                 poly(listOf(0.32f to 0.52f, 0.5f to 0.70f, 0.68f to 0.52f))
                 poly(listOf(0.18f to 0.62f, 0.18f to 0.84f, 0.82f to 0.84f, 0.82f to 0.62f))
             }
+            StudioIconKind.Home -> {
+                poly(listOf(0.14f to 0.5f, 0.5f to 0.16f, 0.86f to 0.5f))
+                poly(listOf(0.24f to 0.44f, 0.24f to 0.84f, 0.76f to 0.84f, 0.76f to 0.44f))
+            }
+            StudioIconKind.Library -> {
+                poly(listOf(0.14f to 0.32f, 0.42f to 0.32f, 0.5f to 0.42f, 0.86f to 0.42f, 0.86f to 0.82f, 0.14f to 0.82f), close = true)
+                line(0.14f, 0.48f, 0.86f, 0.48f)
+            }
+            StudioIconKind.Template -> {
+                poly(listOf(0.16f to 0.2f, 0.84f to 0.2f, 0.84f to 0.8f, 0.16f to 0.8f), close = true)
+                line(0.16f, 0.38f, 0.84f, 0.38f)
+                line(0.42f, 0.38f, 0.42f, 0.8f)
+                line(0.42f, 0.59f, 0.84f, 0.59f)
+            }
+            StudioIconKind.Chevron -> poly(listOf(0.38f to 0.2f, 0.66f to 0.5f, 0.38f to 0.8f))
         }
     }
 }
