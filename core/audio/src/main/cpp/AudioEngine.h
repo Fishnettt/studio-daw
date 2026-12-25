@@ -55,6 +55,16 @@ public:
     // destination WAV; stopRecording() finalises the file and returns the
     // recorded duration in milliseconds (0 when nothing usable was captured).
     bool startRecording(const std::string& wavPath);
+    // Opens the mic and destination WAV but keeps samples out of the file
+    // until startCountIn() pre-roll finishes (or the recording is cancelled).
+    bool startRecordingDeferred(const std::string& wavPath);
+    // Plays a click-only count-in for bars * beatsPerBar beats, then starts
+    // the transport at the last seek position and lets the take record.
+    bool startCountIn(int bpm, int beatsPerBar, int bars);
+    bool isCountingIn() const noexcept;
+    long long countInRemainingMs() const noexcept;
+    // Measured input + output latency (ms) captured when recording opened.
+    float recordLatencyMs() const noexcept;
     long long stopRecording();
 
     // --- P2 playback / timeline ---
@@ -117,6 +127,9 @@ private:
     // Writer-thread loop: drains mPcmQueue into mWavWriter.
     void writerLoop();
 
+    // Opens input stream + WAV; armed=true keeps the writer gated until the
+    // render thread releases it after the count-in.
+    bool startRecordingInternal(const std::string& wavPath, bool armed);
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
     // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
@@ -148,6 +161,12 @@ private:
     std::atomic<bool> mRecordFailed{false};
     std::atomic<uint64_t> mRecordDropped{0};
     uint32_t mRecordSampleRate = 0;
+    // True only while captured input should be written (false during a
+    // count-in pre-roll and after stop is requested).
+    std::atomic<bool> mRecordGateOpen{true};
+    std::atomic<bool> mCountingIn{false};
+    std::atomic<int64_t> mCountInRemainingUs{0};
+    std::atomic<float> mRecordLatencyMs{0.0f};
 
     // --- P2 timeline playback path ---
     static constexpr uint32_t kRingCapacityFrames = 32768; // ~683 ms at 48 kHz

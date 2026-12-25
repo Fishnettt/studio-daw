@@ -724,6 +724,11 @@ void AudioEngine::renderLoop() {
     bool metronomeEnabled = false;
     int metronomeBpm = 120;
     int metronomeBeats = 4;
+    bool countingIn = false;
+    int countInBpm = 120;
+    int countInBeats = 4;
+    int64_t countInFrame = 0;
+    int64_t countInTotalFrames = 0;
     auto resetMeters = [this]() {
         for (int i = 0; i < kMaxTracks; ++i) {
             mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
@@ -747,6 +752,9 @@ void AudioEngine::renderLoop() {
                     break;
                 }
                 case CommandType::Play: {
+                    countingIn = false;
+                    mCountingIn.store(false, std::memory_order_release);
+                    mCountInRemainingUs.store(0, std::memory_order_relaxed);
                     // Only auto-rewind from the project end when looping is off:
                     // overdub recording enables a long loop and starts at the end.
                     if (!loopEnabled && mRenderTimeline && mRenderTimeline->endFrame > 0 &&
@@ -762,6 +770,10 @@ void AudioEngine::renderLoop() {
                     break;
                 }
                 case CommandType::Pause: {
+                    countingIn = false;
+                    mCountingIn.store(false, std::memory_order_release);
+                    mCountInRemainingUs.store(0, std::memory_order_relaxed);
+                    mRecordGateOpen.store(false, std::memory_order_release);
                     if (playing) {
                         playing = false;
                         mTransportPlaying.store(false, std::memory_order_release);
@@ -832,6 +844,31 @@ void AudioEngine::renderLoop() {
                     }
                     break;
                 }
+                case CommandType::StartCountIn: {
+                    const int bars = std::clamp(command.index, 1, 4);
+                    countInBpm = std::clamp(static_cast<int>(std::lround(command.value)), 40, 240);
+                    countInBeats = command.value2 > 0.5f
+                        ? std::clamp(static_cast<int>(std::lround(command.value2)), 1, 12)
+                        : 4;
+                    const double beatFrames = 60.0 * static_cast<double>(mSampleRate) /
+                                              static_cast<double>(countInBpm);
+                    countInTotalFrames = static_cast<int64_t>(std::llround(
+                        static_cast<double>(bars * countInBeats) * beatFrames));
+                    countInFrame = 0;
+                    countingIn = countInTotalFrames > 0;
+                    playing = false;
+                    mTransportPlaying.store(false, std::memory_order_release);
+                    mPlayingFlag.store(false, std::memory_order_release);
+                    mRecordGateOpen.store(false, std::memory_order_release);
+                    mCountingIn.store(countingIn, std::memory_order_release);
+                    mCountInRemainingUs.store(
+                        countingIn ? countInTotalFrames * 1000000LL /
+                                         std::max(1, mSampleRate)
+                                   : 0,
+                        std::memory_order_relaxed);
+                    publish(renderFrame);
+                    break;
+                }
                 case CommandType::SetMetronome: {
                     metronomeEnabled = command.index != 0;
                     metronomeBpm = std::clamp(static_cast<int>(std::lround(command.value)), 40, 240);
@@ -843,6 +880,45 @@ void AudioEngine::renderLoop() {
                 default:
                     break;
             }
+        }
+
+        if (countingIn) {
+            if (mRing.availableToRead() >= targetFill) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            if (mRing.availableToWrite() < kBlockFrames) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            const int64_t remaining = countInTotalFrames - countInFrame;
+            const uint32_t frames = static_cast<uint32_t>(
+                std::min<int64_t>(kBlockFrames, std::max<int64_t>(0, remaining)));
+            if (frames == 0) {
+                countingIn = false;
+            } else {
+                std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
+                addMetronome(block.data(), countInFrame, frames, countInBpm, countInBeats);
+                mRing.write(block.data(), frames);
+                countInFrame += static_cast<int64_t>(frames);
+                mCountInRemainingUs.store(
+                    (countInTotalFrames - countInFrame) * 1000000LL / std::max(1, mSampleRate),
+                    std::memory_order_relaxed);
+                if (countInFrame < countInTotalFrames) {
+                    continue;
+                }
+                countingIn = false;
+            }
+            // Pre-roll finished: release the take and start the transport at
+            // the frame chosen by the last Seek.
+            mCountingIn.store(false, std::memory_order_release);
+            mCountInRemainingUs.store(0, std::memory_order_relaxed);
+            mRecordGateOpen.store(true, std::memory_order_release);
+            playing = true;
+            mTransportPlaying.store(false, std::memory_order_release);
+            mPlayingFlag.store(true, std::memory_order_release);
+            publish(renderFrame);
+            continue;
         }
 
         if (!playing) {
@@ -946,6 +1022,9 @@ void AudioEngine::renderLoop() {
     mRenderTimeline = nullptr;
     mTransportPlaying.store(false, std::memory_order_release);
     mPlayingFlag.store(false, std::memory_order_release);
+    mCountingIn.store(false, std::memory_order_release);
+    mCountInRemainingUs.store(0, std::memory_order_relaxed);
+    mRecordGateOpen.store(false, std::memory_order_release);
 }
 
 // ---------------------------------------------------------------------------
@@ -1006,30 +1085,53 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
 // ---------------------------------------------------------------------------
 
 bool AudioEngine::startRecording(const std::string& wavPath) {
+    return startRecordingInternal(wavPath, false);
+}
+
+bool AudioEngine::startRecordingDeferred(const std::string& wavPath) {
+    return startRecordingInternal(wavPath, true);
+}
+
+bool AudioEngine::startRecordingInternal(const std::string& wavPath, bool armed) {
     std::lock_guard<std::mutex> lock(mControlMutex);
     if (mInputStream || mRecordThread.joinable()) {
         return false; // one recording session at a time
     }
 
     const auto self = shared_from_this();
-    oboe::AudioStreamBuilder builder;
-    // Input: mono PCM16 at the device's native rate. Format and channel
-    // conversion are explicitly enabled so the callback always receives the
-    // layout the WAV header advertises, even on devices whose mic is stereo or
-    // does not expose I16 natively. Same portable LowLatency + Shared path as
-    // the output stream.
-    builder.setDirection(oboe::Direction::Input)
-            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-            ->setSharingMode(oboe::SharingMode::Shared)
-            ->setFormat(oboe::AudioFormat::I16)
-            ->setChannelCount(kRecordChannels)
-            ->setFormatConversionAllowed(true)
-            ->setChannelConversionAllowed(true)
-            ->setDataCallback(self)
-            ->setErrorCallback(self);
+    auto openInput = [&self](bool force48k,
+                             std::shared_ptr<oboe::AudioStream>& out) -> oboe::Result {
+        oboe::AudioStreamBuilder builder;
+        // Input: mono PCM16. Format, channel and (when forced) sample-rate
+        // conversion are enabled so the callback layout always matches the WAV
+        // header on every device/backend.
+        builder.setDirection(oboe::Direction::Input)
+                ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                ->setSharingMode(oboe::SharingMode::Shared)
+                ->setFormat(oboe::AudioFormat::I16)
+                ->setChannelCount(kRecordChannels)
+                ->setFormatConversionAllowed(true)
+                ->setChannelConversionAllowed(true)
+                ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
+                ->setDataCallback(self)
+                ->setErrorCallback(self);
+        if (force48k) {
+            builder.setSampleRate(kOutputSampleRate);
+        }
+        return builder.openStream(out);
+    };
 
     std::shared_ptr<oboe::AudioStream> stream;
-    const oboe::Result opened = builder.openStream(stream);
+    // Try the 48 kHz project rate first so takes line up with the timeline
+    // without drift; fall back to the device rate if the mic refuses it.
+    oboe::Result opened = openInput(true, stream);
+    if (opened != oboe::Result::OK || !stream) {
+        if (stream) {
+            stream->close();
+            stream.reset();
+        }
+        opened = openInput(false, stream);
+    }
     if (opened != oboe::Result::OK || !stream) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "input openStream failed: %s",
                             oboe::convertToText(opened));
@@ -1046,9 +1148,28 @@ bool AudioEngine::startRecording(const std::string& wavPath) {
         return false;
     }
 
+    // Input + output latency estimate reported by the audio backend (ms).
+    double latencyMs = 0.0;
+    if (mStream) {
+        auto r = mStream->calculateLatencyMillis();
+        if (r.error() == oboe::Result::OK) {
+            latencyMs += r.value();
+        }
+    }
+    {
+        auto r = stream->calculateLatencyMillis();
+        if (r.error() == oboe::Result::OK) {
+            latencyMs += r.value();
+        }
+    }
+    mRecordLatencyMs.store(static_cast<float>(latencyMs), std::memory_order_relaxed);
+
     mRecordSampleRate = sampleRate;
     mRecordDropped.store(0, std::memory_order_relaxed);
     mRecordFailed.store(false, std::memory_order_relaxed);
+    mRecordGateOpen.store(!armed, std::memory_order_release);
+    mCountingIn.store(false, std::memory_order_release);
+    mCountInRemainingUs.store(0, std::memory_order_relaxed);
     mPcmQueue.reset();
     mInputStream = std::move(stream);
     mRecordActive.store(true, std::memory_order_release);
@@ -1057,6 +1178,7 @@ bool AudioEngine::startRecording(const std::string& wavPath) {
         mRecordThread = std::thread(&AudioEngine::writerLoop, this);
     } catch (...) {
         mRecordActive.store(false, std::memory_order_release);
+        mRecordGateOpen.store(false, std::memory_order_release);
         mInputStream->close();
         mInputStream.reset();
         mWavWriter.finalize();
@@ -1068,6 +1190,7 @@ bool AudioEngine::startRecording(const std::string& wavPath) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "input requestStart failed: %s",
                             oboe::convertToText(started));
         mRecordActive.store(false, std::memory_order_release);
+        mRecordGateOpen.store(false, std::memory_order_release);
         mInputStream->close();
         mInputStream.reset();
         mRecordThread.join();
@@ -1076,9 +1199,34 @@ bool AudioEngine::startRecording(const std::string& wavPath) {
     }
 
     __android_log_print(ANDROID_LOG_INFO, kTag,
-                        "recording started: %u Hz, %d ch, PCM16 -> %s",
-                        sampleRate, kRecordChannels, wavPath.c_str());
+                        "recording opened: %u Hz, %d ch, PCM16, latency %.1f ms, armed=%d -> %s",
+                        sampleRate, kRecordChannels, latencyMs, armed ? 1 : 0, wavPath.c_str());
     return true;
+}
+
+bool AudioEngine::startCountIn(int bpm, int beatsPerBar, int bars) {
+    const int clampedBpm = std::clamp(bpm, 40, 240);
+    const int beats = beatsPerBar > 0 ? beatsPerBar : 4;
+    const int clampedBars = std::clamp(bars, 1, 4);
+    mCountingIn.store(true, std::memory_order_release);
+    if (!pushCommand(CommandType::StartCountIn, clampedBars,
+                     static_cast<float>(clampedBpm), 0, static_cast<float>(beats))) {
+        mCountingIn.store(false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+bool AudioEngine::isCountingIn() const noexcept {
+    return mCountingIn.load(std::memory_order_acquire);
+}
+
+long long AudioEngine::countInRemainingMs() const noexcept {
+    return mCountInRemainingUs.load(std::memory_order_relaxed) / 1000;
+}
+
+float AudioEngine::recordLatencyMs() const noexcept {
+    return mRecordLatencyMs.load(std::memory_order_relaxed);
 }
 
 long long AudioEngine::stopRecording() {
@@ -1086,6 +1234,13 @@ long long AudioEngine::stopRecording() {
     if (!mInputStream && !mRecordThread.joinable()) {
         return 0;
     }
+
+    // Stop any count-in pre-roll / transport and gate off captured samples so
+    // nothing new enters the file while we close.
+    mRecordGateOpen.store(false, std::memory_order_release);
+    mCountingIn.store(false, std::memory_order_release);
+    mCountInRemainingUs.store(0, std::memory_order_relaxed);
+    pushCommand(CommandType::Pause);
 
     // Close the input stream first: close() waits for the in-flight callback,
     // so once it returns no more samples can be produced. Only then can the
@@ -1133,6 +1288,10 @@ void AudioEngine::captureInput(void* audioData, int32_t numFrames) noexcept {
     // Real-time input callback: copy PCM16 mono samples into the SPSC ring and
     // return immediately. A full ring (writer stalled) drops samples instead
     // of blocking the audio thread; the control side logs the count on stop.
+    // Samples are discarded while the take is gated (count-in pre-roll).
+    if (!mRecordGateOpen.load(std::memory_order_acquire)) {
+        return;
+    }
     const auto* samples = static_cast<const int16_t*>(audioData);
     const auto count = static_cast<size_t>(numFrames);
     for (size_t i = 0; i < count; ++i) {
@@ -1214,6 +1373,9 @@ void AudioEngine::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result 
                         isInput ? "input" : "output", oboe::convertToText(error));
     if (isInput) {
         mRecordActive.store(false, std::memory_order_release);
+        mRecordGateOpen.store(false, std::memory_order_release);
+        mCountingIn.store(false, std::memory_order_release);
+        mCountInRemainingUs.store(0, std::memory_order_relaxed);
     } else {
         mRunning.store(false);
         mPlayingFlag.store(false, std::memory_order_release);

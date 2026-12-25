@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,10 +107,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private const val MIN_SPLIT_MS = 150L
 private const val MAX_UNDO = 40
 private const val RECORDING_ROLL_MS = 3_600_000L
+
+/** True when audio currently routes to a Bluetooth output (adds audible delay). */
+private fun isBluetoothOutput(context: Context): Boolean {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+    return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+    }
+}
 
 @Composable
 fun EditorScreen(
@@ -126,6 +143,12 @@ fun EditorScreen(
     var engineReady by remember(projectId) { mutableStateOf(false) }
     var playing by remember(projectId) { mutableStateOf(false) }
     var recording by remember(projectId) { mutableStateOf(false) }
+    // Count-in pre-roll is running: the mic is open but the take is gated.
+    var countingIn by remember(projectId) { mutableStateOf(false) }
+    // Track id receiving the next take (null = create a new track).
+    var punchTrackId by remember(projectId) { mutableStateOf<String?>(null) }
+    // Input + output latency reported by the audio backend when the mic opened.
+    var measuredLatencyMs by remember(projectId) { mutableFloatStateOf(0f) }
     var activeClipId by remember(projectId) { mutableStateOf<String?>(null) }
     var recordStartMs by remember(projectId) { mutableStateOf(0L) }
     var playheadMs by remember(projectId) { mutableStateOf(0L) }
@@ -248,6 +271,20 @@ fun EditorScreen(
         commit(current.copy(metronomeEnabled = enabled))
     }
 
+    fun setCountInBars(bars: Int) {
+        val current = project ?: return
+        val clamped = bars.coerceIn(0, 2)
+        if (clamped == current.countInBars) return
+        commit(current.copy(countInBars = clamped))
+    }
+
+    fun setRecordOffsetMs(offset: Int) {
+        val current = project ?: return
+        val clamped = offset.coerceIn(-100, 100)
+        if (clamped == current.recordOffsetMs) return
+        commit(current.copy(recordOffsetMs = clamped))
+    }
+
     // --- Track edits ---
 
     fun renameTrack(index: Int, newName: String) {
@@ -326,6 +363,7 @@ fun EditorScreen(
         }
         val current = project ?: return
         if (index !in current.tracks.indices) return
+        if (punchTrackId == current.tracks[index].id) punchTrackId = null
         val list = current.tracks.toMutableList().also { it.removeAt(index) }
         selectedClip = selectedClip?.let { ref ->
             when {
@@ -447,29 +485,69 @@ fun EditorScreen(
         val current = project
         val clipId = activeClipId
         val startMs = recordStartMs
+        val wasCountingIn = countingIn
         AudioEngine.pause()
-        val durationMs = AudioEngine.stopRecording()
+        val rawDurationMs = AudioEngine.stopRecording()
         activeClipId = null
         recording = false
+        countingIn = false
         playing = false
         if (current == null) return
         AudioEngine.setLoop(loopEnabled, current.totalDurationMs())
         AudioEngine.seek(startMs)
         playheadMs = startMs
         if (clipId == null) return
-        if (durationMs < 120L) {
+        // Trim the head by measured round-trip latency + the user's manual
+        // calibration so the audio lines up with the bar it was played to.
+        val trimMs = (measuredLatencyMs + current.recordOffsetMs)
+            .roundToLong()
+            .coerceIn(0L, 400L)
+            .coerceAtMost((rawDurationMs - 120L).coerceAtLeast(0L))
+        val usableMs = rawDurationMs - trimMs
+        if (usableMs < 120L) {
             store.clipFile(current, Clip(id = clipId, file = "clips/$clipId.wav", durationMs = 0L)).delete()
-            status = "Recording was too short — hold Record and play for longer."
+            status = if (wasCountingIn) {
+                "Recording cancelled."
+            } else {
+                "Recording was too short — hold Record and play for longer."
+            }
             return
         }
         val clip = Clip(
             id = UUID.randomUUID().toString(),
             file = "clips/$clipId.wav",
             startMs = startMs,
-            durationMs = durationMs,
-            sourceOffsetMs = 0L,
-            sourceDurationMs = durationMs,
+            durationMs = usableMs,
+            sourceOffsetMs = trimMs,
+            sourceDurationMs = rawDurationMs,
         )
+        val trimNote = if (trimMs > 0L) " Latency trim " + trimMs + " ms." else ""
+        val targetId = punchTrackId
+        val punchIndex = if (targetId != null) {
+            current.tracks.indexOfFirst { it.id == targetId }
+        } else {
+            -1
+        }
+        if (punchIndex >= 0) {
+            val target = current.tracks[punchIndex]
+            val updated = store.updateTrack(current.id, target.id) { it.copy(clips = it.clips + clip) }
+            if (updated == null) {
+                status = "Could not save the recording."
+                return
+            }
+            pushHistory(current)
+            project = updated
+            val idx = updated.tracks.indexOfFirst { it.id == target.id }
+            selectedClip = if (idx >= 0) ClipRef(idx, clip.id) else null
+            status = "Punched " + formatTimer(usableMs) + " onto " + target.name + "." + trimNote
+            return
+        }
+        if (targetId != null) punchTrackId = null
+        if (current.tracks.size >= MAX_TRACKS) {
+            store.clipFile(current, Clip(id = clipId, file = "clips/$clipId.wav", durationMs = 0L)).delete()
+            status = "All $MAX_TRACKS tracks are in use — the take could not be added."
+            return
+        }
         val colorIndex = (0 until TrackColors.size).firstOrNull { c ->
             current.tracks.none { it.colorIndex == c }
         } ?: (current.tracks.size % TrackColors.size)
@@ -487,7 +565,7 @@ fun EditorScreen(
         project = updated
         val newIndex = updated.tracks.indexOfFirst { it.id == newTrack.id }
         selectedClip = if (newIndex >= 0) ClipRef(newIndex, clip.id) else null
-        status = "Recorded ${formatTimer(durationMs)} on a new track."
+        status = "Recorded " + formatTimer(usableMs) + " on a new track." + trimNote
     }
 
     fun beginRecording() {
@@ -497,34 +575,76 @@ fun EditorScreen(
             status = "Audio engine is not ready yet."
             return
         }
-        if (current.tracks.size >= MAX_TRACKS) {
+        val punchTarget = punchTrackId?.let { id -> current.tracks.firstOrNull { it.id == id } }
+        if (current.tracks.size >= MAX_TRACKS && punchTarget == null) {
             status = "All $MAX_TRACKS tracks are in use. Delete a track to record another."
             return
         }
         val clipId = UUID.randomUUID().toString()
         val file = store.newClipFile(current.id, clipId)
-        if (!AudioEngine.startRecording(file.absolutePath)) {
+        val bars = current.countInBars.coerceIn(0, 2)
+        val started = if (bars > 0) {
+            AudioEngine.startRecordingDeferred(file.absolutePath)
+        } else {
+            AudioEngine.startRecording(file.absolutePath)
+        }
+        if (!started) {
             status = "Could not start the recorder. Check microphone permission."
             return
         }
+        measuredLatencyMs = AudioEngine.getRecordLatencyMs().coerceAtLeast(0f)
         val startMs = playheadMs.coerceAtLeast(0L)
         activeClipId = clipId
         recordStartMs = startMs
         recording = true
+        countingIn = false
         playheadMs = startMs
         selectedClip = null
         // Roll the existing tracks (and click) under the new recording.
         AudioEngine.setLoop(true, RECORDING_ROLL_MS)
         AudioEngine.seek(startMs)
-        AudioEngine.play()
+        val targetHint = punchTarget?.let { " onto " + it.name } ?: ""
+        val bluetooth = isBluetoothOutput(context)
+        var countInActive = false
+        if (bars > 0) {
+            if (AudioEngine.startCountIn(current.bpm, 4, bars)) {
+                countInActive = true
+                status = "Count-in — " + bars + " " + (if (bars == 1) "bar" else "bars") +
+                    ", then recording" + targetHint + "."
+            } else {
+                // Count-in could not be queued: restart as an immediate take so
+                // the mic is never left open without recording.
+                AudioEngine.pause()
+                AudioEngine.stopRecording()
+                if (!AudioEngine.startRecording(file.absolutePath)) {
+                    activeClipId = null
+                    recording = false
+                    status = "Could not start the recorder. Check microphone permission."
+                    return
+                }
+                AudioEngine.setLoop(true, RECORDING_ROLL_MS)
+                AudioEngine.seek(startMs)
+                AudioEngine.play()
+                status = "Recording" + targetHint + " — wear headphones so the mic doesn't pick up playback."
+            }
+        } else {
+            AudioEngine.play()
+            status = if (bluetooth) {
+                "Bluetooth adds recording delay — wired or phone speaker is more accurate."
+            } else {
+                "Recording" + targetHint + " — wear headphones so the mic doesn't pick up playback."
+            }
+        }
+        countingIn = countInActive
         playing = true
-        status = "Recording — wear headphones so the mic doesn't pick up playback."
     }
 
     val recordingState = rememberUpdatedState(recording)
     val activeClipState = rememberUpdatedState(activeClipId != null)
     val durationState = rememberUpdatedState(project?.totalDurationMs() ?: 0L)
     val playingState = rememberUpdatedState(playing)
+    val countingInState = rememberUpdatedState(countingIn)
+    val punchTrackState = rememberUpdatedState(punchTrackId)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -786,8 +906,25 @@ fun EditorScreen(
         if (!engineReady) return@LaunchedEffect
         while (true) {
             if (recording) {
-                val pos = AudioEngine.getPositionMs()
-                playheadMs = pos.coerceAtLeast(recordStartMs)
+                if (countingInState.value) {
+                    playheadMs = recordStartMs
+                    if (!AudioEngine.isCountingIn()) {
+                        // Pre-roll finished inside the engine: take is rolling.
+                        countingIn = false
+                        val onto = punchTrackState.value?.let { id ->
+                            project?.tracks?.firstOrNull { it.id == id }
+                        }
+                        status = if (onto != null) {
+                            "Recording — punching onto " + onto.name + "."
+                        } else {
+                            "Recording — take is rolling."
+                        }
+                        playheadMs = AudioEngine.getPositionMs().coerceAtLeast(recordStartMs)
+                    }
+                } else {
+                    val pos = AudioEngine.getPositionMs()
+                    playheadMs = pos.coerceAtLeast(recordStartMs)
+                }
             } else if (playingState.value) {
                 val pos = AudioEngine.getPositionMs()
                 playheadMs = pos.coerceAtLeast(0L)
@@ -851,14 +988,26 @@ fun EditorScreen(
                         Spacer(Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             LedDot(
-                                color = if (recording) Accent else StudioMeterLow,
+                                color = when {
+                                    countingIn -> StudioMeterMid
+                                    recording -> Accent
+                                    else -> StudioMeterLow
+                                },
                                 size = 4.dp,
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (recording) "RECORDING" else "SAVED",
+                                text = when {
+                                    countingIn -> "COUNT-IN"
+                                    recording -> "RECORDING"
+                                    else -> "SAVED"
+                                },
                                 style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
-                                color = if (recording) Accent else StudioTextSecondary,
+                                color = when {
+                                    countingIn -> StudioMeterMid
+                                    recording -> Accent
+                                    else -> StudioTextSecondary
+                                },
                                 maxLines = 1,
                             )
                         }
@@ -1088,6 +1237,90 @@ fun EditorScreen(
                                     contentDescription = "Fit project to width",
                                 )
                             }
+                        }
+                        Column {
+                            Text(
+                                text = "RECORD",
+                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                color = StudioTextSecondary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BarButton(
+                                    text = when (current.countInBars) {
+                                        0 -> "Count-in"
+                                        1 -> "Count-in 1"
+                                        else -> "Count-in 2"
+                                    },
+                                    onClick = {
+                                        val next = (current.countInBars + 1) % 3
+                                        setCountInBars(next)
+                                        status = when (next) {
+                                            0 -> "Count-in off."
+                                            1 -> "Count-in: 1 bar before recording."
+                                            else -> "Count-in: 2 bars before recording."
+                                        }
+                                    },
+                                    active = current.countInBars > 0,
+                                    enabled = !recording && !exporting,
+                                    height = 34.dp,
+                                    contentDescription = when (current.countInBars) {
+                                        0 -> "Count-in off. Tap for 1 bar"
+                                        1 -> "Count-in 1 bar. Tap for 2 bars"
+                                        else -> "Count-in 2 bars. Tap to turn off"
+                                    },
+                                )
+                                BarButton(
+                                    text = "Punch",
+                                    onClick = {
+                                        val target = selectedInfo?.let { (ref, _) ->
+                                            current.tracks.getOrNull(ref.trackIndex)
+                                        }
+                                        when {
+                                            punchTrackId != null -> {
+                                                punchTrackId = null
+                                                status = "Punch off — next take goes on a new track."
+                                            }
+                                            target == null -> {
+                                                status = "Select a clip on the track you want to punch into first."
+                                            }
+                                            else -> {
+                                                punchTrackId = target.id
+                                                status = "Punch on — next take records onto " + target.name + "."
+                                            }
+                                        }
+                                    },
+                                    active = punchTrackId != null && current.tracks.any { it.id == punchTrackId },
+                                    enabled = !recording && !exporting,
+                                    height = 34.dp,
+                                    contentDescription = if (punchTrackId != null) {
+                                        "Punch in on. Tap to record to a new track"
+                                    } else {
+                                        "Punch in off. Tap to record onto the selected track"
+                                    },
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "LATENCY",
+                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                color = StudioTextSecondary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (measuredLatencyMs > 0f) {
+                                    (measuredLatencyMs + current.recordOffsetMs).roundToInt()
+                                        .coerceAtLeast(0).toString() + " ms"
+                                } else {
+                                    "Not measured"
+                                },
+                                style = StudioReadoutSmall,
+                                color = if (measuredLatencyMs > 0f) StudioTextPrimary else StudioTextMuted,
+                                maxLines = 1,
+                            )
                         }
                         Column {
                             Text(
@@ -1343,9 +1576,13 @@ fun EditorScreen(
                     bpm = bpmNow,
                     snapEnabled = current.snapEnabled,
                     metronomeEnabled = metronomeNow,
+                    countInBars = current.countInBars,
+                    recordOffsetMs = current.recordOffsetMs,
                     onBpmChange = { value -> setBpm(value) },
                     onSnapChange = { enabled -> setSnap(enabled) },
                     onMetronomeChange = { enabled -> setMetronomeEnabled(enabled) },
+                    onCountInChange = { bars -> setCountInBars(bars) },
+                    onRecordOffsetChange = { ms -> setRecordOffsetMs(ms) },
                     onDismiss = { settingsOpen = false },
                 )
             }

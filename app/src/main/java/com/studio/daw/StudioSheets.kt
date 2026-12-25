@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import com.studio.design.Accent
 import com.studio.design.StudioBorder
 import com.studio.design.StudioSurface
 import com.studio.design.StudioPanel
+import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
@@ -323,13 +325,18 @@ fun ProjectSettingsSheet(
     bpm: Int,
     snapEnabled: Boolean,
     metronomeEnabled: Boolean,
+    countInBars: Int,
+    recordOffsetMs: Int,
     onBpmChange: (Int) -> Unit,
     onSnapChange: (Boolean) -> Unit,
     onMetronomeChange: (Boolean) -> Unit,
+    onCountInChange: (Int) -> Unit,
+    onRecordOffsetChange: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var localBpm by remember { mutableFloatStateOf(bpm.toFloat()) }
+    var localOffset by remember { mutableFloatStateOf(recordOffsetMs.toFloat()) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -344,7 +351,7 @@ fun ProjectSettingsSheet(
         ) {
             SheetHeader(
                 title = "Project settings",
-                subtitle = "Tempo, grid and click track for this project.",
+                subtitle = "Tempo, grid, click and recording setup for this project.",
             )
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -414,6 +421,88 @@ fun ProjectSettingsSheet(
                 checked = metronomeEnabled,
                 onChange = onMetronomeChange,
             )
+            Spacer(Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StudioSurface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text("Count-in", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+                Text(
+                    text = "Click lead-in bars before the take starts recording",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Off", 1 to "1 bar", 2 to "2 bars").forEach { (bars, label) ->
+                        BarButton(
+                            text = label,
+                            onClick = { onCountInChange(bars) },
+                            active = countInBars == bars,
+                            height = 34.dp,
+                            contentDescription = "Count-in " + label,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StudioSurface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Record offset", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+                        Text(
+                            text = "Manual trim added to the measured latency",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary,
+                        )
+                    }
+                    Text(
+                        text = if (localOffset.roundToInt() > 0) {
+                            "+" + localOffset.roundToInt() + " ms"
+                        } else {
+                            localOffset.roundToInt().toString() + " ms"
+                        },
+                        style = StudioReadoutSmall,
+                        color = StudioTextPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    StudioChip(
+                        text = "AUTO",
+                        onClick = {
+                            localOffset = 0f
+                            if (recordOffsetMs != 0) onRecordOffsetChange(0)
+                        },
+                        contentDescription = "Reset record offset to automatic",
+                    )
+                }
+                Slider(
+                    value = localOffset,
+                    onValueChange = { localOffset = it },
+                    onValueChangeFinished = {
+                        val rounded = localOffset.roundToInt().coerceIn(-100, 100)
+                        localOffset = rounded.toFloat()
+                        if (rounded != recordOffsetMs) onRecordOffsetChange(rounded)
+                    },
+                    valueRange = -100f..100f,
+                    steps = 39,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Accent,
+                        activeTrackColor = Accent,
+                        inactiveTrackColor = StudioBorder,
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent,
+                    ),
+                )
+            }
         }
     }
 }

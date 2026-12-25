@@ -69,6 +69,7 @@ enum class CommandType : uint8_t {
     SetMasterGain, // value = linear master gain
     SetMetronome,  // index = enabled, value = bpm, value2 = beats per bar
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
+    StartCountIn,  // index = bars, value = bpm, value2 = beats per bar
 };
 
 struct StudioCommand {

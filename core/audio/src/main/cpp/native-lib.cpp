@@ -51,6 +51,40 @@ Java_com_studio_audio_AudioEngine_startRecording(JNIEnv* env, jobject /*thiz*/, 
     return engine().startRecording(path) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_startRecordingDeferred(JNIEnv* env, jobject /*thiz*/,
+                                                         jstring wavPath) {
+    std::string path;
+    if (!jstringToStd(env, wavPath, path)) {
+        return JNI_FALSE;
+    }
+    return engine().startRecordingDeferred(path) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_startCountIn(JNIEnv* /*env*/, jobject /*thiz*/, jint bpm,
+                                               jint beatsPerBar, jint bars) {
+    return engine().startCountIn(static_cast<int>(bpm), static_cast<int>(beatsPerBar),
+                                 static_cast<int>(bars))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_isCountingIn(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return engine().isCountingIn() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_studio_audio_AudioEngine_getCountInRemainingMs(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jlong>(engine().countInRemainingMs());
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getRecordLatencyMs(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(engine().recordLatencyMs());
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_stopRecording(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().stopRecording());

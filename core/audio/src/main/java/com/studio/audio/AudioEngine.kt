@@ -30,6 +30,17 @@ object AudioEngine {
      */
     external fun startRecording(wavPath: String): Boolean
 
+    /** Opens the mic but gates samples until the count-in finishes. Pair with [startCountIn]. */
+    external fun startRecordingDeferred(wavPath: String): Boolean
+
+    /** Click-only pre-roll (bars * beatsPerBar) then transport starts at the last seek position. */
+    external fun startCountIn(bpm: Int, beatsPerBar: Int, bars: Int): Boolean
+
+    external fun isCountingIn(): Boolean
+    external fun getCountInRemainingMs(): Long
+
+    /** Measured input + output latency in ms when the mic opened (0 when unsupported). */
+    external fun getRecordLatencyMs(): Float
     /**
      * Recording: closes the input stream, finalises the WAV header and
      * returns the captured duration in milliseconds. Returns 0 when no usable

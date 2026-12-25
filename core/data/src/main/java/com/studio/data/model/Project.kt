@@ -21,6 +21,10 @@ data class Project(
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,
+    /** Count-in bars before recording starts (0 = off). */
+    val countInBars: Int = 0,
+    /** Manual record calibration added to the measured latency, in ms (-100..100). */
+    val recordOffsetMs: Int = 0,
     val tracks: List<Track> = emptyList(),
 )
 
