@@ -52,6 +52,7 @@ import com.studio.data.model.Track
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
 import com.studio.design.StudioSurface
+import com.studio.design.StudioPanel
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
@@ -91,7 +92,7 @@ private fun SheetActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(StudioSurface)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp),
@@ -143,7 +144,7 @@ fun NewTrackSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanel,
         contentColor = StudioTextPrimary,
         dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
     ) {
@@ -202,7 +203,7 @@ fun TrackOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanel,
         contentColor = StudioTextPrimary,
         dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
     ) {
@@ -332,7 +333,7 @@ fun ProjectSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanel,
         contentColor = StudioTextPrimary,
         dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
     ) {
@@ -428,7 +429,7 @@ private fun SettingSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(StudioSurface)
             .clickable { onChange(!checked) }
             .padding(horizontal = 12.dp),
@@ -459,7 +460,7 @@ fun HelpSheet(onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanel,
         contentColor = StudioTextPrimary,
         dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
     ) {
@@ -545,7 +546,7 @@ fun RenameDialog(
     var value by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanel,
         titleContentColor = StudioTextPrimary,
         textContentColor = StudioTextPrimary,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
