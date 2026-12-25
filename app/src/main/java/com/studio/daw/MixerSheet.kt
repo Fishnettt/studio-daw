@@ -451,7 +451,7 @@ private fun ChannelStrip(
                 active = eqActive,
                 height = 28.dp,
                 modifier = Modifier.fillMaxWidth(),
-                contentDescription = "Equalizer for $name${if (eqActive) ", active" else ""}",
+                contentDescription = "Equalizer for $name" + if (eqActive) ", active" else "",
             )
         }
     }

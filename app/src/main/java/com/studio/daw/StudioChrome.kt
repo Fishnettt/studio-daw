@@ -59,6 +59,7 @@ import com.studio.design.StudioPanelSunken
 import com.studio.design.StudioReadoutMedium
 import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSectionLabel
+import com.studio.design.StudioSurface
 import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary

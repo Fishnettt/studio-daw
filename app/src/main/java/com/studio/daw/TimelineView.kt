@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
@@ -802,8 +803,9 @@ private fun TrackHeader(
             }
             .clickable(onClick = onOpen)
             .semantics {
+                val trackName = track.name.ifBlank { "Track " + (index + 1) }
                 role = Role.Button
-                contentDescription = "Track ${index + 1}: ${track.name.ifBlank { "Track ${index + 1}" }}. Open track options"
+                contentDescription = "Track ${index + 1}: " + trackName + ". Open track options"
             },
     ) {
         Row(
@@ -1065,6 +1067,8 @@ internal fun TrackToggle(
     height: androidx.compose.ui.unit.Dp = 26.dp,
 ) {
     val shape = RoundedCornerShape(3.dp)
+    val toggleName = if (label == "M") "Mute" else "Solo"
+    val toggleState = if (active) "on" else "off"
     Box(
         modifier = modifier
             .height(height)
@@ -1074,7 +1078,7 @@ internal fun TrackToggle(
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "${label == "M" ? "Mute" : "Solo"} ${if (active) "on" else "off"}"
+                contentDescription = toggleName + " " + toggleState
             },
         contentAlignment = Alignment.Center,
     ) {
