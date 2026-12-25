@@ -59,7 +59,7 @@ possible in this container (no adb / no Android phone attached).
   Community and Store appear when their phases land.
 
 ## 2. Device test steps (unverified — no phone/adb here)
-Current APK: `/root/outbox/studio-p5a-debug.apk` (see build artifact).
+Current APK: `/root/outbox/studio-p1a-debug.apk` (see build artifact).
 1. **Latency / timing**: record 30 s of a metronome or click track through the
    mic while playing the project; zoom in and compare a recorded click transient
    with the click in the exported mixdown. Note offset in ms. Also note
