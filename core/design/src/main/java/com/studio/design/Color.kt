@@ -8,7 +8,15 @@ val StudioSurface = Color(0xFF0D0E11)
 val StudioSurfaceElevated = Color(0xFF16181D)
 val StudioBorder = Color(0xFF262A33)
 val StudioTextPrimary = Color(0xFFF0F3F5)
-val StudioTextSecondary = Color(0xFF8B919E)
+val StudioTextSecondary = Color(0xFF98A1B0)
+val StudioTextMuted = Color(0xFF6F7887)
+val StudioPanel = Color(0xFF14171C)
+val StudioPanelRaised = Color(0xFF1B1F27)
+val StudioPanelSunken = Color(0xFF0A0B0E)
+val StudioHairline = Color(0xFF1E232B)
+val StudioMeterLow = Color(0xFF3DDC84)
+val StudioMeterMid = Color(0xFFFFB020)
+val StudioMeterHigh = Color(0xFFFF334B)
 
 // Track colour is data visualisation, not decoration: the same track must carry
 // the same colour in the timeline, mixer strip and track header (P2).

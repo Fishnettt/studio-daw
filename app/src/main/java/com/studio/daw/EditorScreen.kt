@@ -77,6 +77,17 @@ import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
+import com.studio.design.StudioHairline
+import com.studio.design.StudioMeterLow
+import com.studio.design.StudioMeterMid
+import com.studio.design.StudioPanel
+import com.studio.design.StudioPanelRaised
+import com.studio.design.StudioPanelSunken
+import com.studio.design.StudioReadoutLarge
+import com.studio.design.StudioReadoutMedium
+import com.studio.design.StudioReadoutSmall
+import com.studio.design.StudioSectionLabel
+import com.studio.design.StudioTextMuted
 import com.studio.design.StudioSurface
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
@@ -128,6 +139,8 @@ fun EditorScreen(
     // Studio section: 0 = Record (arrangement), 1 = Mix. Simple mode is default.
     var section by rememberSaveable(projectId) { mutableStateOf(0) }
     var proMode by rememberSaveable { mutableStateOf(false) }
+    var masterPeak by remember { mutableFloatStateOf(0f) }
+    var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
     var helpOpen by remember { mutableStateOf(false) }
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
@@ -747,6 +760,15 @@ fun EditorScreen(
         if (engineReady) AudioEngine.seek(playheadMs)
     }
 
+    LaunchedEffect(engineReady) {
+        if (!engineReady) return@LaunchedEffect
+        while (true) {
+            masterPeak = AudioEngine.getMasterPeak()
+            trackPeaks = List(MAX_TRACKS) { i -> AudioEngine.getTrackPeak(i) }
+            delay(50L)
+        }
+    }
+
     LaunchedEffect(structureKey, engineReady) {
         if (engineReady) AudioEngine.setTimeline(buildTimelineDescriptor(current, store))
     }
@@ -801,8 +823,9 @@ fun EditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .padding(horizontal = 4.dp),
+                        .height(50.dp)
+                        .background(StudioSurface)
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StudioIconButton(
@@ -813,23 +836,31 @@ fun EditorScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(MaterialTheme.shapes.small)
+                            .clip(RoundedCornerShape(4.dp))
                             .clickable(enabled = !recording) { renameProjectOpen = true }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
                     ) {
                         Text(
                             text = current.name,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = StudioTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = if (recording) "Recording…" else "Saved · tap to rename",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (recording) Accent else StudioTextSecondary,
-                            maxLines = 1,
-                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LedDot(
+                                color = if (recording) Accent else StudioMeterLow,
+                                size = 4.dp,
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (recording) "RECORDING" else "SAVED",
+                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
+                                color = if (recording) Accent else StudioTextSecondary,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     StudioIconButton(
                         kind = StudioIconKind.Undo,
@@ -852,7 +883,7 @@ fun EditorScreen(
                         DropdownMenu(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
-                            containerColor = StudioSurfaceElevated,
+                            containerColor = StudioPanelRaised,
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Export mixdown", color = StudioTextPrimary) },
@@ -883,107 +914,226 @@ fun EditorScreen(
                         }
                     }
                 }
+                Hairline()
 
-                // --- Studio section (Record / Mix) and Simple / Pro switch ---
+                // --- Deck readout: position, bar/beat, tempo ---
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .height(56.dp)
+                        .background(StudioPanelSunken),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp),
+                    ) {
+                        Text(
+                            text = "POSITION",
+                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                            color = StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = formatTimer(playheadMs),
+                            style = StudioReadoutLarge.copy(fontSize = 21.sp, lineHeight = 24.sp),
+                            color = if (recording) Accent else StudioTextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                    DeckDivider()
+                    Column(modifier = Modifier.width(58.dp).padding(horizontal = 8.dp)) {
+                        Text(
+                            text = "BAR",
+                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                            color = StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = formatBarBeat(playheadMs, bpmNow),
+                            style = StudioReadoutMedium.copy(fontSize = 14.sp),
+                            color = StudioTextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                    DeckDivider()
+                    Column(
+                        modifier = Modifier
+                            .width(66.dp)
+                            .fillMaxHeight()
+                            .clickable { settingsOpen = true }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Tempo $bpmNow BPM. Open project settings"
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "TEMPO",
+                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                            color = StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "$bpmNow",
+                                style = StudioReadoutMedium.copy(fontSize = 14.sp),
+                                color = StudioTextPrimary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "BPM",
+                                style = StudioReadoutSmall.copy(fontSize = 8.sp),
+                                color = StudioTextMuted,
+                                maxLines = 1,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Hairline()
+
+                // --- Section tabs (Record / Mix) + Simple / Pro mode key ---
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
                         .background(StudioSurface)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ModeSegment(
-                        options = listOf("Record", "Mix"),
+                    StudioTabs(
+                        labels = listOf("Record", "Mix"),
                         selected = section,
                         onSelect = { index ->
                             if (!recording && !exporting) section = index
                         },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    ModeSegment(
-                        options = listOf("Simple", "Pro"),
-                        selected = if (proMode) 1 else 0,
-                        onSelect = { index -> proMode = index == 1 },
-                    )
-                }
-
-                // --- Info strip: position, snap, tempo, zoom (Pro mode, Record view) ---
-                if (proMode && section == 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .background(StudioSurfaceElevated)
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = formatPosition(playheadMs, bpmNow),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = StudioTextPrimary,
-                        maxLines = 1,
+                        enabled = !recording && !exporting,
+                        height = 40.dp,
                         modifier = Modifier.weight(1f),
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        StudioChip(
-                            text = "Snap",
-                            onClick = { setSnap(!current.snapEnabled) },
-                            active = current.snapEnabled,
-                            contentDescription = if (current.snapEnabled) "Snap to beat on" else "Snap to beat off",
-                        )
-                        StudioChip(
-                            text = "$bpmNow BPM",
-                            onClick = { settingsOpen = true },
-                            contentDescription = "Tempo and metronome settings",
-                        )
-                        StudioChip(
-                            text = "−",
-                            onClick = { dpPerSecond = (dpPerSecond * 0.8f).coerceIn(12f, 240f) },
-                            modifier = Modifier.width(36.dp),
-                            contentDescription = "Zoom out",
-                        )
-                        StudioChip(
-                            text = "+",
-                            onClick = { dpPerSecond = (dpPerSecond * 1.25f).coerceIn(12f, 240f) },
-                            modifier = Modifier.width(36.dp),
-                            contentDescription = "Zoom in",
-                        )
-                        StudioChip(
-                            text = "Fit",
-                            onClick = {
-                                if (timelineWidthPx > 0) {
-                                    val headerPx = with(density) { 72.dp.toPx() }
-                                    val usable = (timelineWidthPx - headerPx).coerceAtLeast(1f)
-                                    val seconds = maxOf(20f, loopEndMs / 1000f + 4f)
-                                    val fitDp = usable / density.density / seconds
-                                    dpPerSecond = fitDp.coerceIn(12f, 240f)
-                                }
-                            },
-                            contentDescription = "Fit project to width",
-                        )
-                    }
+                    BarButton(
+                        text = if (proMode) "Pro" else "Simple",
+                        onClick = { proMode = !proMode },
+                        active = proMode,
+                        height = 40.dp,
+                        modifier = Modifier.width(82.dp),
+                        contentDescription = if (proMode) {
+                            "Pro mode on. Switch to Simple mode"
+                        } else {
+                            "Simple mode on. Switch to Pro mode"
+                        },
+                    )
                 }
 
-                }
-
-                status?.let { message ->
+                // --- Pro tool sections (Record view only) ---
+                if (proMode && section == 0) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(StudioSurfaceElevated)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = StudioTextPrimary,
-                        )
+                        Column {
+                            Text(
+                                text = "GRID",
+                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                color = StudioTextSecondary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BarButton(
+                                    text = "Snap",
+                                    onClick = { setSnap(!current.snapEnabled) },
+                                    active = current.snapEnabled,
+                                    height = 34.dp,
+                                    contentDescription = if (current.snapEnabled) "Snap to beat on" else "Snap to beat off",
+                                )
+                                BarButton(
+                                    text = "−",
+                                    onClick = { dpPerSecond = (dpPerSecond * 0.8f).coerceIn(12f, 240f) },
+                                    height = 34.dp,
+                                    modifier = Modifier.width(36.dp),
+                                    accent = false,
+                                    contentDescription = "Zoom out",
+                                )
+                                BarButton(
+                                    text = "+",
+                                    onClick = { dpPerSecond = (dpPerSecond * 1.25f).coerceIn(12f, 240f) },
+                                    height = 34.dp,
+                                    modifier = Modifier.width(36.dp),
+                                    accent = false,
+                                    contentDescription = "Zoom in",
+                                )
+                                BarButton(
+                                    text = "Fit",
+                                    onClick = {
+                                        if (timelineWidthPx > 0) {
+                                            val headerPx = with(density) { HeaderWidth.toPx() }
+                                            val usable = (timelineWidthPx - headerPx).coerceAtLeast(1f)
+                                            val seconds = maxOf(20f, loopEndMs / 1000f + 4f)
+                                            val fitDp = usable / density.density / seconds
+                                            dpPerSecond = fitDp.coerceIn(12f, 240f)
+                                        }
+                                    },
+                                    height = 34.dp,
+                                    accent = false,
+                                    contentDescription = "Fit project to width",
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "PROJECT",
+                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                color = StudioTextSecondary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BarButton(
+                                    text = "Settings",
+                                    onClick = { settingsOpen = true },
+                                    height = 34.dp,
+                                    accent = false,
+                                    contentDescription = "Project settings: tempo, snap, click",
+                                )
+                                BarButton(
+                                    text = "Help",
+                                    onClick = { helpOpen = true },
+                                    height = 34.dp,
+                                    accent = false,
+                                    contentDescription = "Help and tips",
+                                )
+                            }
+                        }
+                    }
+                }
+
+                status?.let { message ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Hairline()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(StudioPanelRaised)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LedDot(color = StudioMeterMid, size = 4.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = StudioTextPrimary,
+                            )
+                        }
                     }
                 }
 
@@ -1004,108 +1154,132 @@ fun EditorScreen(
                         simpleMode = !proMode,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
+                            .fillMaxWidth(),
                     )
                 } else {
-                // --- Arrangement timeline ---
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .onSizeChanged { timelineWidthPx = it.width },
-                ) {
-                    TimelineView(
-                        tracks = current.tracks,
-                        bpm = bpmNow,
-                        durationMs = loopEndMs,
-                        playheadMs = playheadMs,
-                        dpPerSecond = dpPerSecond,
-                        selectedClip = selectedInfo?.first,
-                        recording = recording,
-                        recordStartMs = recordStartMs,
-                        snapEnabled = current.snapEnabled,
-                        following = playing || recording,
-                        clipFile = { clip -> store.clipFile(current, clip) },
-                        onZoom = { dpPerSecond = it.coerceIn(12f, 240f) },
-                        onSeek = { ms -> seekTo(ms) },
-                        onSelectClip = { ref -> selectedClip = ref },
-                        onToggleMute = { index -> toggleMute(index) },
-                        onToggleSolo = { index -> toggleSolo(index) },
-                        onOpenTrack = { index -> trackSheetIndex = index },
-                        onAddTrack = { newTrackOpen = true },
-                        onClipEdited = { ref, startMs, durationMs, sourceOffsetMs ->
-                            editClip(ref, startMs, durationMs, sourceOffsetMs)
-                        },
-                        onEmptyRecord = { toggleRecord() },
-                        onEmptyImport = { importLauncher.launch(arrayOf("audio/*")) },
-                        simpleMode = !proMode,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                // --- Selected clip action bar ---
-                if (selectedInfo != null) {
-                    val clip = selectedInfo.second
-                    val canSplit = !recording && playheadMs > clip.startMs + MIN_SPLIT_MS &&
-                        playheadMs < clip.startMs + clip.durationMs - MIN_SPLIT_MS
-                    Column(
+                    // --- Arrangement timeline ---
+                    Box(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .background(StudioSurfaceElevated)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .onSizeChanged { timelineWidthPx = it.width },
                     ) {
-                        Text(
-                            text = "Drag clip to move · drag the white edge grips to trim",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        TimelineView(
+                            tracks = current.tracks,
+                            bpm = bpmNow,
+                            durationMs = loopEndMs,
+                            playheadMs = playheadMs,
+                            dpPerSecond = dpPerSecond,
+                            selectedClip = selectedInfo?.first,
+                            recording = recording,
+                            recordStartMs = recordStartMs,
+                            snapEnabled = current.snapEnabled,
+                            following = playing || recording,
+                            trackPeaks = trackPeaks,
+                            clipFile = { clip -> store.clipFile(current, clip) },
+                            onZoom = { dpPerSecond = it.coerceIn(12f, 240f) },
+                            onSeek = { ms -> seekTo(ms) },
+                            onSelectClip = { ref -> selectedClip = ref },
+                            onToggleMute = { index -> toggleMute(index) },
+                            onToggleSolo = { index -> toggleSolo(index) },
+                            onOpenTrack = { index -> trackSheetIndex = index },
+                            onAddTrack = { newTrackOpen = true },
+                            onClipEdited = { ref, startMs, durationMs, sourceOffsetMs ->
+                                editClip(ref, startMs, durationMs, sourceOffsetMs)
+                            },
+                            onEmptyRecord = { toggleRecord() },
+                            onEmptyImport = { importLauncher.launch(arrayOf("audio/*")) },
+                            simpleMode = !proMode,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            StudioActionChip(
-                                text = "Split",
-                                icon = StudioIconKind.Scissors,
-                                enabled = canSplit,
-                                onClick = { splitClip(selectedInfo.first) },
-                            )
-                            StudioActionChip(
-                                text = "Loop",
-                                icon = StudioIconKind.Copy,
-                                enabled = !recording,
-                                onClick = { loopClip(selectedInfo.first) },
-                            )
-                            StudioActionChip(
-                                text = "Delete",
-                                icon = StudioIconKind.Trash,
-                                enabled = !recording,
-                                onClick = { deleteClip(selectedInfo.first) },
-                            )
-                            Spacer(Modifier.weight(1f))
-                            StudioActionChip(
-                                text = "Done",
-                                icon = StudioIconKind.Close,
-                                onClick = { selectedClip = null },
-                            )
+                    }
+
+                    // --- Selected clip action section ---
+                    if (selectedInfo != null) {
+                        val clip = selectedInfo.second
+                        val canSplit = !recording && playheadMs > clip.startMs + MIN_SPLIT_MS &&
+                            playheadMs < clip.startMs + clip.durationMs - MIN_SPLIT_MS
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Hairline()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(StudioPanel)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "CLIP",
+                                        style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                        color = StudioTextSecondary,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${formatTimer(clip.startMs)} → ${formatTimer(clip.startMs + clip.durationMs)}",
+                                        style = StudioReadoutSmall,
+                                        color = StudioTextPrimary,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "DRAG TO MOVE · EDGES TRIM",
+                                        style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.9.sp),
+                                        color = StudioTextMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BarButton(
+                                        text = "Split",
+                                        icon = StudioIconKind.Scissors,
+                                        enabled = canSplit,
+                                        onClick = { splitClip(selectedInfo.first) },
+                                        accent = false,
+                                    )
+                                    BarButton(
+                                        text = "Loop",
+                                        icon = StudioIconKind.Copy,
+                                        enabled = !recording,
+                                        onClick = { loopClip(selectedInfo.first) },
+                                        accent = false,
+                                    )
+                                    BarButton(
+                                        text = "Delete",
+                                        icon = StudioIconKind.Trash,
+                                        enabled = !recording,
+                                        danger = true,
+                                        onClick = { deleteClip(selectedInfo.first) },
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    BarButton(
+                                        text = "Done",
+                                        icon = StudioIconKind.Check,
+                                        accent = false,
+                                        onClick = { selectedClip = null },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                }
-
-                // --- Bottom transport ---
+                // --- Bottom transport dock ---
                 TransportBar(
                     playing = playing,
                     recording = recording,
                     loopEnabled = loopEnabled,
                     metronomeEnabled = metronomeNow,
                     exporting = exporting,
-                    mixActive = section == 1,
+                    masterPeak = masterPeak,
                     onRewind = { seekTo(0L) },
                     onPlayPause = { togglePlay() },
                     onRecord = {
@@ -1119,7 +1293,6 @@ fun EditorScreen(
                         status = if (loopEnabled) "Loop on — playback repeats the project." else "Loop off."
                     },
                     onMetronome = { setMetronomeEnabled(!metronomeNow) },
-                    onMixer = { if (!exporting && !recording) section = 1 },
                 )
             }
 
@@ -1237,7 +1410,7 @@ fun EditorScreen(
     }
 }
 
-// --- Transport bar ---
+// --- Transport dock ---
 
 @Composable
 private fun TransportBar(
@@ -1246,101 +1419,88 @@ private fun TransportBar(
     loopEnabled: Boolean,
     metronomeEnabled: Boolean,
     exporting: Boolean,
-    mixActive: Boolean,
+    masterPeak: Float,
     onRewind: () -> Unit,
     onPlayPause: () -> Unit,
     onRecord: () -> Unit,
     onLoop: () -> Unit,
     onMetronome: () -> Unit,
-    onMixer: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(76.dp)
-            .background(StudioSurfaceElevated)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(StudioPanel),
     ) {
-        TransportItem(
-            label = "Start",
-            icon = StudioIconKind.Rewind,
-            onClick = onRewind,
-            modifier = Modifier.weight(1f),
-        )
-        TransportItem(
-            label = if (playing) "Pause" else "Play",
-            icon = if (playing) StudioIconKind.Pause else StudioIconKind.Play,
-            onClick = onPlayPause,
-            modifier = Modifier.weight(1f),
-            filled = true,
-        )
-        TransportItem(
-            label = if (recording) "Stop" else "Record",
-            icon = if (recording) StudioIconKind.Stop else StudioIconKind.Record,
-            onClick = onRecord,
-            modifier = Modifier.weight(1f),
-            circleColor = if (recording) Accent else Accent.copy(alpha = 0.16f),
-            iconTint = if (recording) Color.White else Accent,
-            labelColor = if (recording) Accent else StudioTextSecondary,
-        )
-        TransportItem(
-            label = "Loop",
-            icon = StudioIconKind.Loop,
-            onClick = onLoop,
-            modifier = Modifier.weight(1f),
-            active = loopEnabled,
-        )
-        TransportItem(
-            label = "Click",
-            icon = StudioIconKind.Click,
-            onClick = onMetronome,
-            modifier = Modifier.weight(1f),
-            active = metronomeEnabled,
-        )
-        TransportItem(
-            label = "Mix",
-            icon = StudioIconKind.Mixer,
-            onClick = onMixer,
-            modifier = Modifier.weight(1f),
-            active = mixActive,
-        )
-    }
-}
-
-@Composable
-private fun ModeSegment(
-    options: List<String>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(StudioSurfaceElevated)
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        options.forEachIndexed { index, label ->
-            val active = index == selected
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (active) StudioBorder else Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = if (active) "$label, selected" else label
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+        Hairline()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(70.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DeckButton(
+                label = "Start",
+                icon = StudioIconKind.Rewind,
+                onClick = onRewind,
+                modifier = Modifier.weight(1f),
+                accent = false,
+            )
+            Spacer(Modifier.width(5.dp))
+            DeckButton(
+                label = if (playing) "Pause" else "Play",
+                icon = if (playing) StudioIconKind.Pause else StudioIconKind.Play,
+                onClick = onPlayPause,
+                modifier = Modifier.weight(1f),
+                filled = true,
+                enabled = !exporting,
+            )
+            Spacer(Modifier.width(5.dp))
+            DeckButton(
+                label = if (recording) "Stop" else "Rec",
+                icon = if (recording) StudioIconKind.Stop else StudioIconKind.Record,
+                onClick = onRecord,
+                modifier = Modifier.weight(1f),
+                active = recording,
+                danger = true,
+                enabled = !exporting,
+            )
+            Spacer(Modifier.width(5.dp))
+            DeckButton(
+                label = "Loop",
+                icon = StudioIconKind.Loop,
+                onClick = onLoop,
+                modifier = Modifier.weight(1f),
+                active = loopEnabled,
+            )
+            Spacer(Modifier.width(5.dp))
+            DeckButton(
+                label = "Click",
+                icon = StudioIconKind.Click,
+                onClick = onMetronome,
+                modifier = Modifier.weight(1f),
+                active = metronomeEnabled,
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    modifier = Modifier.height(46.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    VerticalMeter(
+                        peak = masterPeak,
+                        modifier = Modifier.width(4.dp).fillMaxHeight(),
+                    )
+                    VerticalMeter(
+                        peak = masterPeak,
+                        modifier = Modifier.width(4.dp).fillMaxHeight(),
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (active) StudioTextPrimary else StudioTextSecondary,
+                    text = "OUT",
+                    style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 0.8.sp),
+                    color = StudioTextSecondary,
                     maxLines = 1,
                 )
             }
@@ -1349,62 +1509,25 @@ private fun ModeSegment(
 }
 
 @Composable
-private fun TransportItem(
-    label: String,
-    icon: StudioIconKind,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-    filled: Boolean = false,
-    circleColor: Color = Color.Transparent,
-    iconTint: Color = StudioTextPrimary,
-    labelColor: Color = StudioTextSecondary,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxHeight()
-            .clickable(onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        filled -> StudioTextPrimary
-                        active -> Accent.copy(alpha = 0.18f)
-                        else -> circleColor
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            StudioIcon(
-                kind = icon,
-                tint = when {
-                    filled -> StudioSurface
-                    active -> Accent
-                    else -> iconTint
-                },
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) Accent else labelColor,
-            maxLines = 1,
-        )
-    }
+private fun DeckDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(30.dp)
+            .background(StudioHairline),
+    )
 }
 
 // --- Helpers ---
+
+private fun formatBarBeat(ms: Long, bpm: Int): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val msPerBeat = 60_000.0 / bpm.coerceIn(40, 240)
+    val totalBeats = (safeMs / msPerBeat).toLong()
+    val bar = totalBeats / 4L + 1L
+    val beat = totalBeats % 4L + 1L
+    return "$bar.$beat"
+}
 
 private fun formatPosition(ms: Long, bpm: Int): String {
     val safeMs = ms.coerceAtLeast(0L)

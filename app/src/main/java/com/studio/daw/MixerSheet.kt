@@ -2,15 +2,14 @@ package com.studio.daw
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,42 +17,45 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
+import com.studio.design.StudioHairline
+import com.studio.design.StudioPanel
+import com.studio.design.StudioPanelRaised
+import com.studio.design.StudioPanelSunken
+import com.studio.design.StudioReadoutSmall
+import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioSurface
-import com.studio.design.StudioSurfaceElevated
+import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import java.util.Locale
@@ -67,58 +69,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Mixer bottom sheet: a Master strip followed by one narrow
-// strip per track. Each track strip carries volume, pan, mute/solo and an EQ
-// button that opens the 3-band Studio EQ with its live response curve. Values
-// apply to the engine immediately while dragging and persist on release.
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun MixerSheet(
-    tracks: List<Track>,
-    masterVolume: Float,
-    onMasterVolumeChange: (Float) -> Unit,
-    onMasterVolumeFinished: () -> Unit,
-    onVolumeChange: (Int, Float) -> Unit,
-    onVolumeChangeFinished: (Int) -> Unit,
-    onPanChange: (Int, Float) -> Unit,
-    onPanChangeFinished: (Int) -> Unit,
-    onToggleMute: (Int) -> Unit,
-    onToggleSolo: (Int) -> Unit,
-    onEqChange: (Int, Float, Float, Float) -> Unit,
-    onEqFinished: (Int) -> Unit,
-    onDismiss: () -> Unit,
-    simpleMode: Boolean = false,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = StudioSurfaceElevated,
-        contentColor = StudioTextPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
-    ) {
-        MixerPanel(
-            tracks = tracks,
-            masterVolume = masterVolume,
-            onMasterVolumeChange = onMasterVolumeChange,
-            onMasterVolumeFinished = onMasterVolumeFinished,
-            onVolumeChange = onVolumeChange,
-            onVolumeChangeFinished = onVolumeChangeFinished,
-            onPanChange = onPanChange,
-            onPanChangeFinished = onPanChangeFinished,
-            onToggleMute = onToggleMute,
-            onToggleSolo = onToggleSolo,
-            onEqChange = onEqChange,
-            onEqFinished = onEqFinished,
-            simpleMode = simpleMode,
-            modifier = Modifier.padding(bottom = 20.dp),
-        )
-    }
-}
-
 /**
- * Mixer strips shared by the Studio Mix view (full screen) and the
- * bottom-sheet mixer. Simple mode hides the pan slider and EQ button.
+ * Studio Mix view: master strip + one strip per track, sized to the available
+ * height. Simple mode keeps volume, LED meter and mute/solo; Pro adds the pan
+ * knob and the 3-band EQ button. All meters are driven by live engine peaks.
  */
 @Composable
 fun MixerPanel(
@@ -149,69 +103,102 @@ fun MixerPanel(
         }
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth().background(StudioSurface)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .height(34.dp)
+                .background(StudioPanelSunken)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Mix",
-                style = MaterialTheme.typography.titleSmall,
-                color = StudioTextPrimary,
+                text = "MIXER",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                color = StudioTextSecondary,
             )
             Spacer(Modifier.weight(1f))
             Text(
-                text = "${tracks.size} of $MAX_TRACKS tracks",
-                style = MaterialTheme.typography.bodySmall,
+                text = "${tracks.size} TRACKS · ${if (simpleMode) "SIMPLE" else "PRO"}",
+                style = StudioReadoutSmall.copy(fontSize = 9.sp),
                 color = StudioTextSecondary,
+                maxLines = 1,
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MasterStrip(
-                volume = masterVolume,
-                peak = masterPeak,
-                onChange = onMasterVolumeChange,
-                onFinished = onMasterVolumeFinished,
-            )
-            tracks.forEachIndexed { index, track ->
-                ChannelStrip(
-                    index = index,
-                    track = track,
-                    peak = trackPeaks.getOrElse(index) { 0f },
-                    simpleMode = simpleMode,
-                    onVolumeChange = { onVolumeChange(index, it) },
-                    onVolumeChangeFinished = { onVolumeChangeFinished(index) },
-                    onPanChange = { onPanChange(index, it) },
-                    onPanChangeFinished = { onPanChangeFinished(index) },
-                    onToggleMute = { onToggleMute(index) },
-                    onToggleSolo = { onToggleSolo(index) },
-                    onOpenEq = { eqIndex = index },
-                )
-            }
-        }
+        Hairline()
+
         if (tracks.isEmpty()) {
-            Text(
-                text = "No tracks to mix yet. Add a track in Record view first.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = StudioTextSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        } else if (simpleMode) {
-            Text(
-                text = "Simple mode shows volume, mute and solo. Switch to Pro for pan and EQ.",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                StudioPanel(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "No channels yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StudioTextPrimary,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Add a track in the Record view first. Each track gets its own fader, meter, mute and solo here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary,
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MasterStrip(
+                    volume = masterVolume,
+                    peak = masterPeak,
+                    onChange = onMasterVolumeChange,
+                    onFinished = onMasterVolumeFinished,
+                )
+                tracks.forEachIndexed { index, track ->
+                    ChannelStrip(
+                        index = index,
+                        track = track,
+                        peak = trackPeaks.getOrElse(index) { 0f },
+                        simpleMode = simpleMode,
+                        onVolumeChange = { onVolumeChange(index, it) },
+                        onVolumeChangeFinished = { onVolumeChangeFinished(index) },
+                        onPanChange = { onPanChange(index, it) },
+                        onPanChangeFinished = { onPanChangeFinished(index) },
+                        onToggleMute = { onToggleMute(index) },
+                        onToggleSolo = { onToggleSolo(index) },
+                        onOpenEq = { eqIndex = index },
+                    )
+                }
+            }
+            if (simpleMode) {
+                Hairline()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LedDot(color = StudioTextMuted, size = 4.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "SIMPLE SHOWS VOLUME, MUTE AND SOLO · SWITCH TO PRO FOR PAN AND EQ",
+                        style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.9.sp),
+                        color = StudioTextSecondary,
+                    )
+                }
+            }
         }
     }
 
@@ -232,6 +219,8 @@ fun MixerPanel(
     }
 }
 
+private val StripShape = RoundedCornerShape(5.dp)
+
 @Composable
 private fun MasterStrip(
     volume: Float,
@@ -241,58 +230,93 @@ private fun MasterStrip(
 ) {
     Column(
         modifier = Modifier
-            .width(56.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(StudioSurface)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .width(88.dp)
+            .fillMaxHeight()
+            .clip(StripShape)
+            .background(StudioPanel)
+            .border(1.dp, StudioBorder, StripShape)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .width(24.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxWidth()
+                .height(3.dp)
                 .background(StudioTextPrimary),
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "Master",
-            style = MaterialTheme.typography.labelMedium,
-            color = StudioTextSecondary,
+            text = "MASTER",
+            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
+            color = StudioTextPrimary,
             maxLines = 1,
         )
-        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier.height(64.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "STEREO",
+                    style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 1.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "BUS",
+                    style = StudioReadoutSmall.copy(fontSize = 9.sp),
+                    color = StudioTextMuted,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            StudioFader(
+                value = volume,
+                color = StudioTextPrimary,
+                onChange = onChange,
+                onFinished = onFinished,
+                contentDescription = "Master volume ${(volume * 100f).roundToInt()} percent",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            Spacer(Modifier.width(4.dp))
+            VerticalMeter(
+                peak = peak,
+                modifier = Modifier
+                    .width(8.dp)
+                    .fillMaxHeight(),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Text(
             text = "${(volume * 100f).roundToInt()}%",
-            style = MaterialTheme.typography.labelSmall,
+            style = StudioReadoutSmall.copy(fontSize = 10.sp),
             color = StudioTextPrimary,
             maxLines = 1,
         )
         Spacer(Modifier.height(4.dp))
-        VerticalFader(
-            value = volume,
-            color = StudioTextPrimary,
-            onChange = onChange,
-            onFinished = onFinished,
+        Box(
             modifier = Modifier
-                .width(44.dp)
-                .height(140.dp),
-        )
-        Spacer(Modifier.height(6.dp))
-        MeterBar(
-            peak = peak,
-            color = StudioTextPrimary,
-            modifier = Modifier
-                .width(40.dp)
-                .height(4.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Out",
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondary,
-            maxLines = 1,
-        )
+                .height(32.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(3.dp))
+                .background(StudioPanelRaised)
+                .border(1.dp, StudioBorder, RoundedCornerShape(3.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "OUT",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -313,157 +337,133 @@ private fun ChannelStrip(
     val color = trackColor(track.colorIndex)
     val eqActive = abs(track.eqLowDb) >= 0.05f || abs(track.eqMidDb) >= 0.05f ||
         abs(track.eqHighDb) >= 0.05f
+    val name = track.name.ifBlank { "Track ${index + 1}" }
     Column(
         modifier = Modifier
-            .width(56.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(StudioSurface)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .width(88.dp)
+            .fillMaxHeight()
+            .clip(StripShape)
+            .background(StudioPanel)
+            .border(1.dp, StudioBorder, StripShape)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .width(24.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(color),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "T${index + 1}",
-            style = MaterialTheme.typography.labelMedium,
-            color = StudioTextSecondary,
-            maxLines = 1,
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(color.copy(alpha = if (track.muted) 0.35f else 1f)),
         )
         Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = (index + 1).toString().padStart(2, '0'),
+                style = StudioReadoutSmall.copy(fontSize = 9.sp),
+                color = StudioTextMuted,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (track.muted) StudioTextSecondary else StudioTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
+            LabeledKnob(
+                label = "Pan",
+                valueText = panText(track.pan),
+                value = ((track.pan.coerceIn(-1f, 1f) + 1f) / 2f),
+                onChange = { onPanChange(it * 2f - 1f) },
+                contentDescription = "Pan ${panText(track.pan)} for $name",
+                color = color,
+                bipolar = true,
+                size = 42.dp,
+                onFinished = onPanChangeFinished,
+            )
+        } else {
+            Spacer(Modifier.height(64.dp))
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            StudioFader(
+                value = track.volume,
+                color = color,
+                onChange = onVolumeChange,
+                onFinished = onVolumeChangeFinished,
+                contentDescription = "Volume ${(track.volume * 100f).roundToInt()} percent for $name",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            Spacer(Modifier.width(4.dp))
+            VerticalMeter(
+                peak = peak,
+                modifier = Modifier
+                    .width(8.dp)
+                    .fillMaxHeight(),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Text(
             text = "${(track.volume * 100f).roundToInt()}%",
-            style = MaterialTheme.typography.labelSmall,
+            style = StudioReadoutSmall.copy(fontSize = 10.sp),
             color = StudioTextPrimary,
             maxLines = 1,
         )
         Spacer(Modifier.height(4.dp))
-        VerticalFader(
-            value = track.volume,
-            color = color,
-            onChange = onVolumeChange,
-            onFinished = onVolumeChangeFinished,
-            modifier = Modifier
-                .width(44.dp)
-                .height(140.dp),
-        )
-        Spacer(Modifier.height(6.dp))
-        MeterBar(
-            peak = peak,
-            color = color,
-            modifier = Modifier
-                .width(40.dp)
-                .height(4.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            TrackToggle(
+                label = "M",
+                active = track.muted,
+                activeColor = color,
+                onClick = onToggleMute,
+                height = 32.dp,
+                modifier = Modifier.weight(1f),
+            )
+            TrackToggle(
+                label = "S",
+                active = track.solo,
+                activeColor = color,
+                onClick = onToggleSolo,
+                height = 32.dp,
+                modifier = Modifier.weight(1f),
+            )
+        }
         if (!simpleMode) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Pan",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondary,
-                maxLines = 1,
-            )
-            Slider(
-                value = track.pan,
-                onValueChange = onPanChange,
-                onValueChangeFinished = onPanChangeFinished,
-                valueRange = -1f..1f,
-                colors = SliderDefaults.colors(
-                    thumbColor = color,
-                    activeTrackColor = color,
-                    inactiveTrackColor = StudioBorder,
-                    activeTickColor = Color.Transparent,
-                    inactiveTickColor = Color.Transparent,
-                ),
-                modifier = Modifier.width(48.dp),
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(
+            BarButton(
+                text = "EQ",
+                onClick = onOpenEq,
+                active = eqActive,
+                height = 28.dp,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                TrackToggle(
-                    label = "M",
-                    active = track.muted,
-                    activeColor = color,
-                    onClick = onToggleMute,
-                    modifier = Modifier.weight(1f),
-                )
-                TrackToggle(
-                    label = "S",
-                    active = track.solo,
-                    activeColor = color,
-                    onClick = onToggleSolo,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (eqActive) color else StudioBorder.copy(alpha = 0.7f))
-                    .clickable(onClick = onOpenEq),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "EQ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (eqActive) StudioSurface else StudioTextSecondary,
-                    maxLines = 1,
-                )
-            }
-        } else {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                TrackToggle(
-                    label = "M",
-                    active = track.muted,
-                    activeColor = color,
-                    onClick = onToggleMute,
-                    modifier = Modifier.weight(1f),
-                )
-                TrackToggle(
-                    label = "S",
-                    active = track.solo,
-                    activeColor = color,
-                    onClick = onToggleSolo,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+                contentDescription = "Equalizer for $name${if (eqActive) ", active" else ""}",
+            )
         }
     }
 }
 
-// Horizontal peak meter: -60 dB..0 dB mapped to 0..1 width.
-@Composable
-private fun MeterBar(peak: Float, color: Color, modifier: Modifier = Modifier) {
-    val clamped = peak.coerceIn(0f, 1f)
-    val level = if (clamped <= 0.0001f) {
-        0f
-    } else {
-        ((20f * log10(clamped) + 60f) / 60f).coerceIn(0f, 1f)
-    }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(2.dp))
-            .background(StudioBorder.copy(alpha = 0.6f)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(level)
-                .height(4.dp)
-                .background(if (level > 0.92f) Accent else color),
-        )
+private fun panText(pan: Float): String {
+    val p = pan.coerceIn(-1f, 1f)
+    val amount = (abs(p) * 100f).roundToInt()
+    return when {
+        amount < 5 -> "C"
+        p < 0f -> "L$amount"
+        else -> "R$amount"
     }
 }
 
@@ -480,16 +480,25 @@ private fun EqDialog(
     onDismiss: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
+    val name = track.name.ifBlank { "Track ${index + 1}" }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = StudioSurfaceElevated,
+        containerColor = StudioPanelRaised,
         titleContentColor = StudioTextPrimary,
         textContentColor = StudioTextPrimary,
         title = {
-            Text(
-                text = "Track ${index + 1} · Studio EQ",
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Column {
+                Text(
+                    text = "EQUALIZER",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -565,7 +574,7 @@ private fun EqBand(
             Spacer(Modifier.weight(1f))
             Text(
                 text = String.format(Locale.US, "%+.1f dB", valueDb),
-                style = MaterialTheme.typography.labelMedium,
+                style = StudioReadoutSmall,
                 color = StudioTextPrimary,
             )
         }
@@ -595,8 +604,9 @@ private fun EqCurve(
 ) {
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(StudioSurface),
+            .clip(RoundedCornerShape(4.dp))
+            .background(StudioPanelSunken)
+            .border(1.dp, StudioBorder, RoundedCornerShape(4.dp)),
     ) {
         val pad = 8.dp.toPx()
         val left = pad
@@ -606,7 +616,6 @@ private fun EqCurve(
         if (right <= left || bottom <= top) return@Canvas
         val zeroY = (top + bottom) / 2f
 
-        // Grid: 0 dB line and the +/-12 dB rails.
         drawLine(
             color = StudioBorder,
             start = Offset(left, zeroY),
@@ -712,70 +721,4 @@ private fun biquadResponseDb(
     val denIm = -(a1 * s1 + a2 * s2)
     val mag = sqrt(numRe * numRe + numIm * numIm) / sqrt(denRe * denRe + denIm * denIm)
     return 20.0 * log10(mag.coerceAtLeast(1e-9))
-}
-
-@Composable
-private fun VerticalFader(
-    value: Float,
-    color: Color,
-    onChange: (Float) -> Unit,
-    onFinished: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val latestValue by rememberUpdatedState(value)
-    val latestOnChange by rememberUpdatedState(onChange)
-    val latestOnFinished by rememberUpdatedState(onFinished)
-    var heightPx by remember { mutableFloatStateOf(1f) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
-
-    Canvas(
-        modifier = modifier
-            .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val v = (1f - offset.y / heightPx).coerceIn(0f, 1f)
-                    latestOnChange(v)
-                    latestOnFinished()
-                }
-            }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { dragValue = latestValue },
-                    onDragEnd = { latestOnFinished() },
-                    onDragCancel = { latestOnFinished() },
-                ) { change, dragAmount ->
-                    change.consume()
-                    dragValue = (dragValue - dragAmount / heightPx).coerceIn(0f, 1f)
-                    latestOnChange(dragValue)
-                }
-            },
-    ) {
-        val inset = 8.dp.toPx()
-        val top = inset
-        val bottom = size.height - inset
-        val cx = size.width / 2f
-        val railWidth = 4.dp.toPx()
-        drawRoundRect(
-            color = StudioBorder,
-            topLeft = Offset(cx - railWidth / 2f, top),
-            size = Size(railWidth, bottom - top),
-            cornerRadius = CornerRadius(railWidth / 2f),
-        )
-        val level = value.coerceIn(0f, 1f)
-        val y = bottom - (bottom - top) * level
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(cx - railWidth / 2f, y),
-            size = Size(railWidth, (bottom - y).coerceAtLeast(0f)),
-            cornerRadius = CornerRadius(railWidth / 2f),
-        )
-        val thumbHalfW = 10.dp.toPx()
-        val thumbHalfH = 6.dp.toPx()
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(cx - thumbHalfW, y - thumbHalfH),
-            size = Size(thumbHalfW * 2f, thumbHalfH * 2f),
-            cornerRadius = CornerRadius(4.dp.toPx()),
-        )
-    }
 }

@@ -15,6 +15,38 @@ val WixMadefor = FontFamily(
     Font(R.font.wix_madefor_text_medium, FontWeight.W500),
 )
 
+val StudioMono = FontFamily.Monospace
+
+// Hardware-readout styles: monospaced numbers for position, BPM, values.
+val StudioReadoutLarge = TextStyle(
+    fontFamily = StudioMono,
+    fontWeight = FontWeight.W500,
+    fontSize = 24.sp,
+    lineHeight = 28.sp,
+    letterSpacing = 0.sp,
+)
+val StudioReadoutMedium = TextStyle(
+    fontFamily = StudioMono,
+    fontWeight = FontWeight.W500,
+    fontSize = 15.sp,
+    lineHeight = 18.sp,
+    letterSpacing = 0.sp,
+)
+val StudioReadoutSmall = TextStyle(
+    fontFamily = StudioMono,
+    fontWeight = FontWeight.W400,
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    letterSpacing = 0.sp,
+)
+val StudioSectionLabel = TextStyle(
+    fontFamily = WixMadefor,
+    fontWeight = FontWeight.W500,
+    fontSize = 10.sp,
+    lineHeight = 12.sp,
+    letterSpacing = 1.4.sp,
+)
+
 // Colours are intentionally NOT baked into the text styles: StudioTheme and
 // BrowserTheme supply LocalContentColor through their Surface, so the same
 // typography works on the dark editor and on the light Project Browser.

@@ -202,7 +202,7 @@ fun StudioApp() {
                         )
                     } else {
                         HomeScreen(
-                            projects = projects.take(5),
+                            projects = projects,
                             totalProjects = projects.size,
                             notice = notice,
                             onRecordVocals = {

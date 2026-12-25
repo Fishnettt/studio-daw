@@ -44,8 +44,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +69,13 @@ import com.studio.design.Accent
 import com.studio.design.CardSurface
 import com.studio.design.PillButton
 import com.studio.design.StudioBorder
+import com.studio.design.StudioHairline
+import com.studio.design.StudioPanel
+import com.studio.design.StudioPanelRaised
+import com.studio.design.StudioPanelSunken
+import com.studio.design.StudioReadoutSmall
+import com.studio.design.StudioSectionLabel
+import com.studio.design.StudioTextMuted
 import com.studio.design.StudioSurface
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
@@ -87,9 +99,9 @@ private data class EditPreview(
     val sourceOffsetMs: Long,
 )
 
-internal val RulerHeight = 26.dp
-internal val LaneHeight = 72.dp
-private val HeaderWidth = 72.dp
+internal val RulerHeight = 28.dp
+internal val LaneHeight = 78.dp
+internal val HeaderWidth = 134.dp
 internal const val MIN_DP_PER_SECOND = 12f
 internal const val MAX_DP_PER_SECOND = 240f
 private const val MIN_CLIP_MS = 200L
@@ -118,6 +130,7 @@ fun TimelineView(
     recordStartMs: Long,
     snapEnabled: Boolean,
     following: Boolean,
+    trackPeaks: List<Float> = emptyList(),
     clipFile: (Clip) -> File,
     onZoom: (Float) -> Unit,
     onSeek: (Long) -> Unit,
@@ -216,7 +229,7 @@ fun TimelineView(
             Spacer(
                 Modifier
                     .height(RulerHeight)
-                    .background(StudioSurfaceElevated),
+                    .background(StudioPanelSunken),
             )
             tracks.forEachIndexed { index, track ->
                 TrackHeader(
@@ -224,6 +237,7 @@ fun TimelineView(
                     index = index,
                     selected = selectedClip?.trackIndex == index,
                     simpleMode = simpleMode,
+                    peak = trackPeaks.getOrElse(index) { 0f },
                     onToggleMute = { onToggleMute(index) },
                     onToggleSolo = { onToggleSolo(index) },
                     onOpen = { onOpenTrack(index) },
@@ -261,7 +275,8 @@ fun TimelineView(
                 val density = LocalDensity.current
                 val pxPerSecond = with(density) { dpPerSecond.dp.toPx() }
                 val playheadX = ((playbackMs / 1000f) * pxPerSecond).roundToInt()
-                val playheadOffset by rememberUpdatedState(IntOffset(playheadX, 0))
+                val capHalfPx = with(density) { 8.dp.roundToPx() }
+                val playheadOffset by rememberUpdatedState(IntOffset(playheadX - capHalfPx, 0))
                 val latestZoom by rememberUpdatedState(dpPerSecond)
                 val latestOnZoom by rememberUpdatedState(onZoom)
                 val latestOnSeek by rememberUpdatedState(onSeek)
@@ -357,10 +372,24 @@ fun TimelineView(
                             Box(
                                 modifier = Modifier
                                     .offset { playheadOffset }
-                                    .width(2.dp)
-                                    .fillMaxHeight()
-                                    .background(Accent),
-                            )
+                                    .width(16.dp)
+                                    .fillMaxHeight(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .width(2.dp)
+                                        .fillMaxHeight()
+                                        .background(Accent),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .width(10.dp)
+                                        .height(8.dp)
+                                        .background(Accent),
+                                )
+                            }
                         }
                     }
                 }
@@ -394,7 +423,7 @@ private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
             if (x > size.width) break
             if (beat % BEATS_PER_BAR != 0) {
                 drawLine(
-                    color = StudioBorder.copy(alpha = 0.35f),
+                    color = StudioHairline,
                     start = Offset(x, 0f),
                     end = Offset(x, size.height),
                     strokeWidth = hair,
@@ -408,7 +437,7 @@ private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
         val x = (bar * barPx).toFloat()
         if (x > size.width) break
         drawLine(
-            color = StudioBorder.copy(alpha = 0.85f),
+            color = StudioBorder,
             start = Offset(x, 0f),
             end = Offset(x, size.height),
             strokeWidth = hair,
@@ -420,15 +449,15 @@ private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
 @Composable
 private fun Ruler(bpm: Int, dpPerSecond: Float) {
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+    val labelStyle = StudioReadoutSmall.copy(
+        fontSize = 9.sp,
         color = StudioTextSecondary,
-        letterSpacing = 0.sp,
     )
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(RulerHeight)
-            .background(StudioSurfaceElevated),
+            .background(StudioPanelSunken),
     ) {
         val pxPerSec = dpPerSecond.dp.toPx()
         if (pxPerSec <= 0f) return@Canvas
@@ -500,7 +529,7 @@ private fun TrackLane(
         modifier = Modifier
             .fillMaxWidth()
             .height(LaneHeight)
-            .background(StudioSurface)
+            .background(if (trackIndex % 2 == 0) StudioSurface else lerp(StudioSurface, StudioPanelRaised, 0.25f))
             .drawBehind {
                 drawBeatGrid(bpm = bpm, dpPerSecond = dpPerSecond)
                 drawLine(
@@ -572,22 +601,19 @@ private fun ClipBlock(
     val latestOnTrimLeftPreview by rememberUpdatedState(onTrimLeftPreview)
     val latestOnTrimRightPreview by rememberUpdatedState(onTrimRightPreview)
     val latestOnEditEnd by rememberUpdatedState(onEditEnd)
-    val shape = RoundedCornerShape(6.dp)
-    val alpha = when {
-        muted -> 0.3f
-        selected || dragging -> 0.95f
-        else -> 0.8f
-    }
+    val shape = RoundedCornerShape(4.dp)
+    val tint = if (muted) 0.07f else 0.22f
+    val bg = lerp(StudioPanelRaised, color, tint)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(color.copy(alpha = alpha))
+            .background(bg)
             .border(
-                width = if (selected || dragging) 2.dp else 1.dp,
-                color = if (selected || dragging) {
-                    StudioTextPrimary
-                } else {
-                    StudioTextPrimary.copy(alpha = 0.18f)
+                width = if (selected || dragging) 1.5.dp else 1.dp,
+                color = when {
+                    selected || dragging -> StudioTextPrimary
+                    muted -> color.copy(alpha = 0.2f)
+                    else -> color.copy(alpha = 0.55f)
                 },
                 shape = shape,
             )
@@ -630,23 +656,31 @@ private fun ClipBlock(
                 detectTapGestures(onTap = { latestOnSelect() })
             },
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(color.copy(alpha = if (muted) 0.4f else 1f)),
+        )
         ClipWaveform(
             clip = clip,
             file = file,
             offsetMs = shownOffsetMs,
             durationMs = shownDurationMs,
+            color = lerp(color, Color.White, 0.35f),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 11.dp),
+                .padding(horizontal = 6.dp, vertical = 15.dp),
         )
         Text(
             text = formatDuration(shownDurationMs),
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextPrimary,
+            style = StudioReadoutSmall.copy(fontSize = 9.sp),
+            color = StudioTextPrimary.copy(alpha = if (muted) 0.5f else 0.92f),
             maxLines = 1,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 8.dp, top = 3.dp),
+                .padding(start = 8.dp, top = 5.dp),
         )
         if (selected || dragging) {
             Box(
@@ -658,9 +692,8 @@ private fun ClipBlock(
             ) {
                 Box(
                     Modifier
-                        .width(4.dp)
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .width(3.dp)
+                        .height(28.dp)
                         .background(StudioTextPrimary),
                 )
             }
@@ -673,9 +706,8 @@ private fun ClipBlock(
             ) {
                 Box(
                     Modifier
-                        .width(4.dp)
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .width(3.dp)
+                        .height(28.dp)
                         .background(StudioTextPrimary),
                 )
             }
@@ -689,6 +721,7 @@ private fun ClipWaveform(
     file: File,
     offsetMs: Long,
     durationMs: Long,
+    color: Color = StudioTextPrimary,
     modifier: Modifier = Modifier,
 ) {
     val peaks by produceState<FloatArray?>(null, clip.file) {
@@ -701,7 +734,7 @@ private fun ClipWaveform(
         val data = peaks
         if (data == null || data.isEmpty()) {
             drawLine(
-                color = StudioTextPrimary.copy(alpha = 0.25f),
+                color = color.copy(alpha = 0.35f),
                 start = Offset(0f, mid),
                 end = Offset(size.width, mid),
                 strokeWidth = 1.5.dp.toPx(),
@@ -715,7 +748,7 @@ private fun ClipWaveform(
         val bars = maxOf(8, minOf(160, (size.width / 3.dp.toPx()).toInt()))
         val barWidth = size.width / bars
         val stroke = maxOf(1f, barWidth * 0.55f)
-        val waveColor = StudioTextPrimary.copy(alpha = 0.65f)
+        val waveColor = color.copy(alpha = 0.85f)
         for (i in 0 until bars) {
             val pos = from + span * (i + 0.5f) / bars
             val idx = (pos * data.size).toInt().coerceIn(0, data.size - 1)
@@ -737,6 +770,7 @@ private fun TrackHeader(
     index: Int,
     selected: Boolean,
     simpleMode: Boolean,
+    peak: Float,
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
     onOpen: () -> Unit,
@@ -746,8 +780,13 @@ private fun TrackHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(LaneHeight)
-            .background(if (selected) StudioSurfaceElevated else StudioSurfaceElevated.copy(alpha = 0.92f))
+            .background(if (selected) StudioPanelRaised else StudioPanel)
             .drawBehind {
+                drawRect(
+                    color = color.copy(alpha = if (track.muted) 0.35f else 1f),
+                    topLeft = Offset(0f, 0f),
+                    size = Size(3.dp.toPx(), size.height),
+                )
                 drawLine(
                     color = StudioBorder,
                     start = Offset(size.width - 1f, 0f),
@@ -755,54 +794,69 @@ private fun TrackHeader(
                     strokeWidth = 1.dp.toPx(),
                 )
                 drawLine(
-                    color = StudioBorder,
+                    color = StudioHairline,
                     start = Offset(0f, size.height - 1f),
                     end = Offset(size.width, size.height - 1f),
                     strokeWidth = 1.dp.toPx(),
                 )
             }
             .clickable(onClick = onOpen)
-            .padding(horizontal = 5.dp),
-        verticalArrangement = Arrangement.Center,
+            .semantics {
+                role = Role.Button
+                contentDescription = "Track ${index + 1}: ${track.name.ifBlank { "Track ${index + 1}" }}. Open track options"
+            },
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(start = 9.dp, end = 3.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = track.name.ifBlank { "Track ${index + 1}" },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (track.muted) StudioTextSecondary else StudioTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = (index + 1).toString().padStart(2, '0'),
+                        style = StudioReadoutSmall.copy(fontSize = 9.sp),
+                        color = StudioTextMuted,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = track.name.ifBlank { "Track ${index + 1}" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (track.muted) StudioTextSecondary else StudioTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                HorizontalMeter(
+                    peak = peak,
+                    color = color,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             StudioIcon(
                 kind = StudioIconKind.More,
                 tint = StudioTextSecondary,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(14.dp),
                 stroke = 2.dp,
             )
         }
         if (!simpleMode) {
-            Spacer(Modifier.height(3.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 7.dp, end = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TrackToggle(
                     label = "M",
                     active = track.muted,
                     activeColor = color,
                     onClick = onToggleMute,
+                    height = 24.dp,
                     modifier = Modifier.weight(1f),
                 )
                 TrackToggle(
@@ -810,6 +864,7 @@ private fun TrackHeader(
                     active = track.solo,
                     activeColor = color,
                     onClick = onToggleSolo,
+                    height = 24.dp,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -823,7 +878,7 @@ private fun RecordingHeader() {
         modifier = Modifier
             .fillMaxWidth()
             .height(LaneHeight)
-            .background(StudioSurfaceElevated)
+            .background(StudioPanel)
             .drawBehind {
                 drawLine(
                     color = StudioBorder,
@@ -841,19 +896,22 @@ private fun RecordingHeader() {
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(Accent),
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = "REC",
-            style = MaterialTheme.typography.labelSmall,
-            color = Accent,
-            maxLines = 1,
-        )
+        LedDot(color = Accent, size = 7.dp)
+        Spacer(Modifier.width(6.dp))
+        Column {
+            Text(
+                text = "REC",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
+                color = Accent,
+                maxLines = 1,
+            )
+            Text(
+                text = "NEW TAKE",
+                style = StudioReadoutSmall.copy(fontSize = 8.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -881,15 +939,15 @@ private fun RecordingLane(startMs: Long, nowMs: Long, dpPerSecond: Float) {
                 .offset(x = leftDp, y = 6.dp)
                 .width(widthDp)
                 .height(LaneHeight - 12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Accent.copy(alpha = 0.35f))
-                .border(1.dp, Accent, RoundedCornerShape(6.dp)),
+                .clip(RoundedCornerShape(4.dp))
+                .background(Accent.copy(alpha = 0.16f))
+                .border(1.dp, Accent, RoundedCornerShape(4.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Recording",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextPrimary,
+                text = "RECORDING",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
+                color = Accent,
                 maxLines = 1,
             )
         }
@@ -901,23 +959,36 @@ private fun AddTrackRow(onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(48.dp)
+            .background(StudioPanel.copy(alpha = 0.7f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .semantics {
+                role = Role.Button
+                contentDescription = "Add track"
+            }
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
     ) {
-        StudioIcon(
-            kind = StudioIconKind.Plus,
-            tint = Accent,
-            modifier = Modifier.size(15.dp),
-            stroke = 2.5.dp,
-        )
-        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(StudioPanelRaised)
+                .border(1.dp, StudioBorder, RoundedCornerShape(3.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            StudioIcon(
+                kind = StudioIconKind.Plus,
+                tint = Accent,
+                modifier = Modifier.size(12.dp),
+                stroke = 2.5.dp,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Text(
-            text = "Add",
-            style = MaterialTheme.typography.labelMedium,
-            color = Accent,
+            text = "ADD TRACK",
+            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+            color = StudioTextPrimary,
             maxLines = 1,
         )
     }
@@ -929,55 +1000,61 @@ private fun EmptyTimelineCard(
     onImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .widthIn(max = 320.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(StudioSurfaceElevated)
-            .border(1.dp, StudioBorder, RoundedCornerShape(16.dp))
-            .padding(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    StudioPanel(
+        modifier = modifier.widthIn(max = 300.dp),
+        color = StudioPanel,
     ) {
-        Text(
-            text = "Start your song",
-            style = MaterialTheme.typography.titleMedium,
-            color = StudioTextPrimary,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Record with your mic or import a WAV file. Up to $MAX_TRACKS tracks, right on your phone.",
-            style = MaterialTheme.typography.bodySmall,
-            color = StudioTextSecondary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(14.dp))
-        PillButton(
-            text = "Record first track",
-            onClick = onRecord,
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = Accent,
-            contentColor = CardSurface,
-        )
-        Spacer(Modifier.height(8.dp))
-        PillButton(
-            text = "Import WAV file",
-            onClick = onImport,
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = StudioBorder,
-            contentColor = StudioTextPrimary,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "No account needed · Everything stays on this phone",
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondary,
-            textAlign = TextAlign.Center,
-        )
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "EMPTY ARRANGEMENT",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.4.sp),
+                color = StudioTextSecondary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Nothing on the timeline yet",
+                style = MaterialTheme.typography.titleMedium,
+                color = StudioTextPrimary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Record with your mic or import a WAV file. Up to $MAX_TRACKS tracks, right on your phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary,
+            )
+            Spacer(Modifier.height(14.dp))
+            BarButton(
+                text = "Record first track",
+                icon = StudioIconKind.Record,
+                onClick = onRecord,
+                active = true,
+                height = 46.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            BarButton(
+                text = "Import WAV file",
+                icon = StudioIconKind.Import,
+                onClick = onImport,
+                accent = false,
+                height = 46.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LedDot(color = StudioTextMuted, size = 4.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "NO ACCOUNT · STAYS ON THIS PHONE",
+                    style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 1.sp),
+                    color = StudioTextSecondary,
+                )
+            }
+        }
     }
 }
 
-// Compact mute/solo toggle shared by lane headers and mixer strips. The 40 dp
-// height keeps the row inside the 72 dp lane while staying comfortably tappable.
+// Compact mute/solo toggle shared by lane headers and mixer strips.
 @Composable
 internal fun TrackToggle(
     label: String,
@@ -985,18 +1062,25 @@ internal fun TrackToggle(
     activeColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 26.dp,
 ) {
+    val shape = RoundedCornerShape(3.dp)
     Box(
         modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (active) activeColor else StudioBorder.copy(alpha = 0.7f))
-            .clickable(onClick = onClick),
+            .height(height)
+            .clip(shape)
+            .background(if (active) activeColor else StudioPanelRaised)
+            .border(1.dp, if (active) activeColor else StudioBorder, shape)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "${label == "M" ? "Mute" : "Solo"} ${if (active) "on" else "off"}"
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
             color = if (active) StudioSurface else StudioTextSecondary,
             maxLines = 1,
         )

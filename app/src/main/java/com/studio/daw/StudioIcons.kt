@@ -2,6 +2,7 @@ package com.studio.daw
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
+import com.studio.design.StudioPanelRaised
 import com.studio.design.StudioTextPrimary
 
 // Hand-drawn vector icons (no icon font dependency, no emoji): consistent
@@ -207,7 +210,7 @@ fun StudioIconButton(
     Box(
         modifier = modifier
             .size(48.dp)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(4.dp))
             .background(background)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics {
@@ -234,11 +237,13 @@ fun StudioChip(
     activeColor: Color = Accent,
     contentDescription: String? = null,
 ) {
+    val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = modifier
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(if (active) activeColor.copy(alpha = 0.18f) else Color.Transparent)
+            .height(36.dp)
+            .clip(shape)
+            .background(if (active) activeColor.copy(alpha = 0.16f) else StudioPanelRaised)
+            .border(1.dp, if (active) activeColor.copy(alpha = 0.75f) else StudioBorder, shape)
             .clickable(onClick = onClick)
             .semantics {
                 if (contentDescription != null) this.contentDescription = contentDescription
@@ -249,7 +254,7 @@ fun StudioChip(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.4.sp),
             color = if (active) activeColor else StudioTextPrimary,
             maxLines = 1,
         )
@@ -265,13 +270,15 @@ fun StudioActionChip(
     icon: StudioIconKind? = null,
     enabled: Boolean = true,
     tint: Color = StudioTextPrimary,
-    container: Color = StudioBorder.copy(alpha = 0.7f),
+    container: Color = StudioPanelRaised,
 ) {
+    val shape = RoundedCornerShape(4.dp)
     Row(
         modifier = modifier
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(container)
+            .height(38.dp)
+            .clip(shape)
+            .background(if (enabled) container else container.copy(alpha = 0.4f))
+            .border(1.dp, StudioBorder, shape)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics {
                 role = Role.Button
