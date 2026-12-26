@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -117,6 +118,49 @@ bool WavWriter::write(const int16_t* samples, size_t count) {
     }
     if (!writeAll(reinterpret_cast<const uint8_t*>(samples), bytes)) {
         return false;
+    }
+    mDataBytes += bytes;
+    return true;
+}
+
+bool WavWriter::writeFloat(const float* samples, size_t count) {
+    if (mFd < 0 || mFailed) {
+        return false;
+    }
+    const size_t bytesPerSample = static_cast<size_t>(mBitsPerSample / 8);
+    if (bytesPerSample != 2 && bytesPerSample != 3) {
+        mFailed = true;
+        return false;
+    }
+    const size_t bytes = count * bytesPerSample;
+    if (mDataBytes + bytes > 0xFFFFFFFFull - 36ull) {
+        mFailed = true;
+        return false;
+    }
+    constexpr size_t kChunkSamples = 512;
+    uint8_t buf[kChunkSamples * 3];
+    size_t offset = 0;
+    while (offset < count) {
+        const size_t n = std::min(kChunkSamples, count - offset);
+        for (size_t i = 0; i < n; ++i) {
+            const float clamped = std::clamp(samples[offset + i], -1.0f, 1.0f);
+            if (bytesPerSample == 2) {
+                const uint16_t v = static_cast<uint16_t>(
+                    static_cast<int16_t>(std::lrintf(clamped * 32767.0f)));
+                buf[i * 2] = static_cast<uint8_t>(v & 0xFF);
+                buf[i * 2 + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+            } else {
+                const uint32_t v = static_cast<uint32_t>(
+                    static_cast<int32_t>(std::lrintf(clamped * 8388607.0f)));
+                buf[i * 3] = static_cast<uint8_t>(v & 0xFF);
+                buf[i * 3 + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+                buf[i * 3 + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+            }
+        }
+        if (!writeAll(buf, n * bytesPerSample)) {
+            return false;
+        }
+        offset += n;
     }
     mDataBytes += bytes;
     return true;

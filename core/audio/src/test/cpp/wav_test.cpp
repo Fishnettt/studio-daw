@@ -100,6 +100,46 @@ int main() {
         CHECK(anySignal);
     }
 
+    // 24-bit export path: writeFloat quantises to 24-bit PCM and the reader
+    // sees the same signal back with far more precision than 16-bit.
+    const std::string hdPath = "/tmp/studio_wav_test_24.wav";
+    {
+        WavWriter writer;
+        CHECK(writer.open(hdPath, 48000, 2, 24));
+        std::vector<float> samples(240 * 2);
+        for (int i = 0; i < 240; ++i) {
+            samples[2 * i] = 0.25f + static_cast<float>(i) * 0.0001f;
+            samples[2 * i + 1] = -0.5f;
+        }
+        CHECK(writer.writeFloat(samples.data(), samples.size()));
+        CHECK(writer.framesWritten() == 240);
+        CHECK(writer.finalize());
+    }
+    {
+        FILE* f = std::fopen(hdPath.c_str(), "rb");
+        CHECK(f != nullptr);
+        if (f) {
+            unsigned char hdr[44];
+            CHECK(std::fread(hdr, 1, 44, f) == 44);
+            CHECK(hdr[34] == 24 && hdr[35] == 0);         // bits per sample
+            CHECK(hdr[32] == 6 && hdr[33] == 0);          // block align = 2ch * 3B
+            std::fclose(f);
+        }
+        WavReader reader;
+        CHECK(reader.open(hdPath));
+        CHECK(reader.sampleRate() == 48000);
+        CHECK(reader.frames() == 240);
+        std::vector<float> out(240 * 2, 0.0f);
+        reader.mixInto(0, 240, out.data(), 0, 1.0f, 1.0f);
+        for (int i = 0; i < 240; ++i) {
+            const float expectL = 0.25f + static_cast<float>(i) * 0.0001f;
+            CHECK(std::fabs(out[2 * i] - expectL) < 0.0005f);
+            CHECK(std::fabs(out[2 * i + 1] + 0.5f) < 0.0005f);
+        }
+        reader.close();
+    }
+    std::remove(hdPath.c_str());
+
     // Reject a non-WAV file and a missing path.
     {
         FILE* f = std::fopen("/tmp/studio_wav_test_bad.wav", "wb");

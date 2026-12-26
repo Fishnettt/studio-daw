@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,11 +107,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -175,6 +180,7 @@ fun EditorScreen(
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
+    var exportOptionsOpen by remember { mutableStateOf(false) }
     val undoStack = remember(projectId) { mutableStateListOf<Project>() }
     val redoStack = remember(projectId) { mutableStateListOf<Project>() }
 
@@ -764,7 +770,7 @@ fun EditorScreen(
         playing = true
     }
 
-    fun startExport() {
+    fun startExport(kind: ExportKind) {
         val current = project ?: return
         if (exporting) return
         if (recording) {
@@ -772,7 +778,11 @@ fun EditorScreen(
             return
         }
         if (current.totalDurationMs() <= 0L) {
-            status = "Add a clip before exporting a mixdown."
+            status = "Add a clip before exporting."
+            return
+        }
+        if (kind == ExportKind.Stems && current.tracks.none { it.clips.isNotEmpty() }) {
+            status = "Add a clip before exporting stems."
             return
         }
         if (playing) {
@@ -780,13 +790,23 @@ fun EditorScreen(
             playing = false
         }
         exporting = true
-        status = "Exporting mixdown…"
+        status = when (kind) {
+            ExportKind.Wav16 -> "Exporting 16-bit mixdown…"
+            ExportKind.Wav24 -> "Exporting 24-bit mixdown…"
+            ExportKind.Stems -> "Exporting stems…"
+        }
         scope.launch {
-            val (result, error) = withContext(Dispatchers.IO) { exportProject(context, store, current) }
+            val (result, error) = withContext(Dispatchers.IO) {
+                when (kind) {
+                    ExportKind.Wav16 -> exportProject(context, store, current, 16)
+                    ExportKind.Wav24 -> exportProject(context, store, current, 24)
+                    ExportKind.Stems -> exportStems(context, store, current)
+                }
+            }
             exporting = false
             if (result != null) {
                 exportResult = result
-                status = "Mixdown saved to exports/."
+                status = if (kind == ExportKind.Stems) "Stems saved to exports/." else "Mixdown saved to exports/."
             } else {
                 status = error ?: "Export failed."
             }
@@ -1108,8 +1128,9 @@ fun EditorScreen(
                             containerColor = StudioPanelRaised,
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Export mixdown", color = StudioTextPrimary) },
-                                onClick = { menuOpen = false; startExport() },
+                                text = { Text("Export audio…", color = StudioTextPrimary) },
+                                onClick = { menuOpen = false; exportOptionsOpen = true },
+                                enabled = !recording && !exporting,
                             )
                             DropdownMenuItem(
                                 text = { Text("Add track", color = StudioTextPrimary) },
@@ -1757,13 +1778,23 @@ fun EditorScreen(
                 )
             }
 
+            if (exportOptionsOpen) {
+                ExportOptionsDialog(
+                    trackCount = current.tracks.count { it.clips.isNotEmpty() },
+                    onWav16 = { exportOptionsOpen = false; startExport(ExportKind.Wav16) },
+                    onWav24 = { exportOptionsOpen = false; startExport(ExportKind.Wav24) },
+                    onStems = { exportOptionsOpen = false; startExport(ExportKind.Stems) },
+                    onDismiss = { exportOptionsOpen = false },
+                )
+            }
+
             exportResult?.let { result ->
                 AlertDialog(
                     onDismissRequest = { exportResult = null },
                     containerColor = StudioSurfaceElevated,
                     titleContentColor = StudioTextPrimary,
                     textContentColor = StudioTextPrimary,
-                    title = { Text("Mixdown ready") },
+                    title = { Text("Export ready") },
                     text = {
                         Column {
                             Text(
@@ -1773,7 +1804,7 @@ fun EditorScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${formatDuration(result.durationMs)} · ${formatFileSize(result.file.length())} · 48 kHz stereo WAV",
+                                text = "${formatDuration(result.durationMs)} · ${formatFileSize(result.file.length())} · ${result.format}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StudioTextSecondary,
                             )
@@ -1786,7 +1817,7 @@ fun EditorScreen(
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { shareWav(context, result.file) }) {
+                        TextButton(onClick = { shareFile(context, result.file, result.mime, "Share export") }) {
                             Text("Share", color = Accent)
                         }
                     },
@@ -1798,6 +1829,87 @@ fun EditorScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ExportOptionsDialog(
+    trackCount: Int,
+    onWav16: () -> Unit,
+    onWav24: () -> Unit,
+    onStems: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "EXPORT",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text("Choose a format", style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ExportOptionRow(
+                    title = "WAV · 16-bit",
+                    subtitle = "48 kHz stereo — small file, works everywhere",
+                    onClick = onWav16,
+                )
+                ExportOptionRow(
+                    title = "WAV · 24-bit",
+                    subtitle = "48 kHz stereo — mastering quality with headroom",
+                    onClick = onWav24,
+                )
+                ExportOptionRow(
+                    title = "Stems · WAV zip",
+                    subtitle = "One 24-bit WAV per track (" + trackCount + "), pre-master",
+                    onClick = onStems,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Files are saved in the exports/ folder and can be shared straight from the result dialog.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "CANCEL",
+                    style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                    color = StudioTextPrimary,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExportOptionRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(StudioSurface)
+            .border(1.dp, StudioBorder, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .semantics { role = Role.Button },
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
     }
 }
 
@@ -1952,30 +2064,86 @@ private fun projectStructureKey(project: Project): String = buildString {
     }
 }
 
-private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
-    project.tracks.forEach { track ->
-        append("TRACK\t").append(track.volume).append('\t').append(track.pan).append('\t')
-        append(if (track.muted) '1' else '0').append('\t')
-        append(if (track.solo) '1' else '0').append('\t')
-        append(track.eqLowDb).append('\t').append(track.eqMidDb).append('\t')
-        append(track.eqHighDb).append('\t')
-        append(track.reverbSend).append('\t').append(track.delaySend).append('\n')
-    }
-    append("MASTER\t").append(project.masterVolume).append('\t')
-    append(if (project.limiterEnabled) '1' else '0').append('\n')
-    project.tracks.forEachIndexed { index, track ->
-        track.clips.forEach { clip ->
-            append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
-            append(clip.durationMs).append('\t').append(clip.safeSourceOffsetMs()).append('\t')
-            append(store.clipFile(project, clip).absolutePath).append('\t')
-            append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\n')
-        }
+private enum class ExportKind { Wav16, Wav24, Stems }
+
+private data class ExportResult(val file: File, val durationMs: Long, val format: String, val mime: String)
+
+private fun safeExportName(project: Project): String = project.name.trim().lowercase()
+    .replace(Regex("[^a-z0-9_-]+"), "_")
+    .trim('_')
+    .ifEmpty { "studio" }
+    .take(32)
+
+private fun appendTrackLine(sb: StringBuilder, track: Track) {
+    sb.append("TRACK\t").append(track.volume).append('\t').append(track.pan).append('\t')
+    sb.append(if (track.muted) '1' else '0').append('\t')
+    sb.append(if (track.solo) '1' else '0').append('\t')
+    sb.append(track.eqLowDb).append('\t').append(track.eqMidDb).append('\t')
+    sb.append(track.eqHighDb).append('\t')
+    sb.append(track.reverbSend).append('\t').append(track.delaySend).append('\n')
+}
+
+private fun appendTrackClips(
+    sb: StringBuilder,
+    project: Project,
+    store: ProjectStore,
+    index: Int,
+    track: Track,
+) {
+    track.clips.forEach { clip ->
+        sb.append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
+        sb.append(clip.durationMs).append('\t').append(clip.safeSourceOffsetMs()).append('\t')
+        sb.append(store.clipFile(project, clip).absolutePath).append('\t')
+        sb.append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\n')
     }
 }
 
-private data class ExportResult(val file: File, val durationMs: Long)
+private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
+    project.tracks.forEach { track -> appendTrackLine(this, track) }
+    append("MASTER\t").append(project.masterVolume).append('\t')
+    append(if (project.limiterEnabled) '1' else '0').append('\n')
+    project.tracks.forEachIndexed { index, track ->
+        appendTrackClips(this, project, store, index, track)
+    }
+}
+
+/** Pre-master stem: one track's chain (gain, pan, EQ, sends) without mute/solo or limiter. */
+private fun buildStemDescriptor(project: Project, store: ProjectStore, track: Track): String = buildString {
+    appendTrackLine(this, track.copy(muted = false, solo = false))
+    append("MASTER\t").append(project.masterVolume).append("\t0\n")
+    appendTrackClips(this, project, store, 0, track)
+}
 
 private fun exportProject(
+    context: Context,
+    store: ProjectStore,
+    project: Project,
+    bitDepth: Int,
+): Pair<ExportResult?, String?> {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "exports")
+    if (!dir.exists() && !dir.mkdirs()) {
+        return null to "Could not create the export folder."
+    }
+    val safeName = safeExportName(project)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val tag = if (bitDepth == 24) "_24bit" else ""
+    val file = File(dir, safeName + "_" + stamp + tag + ".wav")
+    val descriptor = buildTimelineDescriptor(project, store)
+    val durationMs = AudioEngine.exportWav(descriptor, file.absolutePath, bitDepth)
+    if (durationMs <= 0L) {
+        file.delete()
+        return null to "Export failed. Check that the clips still exist."
+    }
+    return ExportResult(
+        file = file,
+        durationMs = durationMs,
+        format = "48 kHz stereo WAV · " + bitDepth + "-bit",
+        mime = "audio/wav",
+    ) to null
+}
+
+private fun exportStems(
     context: Context,
     store: ProjectStore,
     project: Project,
@@ -1985,31 +2153,68 @@ private fun exportProject(
     if (!dir.exists() && !dir.mkdirs()) {
         return null to "Could not create the export folder."
     }
-    val safeName = project.name.trim().lowercase()
-        .replace(Regex("[^a-z0-9_-]+"), "_")
-        .trim('_')
-        .ifEmpty { "studio" }
-        .take(32)
+    val safeName = safeExportName(project)
     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-    val file = File(dir, safeName + "_" + stamp + ".wav")
-    val descriptor = buildTimelineDescriptor(project, store)
-    val durationMs = AudioEngine.exportWav(descriptor, file.absolutePath)
-    if (durationMs <= 0L) {
-        file.delete()
-        return null to "Export failed. Check that the clips still exist."
+    val folder = File(dir, safeName + "_stems_" + stamp)
+    if (!folder.exists() && !folder.mkdirs()) {
+        return null to "Could not create the stems folder."
     }
-    return ExportResult(file, durationMs) to null
+    var maxDurationMs = 0L
+    var exported = 0
+    for ((index, track) in project.tracks.withIndex()) {
+        if (track.clips.isEmpty()) continue
+        val trackName = track.name.trim().lowercase()
+            .replace(Regex("[^a-z0-9_-]+"), "_")
+            .trim('_')
+            .ifEmpty { "track" }
+            .take(24)
+        val file = File(folder, (index + 1).toString().padStart(2, '0') + "_" + trackName + ".wav")
+        val descriptor = buildStemDescriptor(project, store, track)
+        val durationMs = AudioEngine.exportWav(descriptor, file.absolutePath, 24)
+        if (durationMs <= 0L) {
+            file.delete()
+            folder.deleteRecursively()
+            return null to "Stem export failed for " + track.name + "."
+        }
+        maxDurationMs = maxOf(maxDurationMs, durationMs)
+        exported++
+    }
+    if (exported == 0) {
+        folder.deleteRecursively()
+        return null to "Add a clip before exporting stems."
+    }
+    val zip = File(dir, safeName + "_stems_" + stamp + ".zip")
+    try {
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { zos ->
+            folder.listFiles()?.sortedBy { it.name }?.forEach { entry ->
+                if (entry.isFile) {
+                    zos.putNextEntry(ZipEntry(entry.name))
+                    entry.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+        }
+    } catch (e: Exception) {
+        zip.delete()
+        return null to "Could not pack the stems zip."
+    }
+    return ExportResult(
+        file = zip,
+        durationMs = maxDurationMs,
+        format = "Stems zip · " + exported + " tracks · 24-bit WAV",
+        mime = "application/zip",
+    ) to null
 }
 
-private fun shareWav(context: Context, file: File) {
+private fun shareFile(context: Context, file: File, mime: String, title: String) {
     try {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/wav"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Share mixdown"))
+        context.startActivity(Intent.createChooser(intent, title))
     } catch (e: Exception) {
         // Share sheet unavailable: the file still exists in exports/.
     }

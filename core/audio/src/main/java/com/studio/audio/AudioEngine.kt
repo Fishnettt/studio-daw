@@ -95,11 +95,11 @@ object AudioEngine {
 
     /**
      * Offline mixdown: renders the timeline [descriptor] with the same mixer,
-     * EQ, pan, mute/solo and master gain as playback into a 48 kHz stereo
-     * PCM16 WAV at [outPath]. Synchronous; call from a background thread.
-     * Returns the duration in ms, or 0 when nothing could be rendered.
+     * EQ, pan, sends, limiter and master gain as playback into a 48 kHz stereo
+     * WAV at [outPath], 16 or 24 bit. Synchronous; call from a background
+     * thread. Returns the duration in ms, or 0 when nothing could be rendered.
      */
-    external fun exportWav(descriptor: String, outPath: String): Long
+    external fun exportWav(descriptor: String, outPath: String, bitDepth: Int): Long
 
     /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
     external fun getPositionMs(): Long

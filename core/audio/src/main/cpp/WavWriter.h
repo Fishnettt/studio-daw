@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-// Writes a canonical 44-byte RIFF/WAVE PCM file (16-bit little-endian).
+// Writes a canonical 44-byte RIFF/WAVE PCM file (16-bit or 24-bit little-endian).
 //
 // Threading: open() runs on the control thread before the recorder writer
 // thread is spawned; write() runs only on that writer thread; finalize() runs
@@ -23,6 +23,10 @@ public:
 
     // Appends interleaved 16-bit samples. Returns false on any write error.
     bool write(const int16_t* samples, size_t count);
+
+    // Appends interleaved float samples in [-1, 1], quantised to the bit depth
+    // passed to open() (16 or 24). Used by the offline mixdown export.
+    bool writeFloat(const float* samples, size_t count);
 
     // Rewrites the header with the real sizes and closes the file.
     bool finalize();

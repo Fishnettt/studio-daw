@@ -107,7 +107,8 @@ public:
     // pan, mute/solo and master gain as live playback) to a 48 kHz stereo
     // PCM16 WAV at outPath. Control-path call, synchronous; returns the
     // rendered duration in ms, or 0 on failure/empty timeline.
-    long long exportWav(const std::string& descriptor, const std::string& outPath);
+    long long exportWav(const std::string& descriptor, const std::string& outPath,
+                        int bitDepth = 16);
 
     // Playhead as heard from the speaker: rendered position minus the frames
     // still queued in the ring. Monotonic while playing, no drift accumulation.

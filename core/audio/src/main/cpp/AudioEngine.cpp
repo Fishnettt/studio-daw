@@ -1176,7 +1176,11 @@ void AudioEngine::renderLoop() {
 // Offline mixdown export (P3)
 // ---------------------------------------------------------------------------
 
-long long AudioEngine::exportWav(const std::string& descriptor, const std::string& outPath) {
+long long AudioEngine::exportWav(const std::string& descriptor, const std::string& outPath,
+                                 int bitDepth) {
+    if (bitDepth != 24) {
+        bitDepth = 16;
+    }
     std::unique_ptr<Timeline> timeline = buildTimeline(descriptor);
     if (!timeline || timeline->endFrame <= 0) {
         __android_log_print(ANDROID_LOG_WARN, kTag, "export: empty timeline");
@@ -1187,7 +1191,7 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     }
     WavWriter writer;
     if (!writer.open(outPath, static_cast<uint32_t>(kOutputSampleRate),
-                     static_cast<uint16_t>(kChannelCount), 16)) {
+                     static_cast<uint16_t>(kChannelCount), static_cast<uint16_t>(bitDepth))) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "export: cannot open %s", outPath.c_str());
         return 0;
     }
@@ -1197,7 +1201,6 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     std::vector<float> clipScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> reverbIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> delayIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
-    std::vector<int16_t> pcm(static_cast<size_t>(kExportBlockFrames) * 2, 0);
     auto fx = std::make_unique<MixState>();
     const int64_t total = timeline->endFrame;
     int64_t pos = 0;
@@ -1208,11 +1211,7 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
         std::fill_n(mix.data(), samples, 0.0f);
         mixBlock(mix.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
                  delayIn.data(), fx.get(), timeline.get(), pos, frames, false);
-        for (size_t i = 0; i < samples; ++i) {
-            const float clamped = std::clamp(mix[i], -1.0f, 1.0f);
-            pcm[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));
-        }
-        if (!writer.write(pcm.data(), samples)) {
+        if (!writer.writeFloat(mix.data(), samples)) {
             writer.finalize();
             __android_log_print(ANDROID_LOG_ERROR, kTag, "export: write failed");
             return 0;
@@ -1225,8 +1224,8 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     }
     const long long durationMs = static_cast<long long>(
         (total * 1000) / static_cast<int64_t>(kOutputSampleRate));
-    __android_log_print(ANDROID_LOG_INFO, kTag, "export: %s, %lld ms",
-                        outPath.c_str(), durationMs);
+    __android_log_print(ANDROID_LOG_INFO, kTag, "export: %s, %lld ms, %d-bit",
+                        outPath.c_str(), durationMs, bitDepth);
     return durationMs;
 }
 

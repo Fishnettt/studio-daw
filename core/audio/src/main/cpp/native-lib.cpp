@@ -192,13 +192,14 @@ Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*
 
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_exportWav(JNIEnv* env, jobject /*thiz*/, jstring descriptor,
-                                            jstring outPath) {
+                                            jstring outPath, jint bitDepth) {
     std::string text;
     std::string path;
     if (!jstringToStd(env, descriptor, text) || !jstringToStd(env, outPath, path)) {
         return 0;
     }
-    return static_cast<jlong>(engine().exportWav(text, path));
+    return static_cast<jlong>(
+        engine().exportWav(text, path, static_cast<int>(bitDepth)));
 }
 
 JNIEXPORT jboolean JNICALL
