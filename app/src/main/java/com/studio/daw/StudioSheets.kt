@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.studio.data.ProjectVersion
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.design.Accent
@@ -59,6 +60,9 @@ import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import com.studio.design.TrackColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Bottom sheets and dialogs used by the Studio editor. All are dark-theme,
@@ -674,4 +678,83 @@ fun RenameDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectHistorySheet(
+    versions: List<ProjectVersion>,
+    onRestore: (ProjectVersion) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioPanel,
+        contentColor = StudioTextPrimary,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            SheetHeader(
+                title = "Version history",
+                subtitle = "Automatic snapshots of this project. Restoring saves the current state first.",
+            )
+            Spacer(Modifier.height(12.dp))
+            if (versions.isEmpty()) {
+                Text(
+                    text = "No older versions yet. Snapshots appear here automatically after your first edits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+            } else {
+                val format = remember { SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()) }
+                versions.forEachIndexed { index, version ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = format.format(Date(version.timestamp)),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = StudioTextPrimary,
+                            )
+                            Text(
+                                text = version.trackCount.toString() + " tracks · " +
+                                    version.clipCount.toString() + " clips",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextSecondary,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        BarButton(
+                            text = "Restore",
+                            onClick = { onRestore(version) },
+                            accent = false,
+                            height = 34.dp,
+                            contentDescription = "Restore version from " +
+                                format.format(Date(version.timestamp)),
+                        )
+                    }
+                    if (index < versions.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(StudioBorder),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

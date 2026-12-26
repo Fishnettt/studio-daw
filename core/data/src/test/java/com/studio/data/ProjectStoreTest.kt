@@ -45,6 +45,45 @@ class ProjectStoreTest {
     }
 
     @Test
+    fun historySnapshotsStructuralEditsAndRestores() {
+        val store = newStore()
+        val p = store.createProject("History")
+        assertEquals(0, store.listVersions(p.id).size)
+        val withTrack = store.addTrack(
+            p.id,
+            Track(
+                id = "t1",
+                name = "Vox",
+                colorIndex = 0,
+                clips = listOf(Clip("c1", "clips/c1.wav", 0, 1000)),
+            ),
+        )!!
+        assertEquals(1, withTrack.tracks.size)
+        val versions = store.listVersions(p.id)
+        assertEquals(1, versions.size)
+        assertEquals(0, versions[0].trackCount)
+        assertEquals(0, versions[0].clipCount)
+
+        // The first mixer change after an edit snapshots that edited state...
+        store.saveProject(withTrack.copy(masterVolume = 0.5f))
+        assertEquals(2, store.listVersions(p.id).size)
+        // ...then mixer-only saves inside the debounce window are skipped.
+        store.saveProject(withTrack.copy(masterVolume = 0.4f))
+        assertEquals(2, store.listVersions(p.id).size)
+
+        val restored = store.restoreVersion(p.id, versions[0].file)!!
+        assertEquals(0, restored.tracks.size)
+        assertEquals(0, store.loadProject(p.id)!!.tracks.size)
+        // Restoring snapshotted the replaced state so it can be brought back.
+        val after = store.listVersions(p.id)
+        assertTrue(after.any { it.trackCount == 1 && it.clipCount == 1 })
+
+        val outside = File(temp.root, "outside.json")
+        outside.writeText("{}")
+        assertNull(store.restoreVersion(p.id, outside))
+    }
+
+    @Test
     fun trackLimitIsEnforced() {
         val store = newStore()
         val p = store.createProject("Limit")

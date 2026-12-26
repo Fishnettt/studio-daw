@@ -73,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.studio.audio.AudioEngine
 import com.studio.data.ProjectStore
+import com.studio.data.ProjectVersion
 import com.studio.data.WavFiles
 import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
@@ -181,6 +182,9 @@ fun EditorScreen(
     var exporting by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
     var exportOptionsOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    var historyVersions by remember(projectId) { mutableStateOf<List<ProjectVersion>>(emptyList()) }
+    var restoreVersion by remember { mutableStateOf<ProjectVersion?>(null) }
     val undoStack = remember(projectId) { mutableStateListOf<Project>() }
     val redoStack = remember(projectId) { mutableStateListOf<Project>() }
 
@@ -793,6 +797,7 @@ fun EditorScreen(
         status = when (kind) {
             ExportKind.Wav16 -> "Exporting 16-bit mixdown…"
             ExportKind.Wav24 -> "Exporting 24-bit mixdown…"
+            ExportKind.M4a -> "Encoding M4A…"
             ExportKind.Stems -> "Exporting stems…"
         }
         scope.launch {
@@ -800,17 +805,48 @@ fun EditorScreen(
                 when (kind) {
                     ExportKind.Wav16 -> exportProject(context, store, current, 16)
                     ExportKind.Wav24 -> exportProject(context, store, current, 24)
+                    ExportKind.M4a -> exportM4a(context, store, current)
                     ExportKind.Stems -> exportStems(context, store, current)
                 }
             }
             exporting = false
             if (result != null) {
                 exportResult = result
-                status = if (kind == ExportKind.Stems) "Stems saved to exports/." else "Mixdown saved to exports/."
+                status = when (kind) {
+                    ExportKind.Stems -> "Stems saved to exports/."
+                    ExportKind.M4a -> "M4A saved to exports/."
+                    else -> "Mixdown saved to exports/."
+                }
             } else {
                 status = error ?: "Export failed."
             }
         }
+    }
+
+    fun restoreProjectVersion(version: ProjectVersion) {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording before restoring a version."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        pushHistory(current)
+        val restored = store.restoreVersion(current.id, version.file)
+        if (restored == null) {
+            status = "Could not restore that version."
+            return
+        }
+        project = restored
+        selectedClip = null
+        punchTrackId = null
+        playheadMs = 0L
+        AudioEngine.seek(0L)
+        restoreEngine(restored)
+        historyVersions = store.listVersions(restored.id)
+        status = "Version restored — the previous state is kept in history."
     }
 
     fun leaveEditor() {
@@ -1131,6 +1167,15 @@ fun EditorScreen(
                                 text = { Text("Export audio…", color = StudioTextPrimary) },
                                 onClick = { menuOpen = false; exportOptionsOpen = true },
                                 enabled = !recording && !exporting,
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Version history", color = StudioTextPrimary) },
+                                enabled = !recording && !exporting,
+                                onClick = {
+                                    menuOpen = false
+                                    historyVersions = store.listVersions(current.id)
+                                    historyOpen = true
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text("Add track", color = StudioTextPrimary) },
@@ -1783,8 +1828,52 @@ fun EditorScreen(
                     trackCount = current.tracks.count { it.clips.isNotEmpty() },
                     onWav16 = { exportOptionsOpen = false; startExport(ExportKind.Wav16) },
                     onWav24 = { exportOptionsOpen = false; startExport(ExportKind.Wav24) },
+                    onM4a = { exportOptionsOpen = false; startExport(ExportKind.M4a) },
                     onStems = { exportOptionsOpen = false; startExport(ExportKind.Stems) },
                     onDismiss = { exportOptionsOpen = false },
+                )
+            }
+
+            if (historyOpen) {
+                ProjectHistorySheet(
+                    versions = historyVersions,
+                    onRestore = { version ->
+                        historyOpen = false
+                        restoreVersion = version
+                    },
+                    onDismiss = { historyOpen = false },
+                )
+            }
+
+            restoreVersion?.let { version ->
+                val stamp = SimpleDateFormat("d MMM · HH:mm", Locale.getDefault()).format(Date(version.timestamp))
+                AlertDialog(
+                    onDismissRequest = { restoreVersion = null },
+                    containerColor = StudioPanelRaised,
+                    titleContentColor = StudioTextPrimary,
+                    textContentColor = StudioTextPrimary,
+                    title = { Text("Restore version?") },
+                    text = {
+                        Text(
+                            text = "Replace the project with the snapshot from " + stamp +
+                                " (" + version.trackCount + " tracks, " + version.clipCount +
+                                " clips). The current state is saved to history first.",
+                            color = StudioTextPrimary,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            restoreVersion = null
+                            restoreProjectVersion(version)
+                        }) {
+                            Text("Restore", color = Accent)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { restoreVersion = null }) {
+                            Text("Cancel", color = StudioTextPrimary)
+                        }
+                    },
                 )
             }
 
@@ -1837,6 +1926,7 @@ private fun ExportOptionsDialog(
     trackCount: Int,
     onWav16: () -> Unit,
     onWav24: () -> Unit,
+    onM4a: () -> Unit,
     onStems: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1870,6 +1960,11 @@ private fun ExportOptionsDialog(
                     title = "WAV · 24-bit",
                     subtitle = "48 kHz stereo — mastering quality with headroom",
                     onClick = onWav24,
+                )
+                ExportOptionRow(
+                    title = "M4A · AAC 192 kbps",
+                    subtitle = "48 kHz stereo — small file for sharing and social apps",
+                    onClick = onM4a,
                 )
                 ExportOptionRow(
                     title = "Stems · WAV zip",
@@ -2064,7 +2159,7 @@ private fun projectStructureKey(project: Project): String = buildString {
     }
 }
 
-private enum class ExportKind { Wav16, Wav24, Stems }
+private enum class ExportKind { Wav16, Wav24, M4a, Stems }
 
 private data class ExportResult(val file: File, val durationMs: Long, val format: String, val mime: String)
 
@@ -2141,6 +2236,41 @@ private fun exportProject(
         format = "48 kHz stereo WAV · " + bitDepth + "-bit",
         mime = "audio/wav",
     ) to null
+}
+
+private fun exportM4a(
+    context: Context,
+    store: ProjectStore,
+    project: Project,
+): Pair<ExportResult?, String?> {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "exports")
+    if (!dir.exists() && !dir.mkdirs()) {
+        return null to "Could not create the export folder."
+    }
+    val safeName = safeExportName(project)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val tempWav = File(context.cacheDir, "studio_m4a_" + stamp + ".wav")
+    val out = File(dir, safeName + "_" + stamp + ".m4a")
+    try {
+        val descriptor = buildTimelineDescriptor(project, store)
+        val durationMs = AudioEngine.exportWav(descriptor, tempWav.absolutePath, 16)
+        if (durationMs <= 0L) {
+            return null to "Export failed. Check that the clips still exist."
+        }
+        if (!transcodeWavToM4a(tempWav, out)) {
+            out.delete()
+            return null to "M4A encoding is not available on this device. Export WAV instead."
+        }
+        return ExportResult(
+            file = out,
+            durationMs = durationMs,
+            format = "AAC 192 kbps · 48 kHz stereo M4A",
+            mime = "audio/mp4",
+        ) to null
+    } finally {
+        tempWav.delete()
+    }
 }
 
 private fun exportStems(
