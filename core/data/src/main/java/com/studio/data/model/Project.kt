@@ -56,7 +56,20 @@ data class Clip(
     val sourceOffsetMs: Long = 0L,
     /** Full length of the source WAV in ms; 0 for legacy clips (not extendable). */
     val sourceDurationMs: Long = 0L,
+    /** Fade-in length at the head of the clip in milliseconds (0 = off). */
+    val fadeInMs: Long = 0L,
+    /** Fade-out length at the tail of the clip in milliseconds (0 = off). */
+    val fadeOutMs: Long = 0L,
 )
+
+/** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */
+fun Clip.maxFadeMs(): Long = (durationMs / 2L).coerceIn(0L, 2000L)
+
+/** Fade-in clamped to what the clip can actually render. */
+fun Clip.safeFadeInMs(): Long = fadeInMs.coerceIn(0L, maxFadeMs())
+
+/** Fade-out clamped to what the clip can actually render. */
+fun Clip.safeFadeOutMs(): Long = fadeOutMs.coerceIn(0L, maxFadeMs())
 
 /** Full source length of a clip; legacy clips only know offset + current duration. */
 fun Clip.sourceLengthMs(): Long =

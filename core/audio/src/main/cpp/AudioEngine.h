@@ -133,9 +133,10 @@ private:
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
     // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
-    // trackScratch must hold at least frames*2 floats. writeMeters updates the
-    // peak meters (render thread only; export passes false).
-    void mixBlock(float* dst, float* trackScratch, Timeline* timeline,
+    // trackScratch and clipScratch must each hold at least frames*2 floats.
+    // clipScratch isolates a single clip so fades can shape it before summing.
+    // writeMeters updates the peak meters (render thread only; export passes false).
+    void mixBlock(float* dst, float* trackScratch, float* clipScratch, Timeline* timeline,
                   int64_t blockStartFrame, uint32_t frames, bool writeMeters);
     void publishPosition(int64_t frame) noexcept;
     bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,

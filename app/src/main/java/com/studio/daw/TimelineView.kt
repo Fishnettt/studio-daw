@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +65,8 @@ import com.studio.data.WavFiles
 import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
+import com.studio.data.model.safeFadeInMs
+import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.design.Accent
@@ -674,6 +677,47 @@ private fun ClipBlock(
                 .fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 15.dp),
         )
+        val fadeInMs = clip.safeFadeInMs().coerceAtMost(shownDurationMs)
+        val fadeOutMs = clip.safeFadeOutMs().coerceAtMost(shownDurationMs)
+        if (fadeInMs > 0L || fadeOutMs > 0L) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val total = shownDurationMs.coerceAtLeast(1L).toFloat()
+                val inW = (fadeInMs.toFloat() / total) * size.width
+                val outW = (fadeOutMs.toFloat() / total) * size.width
+                val shade = Color.Black.copy(alpha = 0.38f)
+                val line = StudioTextPrimary.copy(alpha = 0.65f)
+                val stroke = 1.dp.toPx()
+                if (inW > 0f) {
+                    drawPath(
+                        Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(inW, 0f)
+                            lineTo(0f, size.height)
+                            close()
+                        },
+                        shade,
+                    )
+                    drawLine(line, Offset(0f, size.height), Offset(inW, 0f), strokeWidth = stroke)
+                }
+                if (outW > 0f) {
+                    drawPath(
+                        Path().apply {
+                            moveTo(size.width, 0f)
+                            lineTo(size.width - outW, 0f)
+                            lineTo(size.width, size.height)
+                            close()
+                        },
+                        shade,
+                    )
+                    drawLine(
+                        line,
+                        Offset(size.width - outW, 0f),
+                        Offset(size.width, size.height),
+                        strokeWidth = stroke,
+                    )
+                }
+            }
+        }
         Text(
             text = formatDuration(shownDurationMs),
             style = StudioReadoutSmall.copy(fontSize = 9.sp),

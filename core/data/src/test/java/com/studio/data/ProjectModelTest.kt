@@ -5,6 +5,9 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.studio.data.model.Clip
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.maxFadeMs
+import com.studio.data.model.safeFadeInMs
+import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
@@ -36,6 +39,33 @@ class ProjectModelTest {
         assertEquals(0L, clip.sourceDurationMs)
         assertEquals(1000L, clip.sourceLengthMs())
         assertEquals(0L, clip.safeSourceOffsetMs())
+        assertEquals(0L, clip.fadeInMs)
+        assertEquals(0L, clip.fadeOutMs)
+        assertEquals(0, project.countInBars)
+        assertEquals(0, project.recordOffsetMs)
+        assertEquals(0L, clip.safeFadeInMs())
+        assertEquals(0L, clip.safeFadeOutMs())
+    }
+
+    @Test
+    fun clipFadeHelpersClampToHalfDurationAndTwoSeconds() {
+        val clip = Clip(id = "c", file = "clips/c.wav", startMs = 0, durationMs = 1200)
+        assertEquals(600L, clip.maxFadeMs())
+        assertEquals(500L, clip.copy(fadeInMs = 500).safeFadeInMs())
+        assertEquals(600L, clip.copy(fadeInMs = 900).safeFadeInMs())
+        assertEquals(0L, clip.copy(fadeOutMs = -20).safeFadeOutMs())
+        val long = clip.copy(durationMs = 20_000)
+        assertEquals(2000L, long.maxFadeMs())
+        assertEquals(2000L, long.copy(fadeOutMs = 5000).safeFadeOutMs())
+        val faded = clip.copy(fadeInMs = 150, fadeOutMs = 300)
+        val project = Project(
+            id = "p", name = "Fades", createdAt = 1, modifiedAt = 2,
+            tracks = listOf(Track(id = "t", name = "T", colorIndex = 0, clips = listOf(faded))),
+        )
+        val roundTrip = adapter.fromJson(adapter.toJson(project))!!
+        val saved = roundTrip.tracks[0].clips[0]
+        assertEquals(150L, saved.fadeInMs)
+        assertEquals(300L, saved.fadeOutMs)
     }
 
     @Test

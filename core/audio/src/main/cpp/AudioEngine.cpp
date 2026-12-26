@@ -198,6 +198,9 @@ struct Timeline {
         // Frames into the source file where this (possibly trimmed) clip
         // starts. Non-destructive: trimming only changes the descriptor.
         int64_t sourceOffsetFrames = 0;
+        // Linear fade envelopes at the clip edges, in timeline frames.
+        int64_t fadeInFrames = 0;
+        int64_t fadeOutFrames = 0;
         std::unique_ptr<WavReader> reader;
     };
     TrackMix tracks[kMaxTracks];
@@ -267,6 +270,8 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double startMs = 0.0;
             double durationMs = 0.0;
             double sourceOffsetMs = 0.0;
+            double fadeInMs = 0.0;
+            double fadeOutMs = 0.0;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -275,6 +280,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 durationMs = std::strtod(tokens[3].c_str(), nullptr);
                 sourceOffsetMs = std::strtod(tokens[4].c_str(), nullptr);
                 path = tokens[5];
+                if (tokens.size() >= 8) {
+                    // P1d format adds fade-in / fade-out milliseconds after the path.
+                    fadeInMs = std::strtod(tokens[6].c_str(), nullptr);
+                    fadeOutMs = std::strtod(tokens[7].c_str(), nullptr);
+                }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
                 trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
@@ -308,12 +318,26 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             if (clipFrames <= 0) {
                 continue;
             }
+            int64_t fadeInFrames = static_cast<int64_t>(
+                std::llround(std::max(0.0, fadeInMs) * kMsToTimelineFrames));
+            int64_t fadeOutFrames = static_cast<int64_t>(
+                std::llround(std::max(0.0, fadeOutMs) * kMsToTimelineFrames));
+            fadeInFrames = std::clamp<int64_t>(fadeInFrames, 0, clipFrames);
+            fadeOutFrames = std::clamp<int64_t>(fadeOutFrames, 0, clipFrames);
+            if (fadeInFrames + fadeOutFrames > clipFrames) {
+                const double scale = static_cast<double>(clipFrames) /
+                                     static_cast<double>(fadeInFrames + fadeOutFrames);
+                fadeInFrames = static_cast<int64_t>(std::llround(fadeInFrames * scale));
+                fadeOutFrames = clipFrames - fadeInFrames;
+            }
             Timeline::Clip clip;
             clip.trackIndex = static_cast<int>(trackIndex);
             clip.startFrame = static_cast<int64_t>(
                 std::llround(std::max(0.0, startMs) * kMsToTimelineFrames));
             clip.endFrame = clip.startFrame + clipFrames;
             clip.sourceOffsetFrames = offsetFrames;
+            clip.fadeInFrames = fadeInFrames;
+            clip.fadeOutFrames = fadeOutFrames;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -598,7 +622,7 @@ void AudioEngine::publishPosition(int64_t frame) noexcept {
     mPositionUs.store(us, std::memory_order_relaxed);
 }
 
-void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
+void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch, Timeline* timeline,
                            int64_t blockStartFrame, uint32_t frames, bool writeMeters) {
     if (!timeline || frames == 0) {
         return;
@@ -659,8 +683,39 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, Timeline* timeline,
                 continue;
             }
             const int64_t clipFrame = overlapStart - clip.startFrame + clip.sourceOffsetFrames;
-            clip.reader->mixInto(clipFrame, outFrames, trackScratch,
-                                 static_cast<size_t>(dstOffset), 1.0f, 1.0f);
+            const int64_t clipFrames = clip.endFrame - clip.startFrame;
+            if (clip.fadeInFrames <= 0 && clip.fadeOutFrames <= 0) {
+                clip.reader->mixInto(clipFrame, outFrames, trackScratch,
+                                     static_cast<size_t>(dstOffset), 1.0f, 1.0f);
+            } else {
+                // Render the clip into its own scratch so a per-sample linear
+                // fade envelope only scales this clip, then sum into the track.
+                const size_t clipSamples = static_cast<size_t>(outFrames) * 2;
+                std::fill_n(clipScratch, clipSamples, 0.0f);
+                clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f);
+                const int64_t localStart = overlapStart - clip.startFrame;
+                const float invIn = clip.fadeInFrames > 0
+                    ? 1.0f / static_cast<float>(clip.fadeInFrames) : 0.0f;
+                const float invOut = clip.fadeOutFrames > 0
+                    ? 1.0f / static_cast<float>(clip.fadeOutFrames) : 0.0f;
+                for (uint32_t k = 0; k < outFrames; ++k) {
+                    const int64_t local = localStart + static_cast<int64_t>(k);
+                    float gain = 1.0f;
+                    if (clip.fadeInFrames > 0 && local < clip.fadeInFrames) {
+                        gain *= static_cast<float>(local) * invIn;
+                    }
+                    if (clip.fadeOutFrames > 0) {
+                        const int64_t fromEnd = clipFrames - 1 - local;
+                        if (fromEnd < clip.fadeOutFrames) {
+                            gain *= static_cast<float>(fromEnd) * invOut;
+                        }
+                    }
+                    const size_t si = static_cast<size_t>(k) * 2;
+                    const size_t di = (dstOffset + static_cast<size_t>(k)) * 2;
+                    trackScratch[di] += clipScratch[si] * gain;
+                    trackScratch[di + 1] += clipScratch[si + 1] * gain;
+                }
+            }
             hasAudio = true;
         }
         if (!hasAudio) {
@@ -713,6 +768,7 @@ void AudioEngine::renderLoop() {
 
     std::vector<float> block(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     std::vector<float> trackScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    std::vector<float> clipScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     uint32_t targetFill = kInitialTargetFill;
     uint64_t seenUnderruns = 0;
     const double msToFrames = static_cast<double>(mSampleRate) / 1000.0;
@@ -986,7 +1042,8 @@ void AudioEngine::renderLoop() {
         }
 
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
-        mixBlock(block.data(), trackScratch.data(), timeline, renderFrame, frames, true);
+        mixBlock(block.data(), trackScratch.data(), clipScratch.data(), timeline, renderFrame,
+                 frames, true);
         if (metronomeEnabled) {
             addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats);
         }
@@ -1049,6 +1106,7 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     constexpr uint32_t kExportBlockFrames = 1024;
     std::vector<float> mix(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> trackScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<float> clipScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<int16_t> pcm(static_cast<size_t>(kExportBlockFrames) * 2, 0);
     const int64_t total = timeline->endFrame;
     int64_t pos = 0;
@@ -1057,7 +1115,8 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
             static_cast<uint32_t>(std::min<int64_t>(kExportBlockFrames, total - pos));
         const size_t samples = static_cast<size_t>(frames) * 2;
         std::fill_n(mix.data(), samples, 0.0f);
-        mixBlock(mix.data(), trackScratch.data(), timeline.get(), pos, frames, false);
+        mixBlock(mix.data(), trackScratch.data(), clipScratch.data(), timeline.get(), pos, frames,
+                 false);
         for (size_t i = 0; i < samples; ++i) {
             const float clamped = std::clamp(mix[i], -1.0f, 1.0f);
             pcm[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));

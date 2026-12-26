@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +77,9 @@ import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.maxFadeMs
+import com.studio.data.model.safeFadeInMs
+import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
@@ -113,6 +117,7 @@ import kotlin.math.roundToLong
 private const val MIN_SPLIT_MS = 150L
 private const val MAX_UNDO = 40
 private const val RECORDING_ROLL_MS = 3_600_000L
+private const val FADE_STEP_MS = 50L
 
 /** True when audio currently routes to a Bluetooth output (adds audible delay). */
 private fun isBluetoothOutput(context: Context): Boolean {
@@ -399,15 +404,43 @@ fun EditorScreen(
             } else {
                 val offset = sourceOffsetMs.coerceIn(0L, (clip.sourceLengthMs() - 1L).coerceAtLeast(0L))
                 val maxDuration = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+                val newDuration = durationMs.coerceIn(1L, maxDuration)
+                val maxFade = (newDuration / 2L).coerceIn(0L, 2000L)
                 clip.copy(
                     startMs = startMs.coerceAtLeast(0L),
-                    durationMs = durationMs.coerceIn(1L, maxDuration),
+                    durationMs = newDuration,
                     sourceOffsetMs = offset,
                     sourceDurationMs = clip.sourceLengthMs(),
+                    fadeInMs = clip.safeFadeInMs().coerceAtMost(maxFade),
+                    fadeOutMs = clip.safeFadeOutMs().coerceAtMost(maxFade),
                 )
             }
         }
         replaceTrackClips(ref.trackIndex, clips)
+    }
+
+    fun setClipFade(ref: ClipRef, fadeIn: Boolean, deltaMs: Long) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val maxFade = clip.maxFadeMs()
+        val updated = if (fadeIn) {
+            clip.copy(fadeInMs = (clip.safeFadeInMs() + deltaMs).coerceIn(0L, maxFade))
+        } else {
+            clip.copy(fadeOutMs = (clip.safeFadeOutMs() + deltaMs).coerceIn(0L, maxFade))
+        }
+        if (updated.fadeInMs == clip.fadeInMs && updated.fadeOutMs == clip.fadeOutMs) return
+        replaceTrackClips(ref.trackIndex, track.clips.map { if (it.id == clip.id) updated else it })
+        status = when {
+            fadeIn && updated.fadeInMs == 0L -> "Fade in off."
+            fadeIn -> "Fade in " + updated.fadeInMs + " ms."
+            updated.fadeOutMs == 0L -> "Fade out off."
+            else -> "Fade out " + updated.fadeOutMs + " ms."
+        }
     }
 
     fun splitClip(ref: ClipRef) {
@@ -426,17 +459,22 @@ fun EditorScreen(
         val leftDuration = cut - clip.startMs
         val offset = clip.safeSourceOffsetMs()
         val sourceLen = clip.sourceLengthMs()
+        val rightDuration = clip.durationMs - leftDuration
         val left = clip.copy(
             durationMs = leftDuration,
             sourceOffsetMs = offset,
             sourceDurationMs = sourceLen,
+            fadeInMs = clip.safeFadeInMs().coerceAtMost((leftDuration / 2L).coerceIn(0L, 2000L)),
+            fadeOutMs = 0L,
         )
         val right = clip.copy(
             id = UUID.randomUUID().toString(),
             startMs = cut,
-            durationMs = clip.durationMs - leftDuration,
+            durationMs = rightDuration,
             sourceOffsetMs = offset + leftDuration,
             sourceDurationMs = sourceLen,
+            fadeInMs = 0L,
+            fadeOutMs = clip.safeFadeOutMs().coerceAtMost((rightDuration / 2L).coerceIn(0L, 2000L)),
         )
         val clips = track.clips.map { if (it.id == clip.id) left else it } + right
         selectedClip = ClipRef(ref.trackIndex, right.id)
@@ -1501,6 +1539,83 @@ fun EditorScreen(
                                         onClick = { selectedClip = null },
                                     )
                                 }
+                                if (proMode) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "FADE",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Text(
+                                            text = "IN",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextMuted,
+                                            maxLines = 1,
+                                        )
+                                        BarButton(
+                                            text = "−",
+                                            onClick = { setClipFade(selectedInfo.first, fadeIn = true, deltaMs = -FADE_STEP_MS) },
+                                            enabled = !recording && clip.safeFadeInMs() > 0L,
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Shorten fade in",
+                                        )
+                                        Text(
+                                            text = formatFade(clip.safeFadeInMs()),
+                                            style = StudioReadoutSmall,
+                                            color = if (clip.safeFadeInMs() > 0L) StudioTextPrimary else StudioTextMuted,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            modifier = Modifier.width(42.dp),
+                                        )
+                                        BarButton(
+                                            text = "+",
+                                            onClick = { setClipFade(selectedInfo.first, fadeIn = true, deltaMs = FADE_STEP_MS) },
+                                            enabled = !recording && clip.safeFadeInMs() < clip.maxFadeMs(),
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Lengthen fade in",
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "OUT",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextMuted,
+                                            maxLines = 1,
+                                        )
+                                        BarButton(
+                                            text = "−",
+                                            onClick = { setClipFade(selectedInfo.first, fadeIn = false, deltaMs = -FADE_STEP_MS) },
+                                            enabled = !recording && clip.safeFadeOutMs() > 0L,
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Shorten fade out",
+                                        )
+                                        Text(
+                                            text = formatFade(clip.safeFadeOutMs()),
+                                            style = StudioReadoutSmall,
+                                            color = if (clip.safeFadeOutMs() > 0L) StudioTextPrimary else StudioTextMuted,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            modifier = Modifier.width(42.dp),
+                                        )
+                                        BarButton(
+                                            text = "+",
+                                            onClick = { setClipFade(selectedInfo.first, fadeIn = false, deltaMs = FADE_STEP_MS) },
+                                            enabled = !recording && clip.safeFadeOutMs() < clip.maxFadeMs(),
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Lengthen fade out",
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1767,6 +1882,9 @@ private fun formatBarBeat(ms: Long, bpm: Int): String {
     return "$bar.$beat"
 }
 
+private fun formatFade(ms: Long): String =
+    if (ms <= 0L) "OFF" else String.format(Locale.US, "%.2f s", ms / 1000.0)
+
 private fun formatPosition(ms: Long, bpm: Int): String {
     val safeMs = ms.coerceAtLeast(0L)
     val msPerBeat = 60_000.0 / bpm.coerceIn(40, 240)
@@ -1791,6 +1909,7 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(';').append(clip.id).append(',').append(clip.startMs).append(',')
             append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
             append(',').append(clip.file)
+            append(',').append(clip.safeFadeInMs()).append(',').append(clip.safeFadeOutMs())
         }
     }
 }
@@ -1808,7 +1927,8 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
         track.clips.forEach { clip ->
             append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
             append(clip.durationMs).append('\t').append(clip.safeSourceOffsetMs()).append('\t')
-            append(store.clipFile(project, clip).absolutePath).append('\n')
+            append(store.clipFile(project, clip).absolutePath).append('\t')
+            append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\n')
         }
     }
 }
