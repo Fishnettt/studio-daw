@@ -213,6 +213,9 @@ struct Timeline {
         std::unique_ptr<WavReader> reader;
     };
     TrackMix tracks[kMaxTracks];
+    // Optional per-track frozen mixdowns (FREEZE line): played instead of the
+    // track's clips and live chain (EQ, compressor, fader, sends).
+    std::unique_ptr<WavReader> frozen[kMaxTracks];
     int trackCount = 0;
     std::vector<Clip> clips;
     int64_t endFrame = 0;
@@ -286,6 +289,22 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             if (tokens.size() >= 3) {
                 timeline->limiterEnabled = tokens[2] != "0";
             }
+        } else if (tokens[0] == "FREEZE") {
+            if (tokens.size() < 3 || timeline->trackCount == 0) {
+                continue;
+            }
+            const long trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+            if (trackIndex < 0 || trackIndex >= timeline->trackCount) {
+                continue;
+            }
+            auto reader = std::make_unique<WavReader>();
+            if (!reader->open(tokens[2])) {
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                                    "skipping frozen track, unreadable file: %s",
+                                    tokens[2].c_str());
+                continue;
+            }
+            timeline->frozen[trackIndex] = std::move(reader);
         } else if (tokens[0] == "CLIP") {
             if (timeline->trackCount == 0) {
                 continue;
@@ -693,11 +712,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     }
     float gainL[kMaxTracks]{};
     float gainR[kMaxTracks]{};
+    bool audibleTrack[kMaxTracks]{};
     constexpr float kCentreGain = 1.41421356f; // sqrt(2): constant power, unity at centre
     constexpr float kQuarterPi = 0.78539816f;
     for (int i = 0; i < timeline->trackCount; ++i) {
         const Timeline::TrackMix& mix = timeline->tracks[i];
         const bool audible = !mix.muted && (!anySolo || mix.solo);
+        audibleTrack[i] = audible;
         if (!audible) {
             continue;
         }
@@ -708,6 +729,27 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
 
     const int64_t blockEndFrame = blockStartFrame + static_cast<int64_t>(frames);
     for (int t = 0; t < timeline->trackCount; ++t) {
+        if (timeline->frozen[t]) {
+            if (!audibleTrack[t] || t >= kMeterTracks) {
+                continue;
+            }
+            // Frozen track: its mixdown already carries gain, pan, EQ,
+            // compressor and FX returns, so it goes straight to the master
+            // bus at unity, gated only by mute/solo.
+            std::fill_n(trackScratch, samples, 0.0f);
+            timeline->frozen[t]->mixInto(blockStartFrame, frames, trackScratch, 0, 1.0f, 1.0f);
+            float frozenPeak = 0.0f;
+            for (size_t i = 0; i < samples; ++i) {
+                const float v = trackScratch[i];
+                dst[i] += v;
+                frozenPeak = std::max(frozenPeak, std::fabs(v));
+            }
+            if (writeMeters) {
+                const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
+                mTrackPeak[t].store(std::max(prev, frozenPeak), std::memory_order_relaxed);
+            }
+            continue;
+        }
         if (gainL[t] == 0.0f && gainR[t] == 0.0f) {
             continue;
         }
@@ -1209,7 +1251,7 @@ void AudioEngine::renderLoop() {
 // ---------------------------------------------------------------------------
 
 long long AudioEngine::exportWav(const std::string& descriptor, const std::string& outPath,
-                                 int bitDepth) {
+                                 int bitDepth, long long minDurationMs) {
     if (bitDepth != 24) {
         bitDepth = 16;
     }
@@ -1234,7 +1276,12 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     std::vector<float> reverbIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> delayIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     auto fx = std::make_unique<MixState>();
-    const int64_t total = timeline->endFrame;
+    int64_t total = timeline->endFrame;
+    const int64_t minFrames = static_cast<int64_t>(
+        std::llround(std::max(0LL, minDurationMs) * kMsToTimelineFrames));
+    if (minFrames > total) {
+        total = minFrames;
+    }
     int64_t pos = 0;
     while (pos < total) {
         const uint32_t frames =

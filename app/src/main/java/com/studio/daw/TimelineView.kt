@@ -849,7 +849,8 @@ private fun TrackHeader(
             .semantics {
                 val trackName = track.name.ifBlank { "Track " + (index + 1) }
                 role = Role.Button
-                contentDescription = "Track ${index + 1}: " + trackName + ". Open track options"
+                contentDescription = "Track ${index + 1}: " + trackName +
+                    (if (track.frozen) ", frozen. " else ". ") + "Open track options"
             },
     ) {
         Row(
@@ -877,11 +878,25 @@ private fun TrackHeader(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                HorizontalMeter(
-                    peak = peak,
-                    color = color,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HorizontalMeter(
+                        peak = peak,
+                        color = color,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (track.frozen) {
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "FRZ",
+                            style = StudioReadoutSmall.copy(fontSize = 7.sp),
+                            color = StudioTextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             StudioIcon(
                 kind = StudioIconKind.More,

@@ -102,6 +102,12 @@ object AudioEngine {
      */
     external fun exportWav(descriptor: String, outPath: String, bitDepth: Int): Long
 
+    /**
+     * Like [exportWav], but renders at least [minDurationMs] so a frozen track
+     * captures FX tails that ring past its last clip.
+     */
+    external fun exportWavMinDuration(descriptor: String, outPath: String, bitDepth: Int, minDurationMs: Int): Long
+
     /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
     external fun getPositionMs(): Long
 

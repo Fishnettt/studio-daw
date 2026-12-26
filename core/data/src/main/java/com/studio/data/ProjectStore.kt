@@ -86,6 +86,23 @@ class ProjectStore(private val projectsDir: File) {
     /** Absolute file for a clip referenced by a project manifest. */
     fun clipFile(project: Project, clip: Clip): File = File(projectDir(project.id), clip.file)
 
+    /** Ensures the frozen-mixdown folder exists and returns (relativePath, file). */
+    fun prepareFrozenFile(projectId: String, trackId: String): Pair<String, File> {
+        val dir = File(projectDir(projectId), FROZEN_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        val rel = "$FROZEN_DIR/$trackId.wav"
+        return rel to File(projectDir(projectId), rel)
+    }
+
+    /** Absolute file of a track's frozen mixdown (falls back to its conventional path). */
+    fun frozenFile(project: Project, track: Track): File =
+        File(projectDir(project.id), track.frozenFile ?: "$FROZEN_DIR/${track.id}.wav")
+
+    /** Removes a deleted/unfrozen track's rendered mixdown if present. */
+    fun deleteFrozenFile(project: Project, track: Track) {
+        frozenFile(project, track).delete()
+    }
+
     /**
      * Adds a new track containing [clip] at its own startMs (the playhead when
      * it was recorded or imported) and bumps modifiedAt. Track N+1 is named by
@@ -302,6 +319,7 @@ class ProjectStore(private val projectsDir: File) {
         const val TAG = "ProjectStore"
         const val MANIFEST = "project.json"
         const val CLIPS_DIR = "clips"
+        const val FROZEN_DIR = "frozen"
         const val HISTORY_DIR = "history"
         const val MAX_HISTORY = 20
         const val SNAPSHOT_DEBOUNCE_MS = 60_000L

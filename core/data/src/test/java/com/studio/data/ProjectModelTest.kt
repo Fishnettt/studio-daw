@@ -13,6 +13,7 @@ import com.studio.data.model.sourceLengthMs
 import com.studio.data.model.totalDurationMs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,6 +50,8 @@ class ProjectModelTest {
         assertFalse(project.tracks[0].compEnabled)
         assertEquals(-18f, project.tracks[0].compThresholdDb)
         assertEquals(4f, project.tracks[0].compRatio)
+        assertFalse(project.tracks[0].frozen)
+        assertNull(project.tracks[0].frozenFile)
         assertEquals(0L, clip.safeFadeInMs())
         assertEquals(0L, clip.safeFadeOutMs())
     }

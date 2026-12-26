@@ -51,6 +51,10 @@ data class Track(
     val compEnabled: Boolean = false,
     val compThresholdDb: Float = -18f,
     val compRatio: Float = 4f,
+    /** When frozen, playback/export uses the rendered mixdown instead of the live chain. */
+    val frozen: Boolean = false,
+    /** Project-relative path of the frozen mixdown WAV, when frozen. */
+    val frozenFile: String? = null,
     val clips: List<Clip> = emptyList(),
 )
 

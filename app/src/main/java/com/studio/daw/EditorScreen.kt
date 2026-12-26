@@ -180,6 +180,7 @@ fun EditorScreen(
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var freezingTrackId by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
     var exportOptionsOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
@@ -205,6 +206,10 @@ fun EditorScreen(
     fun mutateTrack(index: Int, transform: (Track) -> Track): Project? {
         val current = project ?: return null
         val track = current.tracks.getOrNull(index) ?: return null
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it."
+            return null
+        }
         val updated = store.updateTrack(current.id, track.id, transform) ?: return null
         project = updated
         return updated
@@ -394,7 +399,13 @@ fun EditorScreen(
             name = (base.take(22) + " " + n)
             n++
         }
-        val copy = track.copy(id = UUID.randomUUID().toString(), name = name, clips = copiedClips)
+        val copy = track.copy(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            clips = copiedClips,
+            frozen = false,
+            frozenFile = null,
+        )
         val list = current.tracks.toMutableList().apply { add(index + 1, copy) }
         selectedClip = null
         trackSheetIndex = null
@@ -440,6 +451,8 @@ fun EditorScreen(
                 else -> ref
             }
         }
+        val removing = current.tracks[index]
+        if (removing.frozen) store.deleteFrozenFile(current, removing)
         trackSheetIndex = null
         commit(current.copy(tracks = list))
         status = "Track deleted — Undo brings it back until you close the project."
@@ -450,6 +463,10 @@ fun EditorScreen(
     fun replaceTrackClips(trackIndex: Int, clips: List<Clip>) {
         val current = project ?: return
         val track = current.tracks.getOrNull(trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
         commit(
             current.copy(
                 tracks = current.tracks.map { if (it.id == track.id) it.copy(clips = clips) else it },
@@ -677,6 +694,10 @@ fun EditorScreen(
             return
         }
         val punchTarget = punchTrackId?.let { id -> current.tracks.firstOrNull { it.id == id } }
+        if (punchTarget?.frozen == true) {
+            status = punchTarget.name + " is frozen. Unfreeze it in Track options to record onto it."
+            return
+        }
         if (current.tracks.size >= MAX_TRACKS && punchTarget == null) {
             status = "All $MAX_TRACKS tracks are in use. Delete a track to record another."
             return
@@ -938,6 +959,77 @@ fun EditorScreen(
         restoreEngine(restored)
         historyVersions = store.listVersions(restored.id)
         status = "Version restored — the previous state is kept in history."
+    }
+
+    fun freezeTrack(index: Int) {
+        val current = project ?: return
+        if (recording || exporting || freezingTrackId != null) {
+            status = "Wait for the current render to finish before freezing."
+            return
+        }
+        val track = current.tracks.getOrNull(index) ?: return
+        if (track.frozen) return
+        if (track.clips.isEmpty()) {
+            status = "Add or record audio on this track before freezing."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        val (rel, file) = store.prepareFrozenFile(current.id, track.id)
+        freezingTrackId = track.id
+        trackSheetIndex = null
+        status = "Freezing " + track.name + "…"
+        scope.launch {
+            val durationMs = withContext(Dispatchers.IO) {
+                val descriptor = buildFreezeDescriptor(current, store, track)
+                val minMs = current.totalDurationMs().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                AudioEngine.exportWavMinDuration(descriptor, file.absolutePath, 24, minMs)
+            }
+            freezingTrackId = null
+            if (durationMs <= 0L) {
+                file.delete()
+                status = "Could not freeze " + track.name + "."
+                return@launch
+            }
+            val latest = project ?: return@launch
+            val idx = latest.tracks.indexOfFirst { it.id == track.id }
+            if (idx < 0 || latest.id != current.id) {
+                file.delete()
+                return@launch
+            }
+            // Only mark frozen if the track was unchanged while rendering.
+            if (latest.tracks[idx].clips != track.clips) {
+                file.delete()
+                status = "Track changed while freezing — try again."
+                return@launch
+            }
+            pushHistory(latest)
+            val updated = store.updateTrack(latest.id, track.id) {
+                it.copy(frozen = true, frozenFile = rel)
+            } ?: return@launch
+            project = updated
+            status = track.name + " frozen — playing the rendered audio to save CPU."
+        }
+    }
+
+    fun unfreezeTrack(index: Int) {
+        val current = project ?: return
+        if (recording || freezingTrackId != null) {
+            status = "Wait for the current render to finish."
+            return
+        }
+        val track = current.tracks.getOrNull(index) ?: return
+        if (!track.frozen) return
+        pushHistory(current)
+        val file = store.frozenFile(current, track)
+        val updated = store.updateTrack(current.id, track.id) {
+            it.copy(frozen = false, frozenFile = null)
+        } ?: return
+        project = updated
+        file.delete()
+        status = track.name + " unfrozen — live processing is back."
     }
 
     fun undo() {
@@ -1817,6 +1909,12 @@ fun EditorScreen(
                         onDuplicate = { duplicateTrack(sheetIndex) },
                         onMoveUp = { moveTrack(sheetIndex, -1) },
                         onMoveDown = { moveTrack(sheetIndex, 1) },
+                        freezing = freezingTrackId == track.id,
+                        onFreeze = { freezeTrack(sheetIndex) },
+                        onUnfreeze = {
+                            unfreezeTrack(sheetIndex)
+                            trackSheetIndex = null
+                        },
                         onDelete = { deleteTrack(sheetIndex) },
                         onDismiss = { trackSheetIndex = null },
                     )
@@ -2182,7 +2280,8 @@ private fun nextTrackName(tracks: List<Track>, base: String): String {
 private fun projectStructureKey(project: Project): String = buildString {
     append(project.tracks.size)
     project.tracks.forEach { track ->
-        append('|').append(track.id)
+        append('|').append(track.id).append(':').append(if (track.frozen) '1' else '0')
+            .append(track.frozenFile ?: "")
         track.clips.forEach { clip ->
             append(';').append(clip.id).append(',').append(clip.startMs).append(',')
             append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
@@ -2235,6 +2334,22 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     project.tracks.forEachIndexed { index, track ->
         appendTrackClips(this, project, store, index, track)
     }
+    // Frozen tracks swap their clips + live chain for the rendered mixdown.
+    project.tracks.forEachIndexed { index, track ->
+        if (track.frozen) {
+            val file = store.frozenFile(project, track)
+            if (file.isFile) {
+                append("FREEZE	").append(index).append('\t').append(file.absolutePath).append('\n')
+            }
+        }
+    }
+}
+
+/** One track rendered pre-master with its full chain (EQ, compressor, fader, pan, FX sends). */
+private fun buildFreezeDescriptor(project: Project, store: ProjectStore, track: Track): String = buildString {
+    appendTrackLine(this, track.copy(muted = false, solo = false, frozen = false, frozenFile = null))
+    append("MASTER\t1.0\t0\n")
+    appendTrackClips(this, project, store, 0, track)
 }
 
 /** Pre-master stem: one track's chain (gain, pan, EQ, sends) without mute/solo or limiter. */

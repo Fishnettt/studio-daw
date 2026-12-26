@@ -213,6 +213,20 @@ Java_com_studio_audio_AudioEngine_exportWav(JNIEnv* env, jobject /*thiz*/, jstri
         engine().exportWav(text, path, static_cast<int>(bitDepth)));
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_studio_audio_AudioEngine_exportWavMinDuration(JNIEnv* env, jobject /*thiz*/,
+                                                       jstring descriptor, jstring outPath,
+                                                       jint bitDepth, jint minDurationMs) {
+    std::string text;
+    std::string path;
+    if (!jstringToStd(env, descriptor, text) || !jstringToStd(env, outPath, path)) {
+        return 0;
+    }
+    return static_cast<jlong>(
+        engine().exportWav(text, path, static_cast<int>(bitDepth),
+                           static_cast<long long>(minDurationMs)));
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMetronome(JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled,
                                                jint bpm, jint beatsPerBar) {

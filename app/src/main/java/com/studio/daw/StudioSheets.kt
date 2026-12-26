@@ -200,6 +200,9 @@ fun TrackOptionsSheet(
     onDuplicate: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    freezing: Boolean,
+    onFreeze: () -> Unit,
+    onUnfreeze: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -309,6 +312,29 @@ fun TrackOptionsSheet(
                     enabled = index < trackCount - 1,
                     modifier = Modifier.weight(1f),
                     container = StudioSurface,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            if (track.frozen) {
+                SheetActionRow(
+                    icon = StudioIconKind.Check,
+                    title = "Unfreeze track",
+                    subtitle = "Back to live EQ, compressor, fader and sends",
+                    iconColor = StudioTextPrimary,
+                    onClick = onUnfreeze,
+                )
+            } else {
+                SheetActionRow(
+                    icon = StudioIconKind.Template,
+                    title = if (freezing) "Freezing…" else "Freeze track",
+                    subtitle = if (track.clips.isEmpty()) {
+                        "Add audio before freezing this track"
+                    } else {
+                        "Render for low CPU. Unfreeze anytime."
+                    },
+                    iconColor = StudioTextPrimary,
+                    onClick = onFreeze,
+                    enabled = !freezing && track.clips.isNotEmpty(),
                 )
             }
             Spacer(Modifier.height(6.dp))
