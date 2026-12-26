@@ -1,0 +1,135 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+// Master-bus and send effects for the Studio engine. Everything here is
+// real-time safe after construction: fixed buffers, no locks, no allocation.
+
+// Compact Freeverb-style reverb: 4 damped comb filters + 2 allpass filters per
+// channel, slightly detuned right channel for stereo width.
+struct StudioReverb {
+    static constexpr int kCombs = 4;
+    static constexpr int kAllpasses = 2;
+    static constexpr int kMaxComb = 1600;
+    static constexpr int kMaxAllpass = 640;
+
+    float comb[2][kCombs][kMaxComb]{};
+    float allpass[2][kAllpasses][kMaxAllpass]{};
+    int combLen[2][kCombs]{};
+    int apLen[2][kAllpasses]{};
+    int combIdx[2][kCombs]{};
+    int apIdx[2][kAllpasses]{};
+    float combStore[2][kCombs]{};
+
+    StudioReverb() {
+        const int c[kCombs] = {1216, 1294, 1391, 1477};
+        const int a[kAllpasses] = {605, 480};
+        for (int ch = 0; ch < 2; ++ch) {
+            for (int i = 0; i < kCombs; ++i) combLen[ch][i] = c[i] + (ch == 1 ? 23 : 0);
+            for (int i = 0; i < kAllpasses; ++i) apLen[ch][i] = a[i] + (ch == 1 ? 17 : 0);
+        }
+    }
+
+    void process(const float* sendIn, float* io, uint32_t frames) noexcept {
+        constexpr float kFeedback = 0.84f;
+        constexpr float kDamp = 0.2f;
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float input = 0.5f * (sendIn[n * 2] + sendIn[n * 2 + 1]) * 0.03f;
+            float wet[2] = {0.0f, 0.0f};
+            for (int ch = 0; ch < 2; ++ch) {
+                float acc = 0.0f;
+                for (int i = 0; i < kCombs; ++i) {
+                    float& cell = comb[ch][i][combIdx[ch][i]];
+                    const float out = cell;
+                    combStore[ch][i] = out * (1.0f - kDamp) + combStore[ch][i] * kDamp;
+                    cell = input + combStore[ch][i] * kFeedback;
+                    if (++combIdx[ch][i] >= combLen[ch][i]) combIdx[ch][i] = 0;
+                    acc += out;
+                }
+                for (int i = 0; i < kAllpasses; ++i) {
+                    float& cell = allpass[ch][i][apIdx[ch][i]];
+                    const float bufOut = cell;
+                    const float out = -acc + bufOut;
+                    cell = acc + bufOut * 0.5f;
+                    if (++apIdx[ch][i] >= apLen[ch][i]) apIdx[ch][i] = 0;
+                    acc = out;
+                }
+                wet[ch] = acc;
+            }
+            io[n * 2] += wet[0];
+            io[n * 2 + 1] += wet[1];
+        }
+    }
+};
+
+// 350 ms ping-pong echo with a damped feedback path.
+struct StudioDelay {
+    static constexpr int kBufFrames = 24000;   // 500 ms at 48 kHz
+    static constexpr int kDelayFrames = 16800; // 350 ms at 48 kHz
+    float bufL[kBufFrames]{};
+    float bufR[kBufFrames]{};
+    int writeIdx = 0;
+    float lpL = 0.0f;
+    float lpR = 0.0f;
+
+    void process(const float* sendIn, float* io, uint32_t frames) noexcept {
+        constexpr float kFeedback = 0.38f;
+        constexpr float kWet = 0.7f;
+        constexpr float kDamp = 0.35f;
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float inMono = 0.5f * (sendIn[n * 2] + sendIn[n * 2 + 1]);
+            int readIdx = writeIdx - kDelayFrames;
+            if (readIdx < 0) readIdx += kBufFrames;
+            const float dL = bufL[readIdx];
+            const float dR = bufR[readIdx];
+            lpL += kDamp * (dL - lpL);
+            lpR += kDamp * (dR - lpR);
+            bufL[writeIdx] = inMono + lpR * kFeedback;
+            bufR[writeIdx] = dL;
+            if (++writeIdx >= kBufFrames) writeIdx = 0;
+            io[n * 2] += dL * kWet;
+            io[n * 2 + 1] += dR * kWet;
+        }
+    }
+};
+
+// Brickwall peak limiter: instant attack, ~70 ms release. Guarantees the
+// output stays under the threshold so nothing hard-clips after the master gain.
+struct StudioLimiter {
+    static constexpr float kThreshold = 0.945f;
+    static constexpr float kReleaseCoef = 0.9997f;
+    float gain = 1.0f;
+
+    // Returns the largest gain reduction in dB this block (0 when untouched).
+    float process(float* io, uint32_t frames, bool enabled) noexcept {
+        if (!enabled) {
+            gain = 1.0f;
+            return 0.0f;
+        }
+        float minGain = 1.0f;
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float l = io[n * 2];
+            const float r = io[n * 2 + 1];
+            const float peak = std::max(std::fabs(l), std::fabs(r));
+            const float desired = peak > kThreshold ? kThreshold / peak : 1.0f;
+            if (desired < gain) {
+                gain = desired;
+            } else {
+                gain = kReleaseCoef * gain + (1.0f - kReleaseCoef) * desired;
+            }
+            io[n * 2] = std::clamp(l * gain, -1.0f, 1.0f);
+            io[n * 2 + 1] = std::clamp(r * gain, -1.0f, 1.0f);
+            minGain = std::min(minGain, gain);
+        }
+        return minGain < 0.9999f ? -20.0f * std::log10(minGain) : 0.0f;
+    }
+};
+
+// Per-render-context effect state (render thread owns one, export owns one).
+struct MixState {
+    StudioReverb reverb;
+    StudioDelay delay;
+    StudioLimiter limiter;
+};

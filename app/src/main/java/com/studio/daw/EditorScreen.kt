@@ -224,6 +224,35 @@ fun EditorScreen(
         AudioEngine.setTrackEq(index, low, mid, high)
     }
 
+    fun changeSends(index: Int, reverb: Float, delay: Float) {
+        val r = reverb.coerceIn(0f, 1f)
+        val d = delay.coerceIn(0f, 1f)
+        mutateTrack(index) { it.copy(reverbSend = r, delaySend = d) }
+        AudioEngine.setTrackSends(index, r, d)
+    }
+
+    fun changeReverbSend(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        changeSends(index, value, track.delaySend)
+    }
+
+    fun changeDelaySend(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        changeSends(index, track.reverbSend, value)
+    }
+
+    fun toggleLimiter() {
+        val current = project ?: return
+        val enabled = !current.limiterEnabled
+        commit(current.copy(limiterEnabled = enabled))
+        AudioEngine.setLimiterEnabled(enabled)
+        status = if (enabled) {
+            "Master limiter on — peaks are held below clipping."
+        } else {
+            "Master limiter off — watch the master meter."
+        }
+    }
+
     fun toggleMute(index: Int) {
         val current = project ?: return
         val track = current.tracks.getOrNull(index) ?: return
@@ -913,6 +942,7 @@ fun EditorScreen(
     val structureKey = projectStructureKey(current)
     val bpmNow = current.bpm
     val metronomeNow = current.metronomeEnabled
+    val limiterNow = current.limiterEnabled
     val loopEndMs = current.totalDurationMs()
 
     LaunchedEffect(engineReady) {
@@ -934,6 +964,10 @@ fun EditorScreen(
 
     LaunchedEffect(engineReady, bpmNow, metronomeNow) {
         if (engineReady) AudioEngine.setMetronome(metronomeNow, bpmNow, 4)
+    }
+
+    LaunchedEffect(engineReady, limiterNow) {
+        if (engineReady) AudioEngine.setLimiterEnabled(limiterNow)
     }
 
     LaunchedEffect(loopEnabled, loopEndMs, engineReady, recording) {
@@ -1423,6 +1457,10 @@ fun EditorScreen(
                         onToggleSolo = { index -> toggleSolo(index) },
                         onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
                         onEqFinished = {},
+                        limiterEnabled = current.limiterEnabled,
+                        onLimiterToggle = { toggleLimiter() },
+                        onReverbSendChange = { index, value -> changeReverbSend(index, value) },
+                        onDelaySendChange = { index, value -> changeDelaySend(index, value) },
                         simpleMode = !proMode,
                         modifier = Modifier
                             .weight(1f)
@@ -1920,9 +1958,11 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
         append(if (track.muted) '1' else '0').append('\t')
         append(if (track.solo) '1' else '0').append('\t')
         append(track.eqLowDb).append('\t').append(track.eqMidDb).append('\t')
-        append(track.eqHighDb).append('\n')
+        append(track.eqHighDb).append('\t')
+        append(track.reverbSend).append('\t').append(track.delaySend).append('\n')
     }
-    append("MASTER\t").append(project.masterVolume).append('\n')
+    append("MASTER\t").append(project.masterVolume).append('\t')
+    append(if (project.limiterEnabled) '1' else '0').append('\n')
     project.tracks.forEachIndexed { index, track ->
         track.clips.forEach { clip ->
             append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')

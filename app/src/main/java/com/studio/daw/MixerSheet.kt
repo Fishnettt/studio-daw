@@ -88,17 +88,26 @@ fun MixerPanel(
     onToggleSolo: (Int) -> Unit,
     onEqChange: (Int, Float, Float, Float) -> Unit,
     onEqFinished: (Int) -> Unit,
+    limiterEnabled: Boolean,
+    onLimiterToggle: () -> Unit,
+    onReverbSendChange: (Int, Float) -> Unit,
+    onDelaySendChange: (Int, Float) -> Unit,
     simpleMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var eqIndex by remember { mutableStateOf<Int?>(null) }
+    var sendIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
+    var cpuLoad by remember { mutableFloatStateOf(0f) }
+    var grDb by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         while (true) {
             masterPeak = AudioEngine.getMasterPeak()
             trackPeaks = List(MAX_TRACKS) { i -> AudioEngine.getTrackPeak(i) }
+            cpuLoad = AudioEngine.getCpuLoad()
+            grDb = AudioEngine.getMasterGainReductionDb()
             delay(50L)
         }
     }
@@ -118,6 +127,13 @@ fun MixerPanel(
                 color = StudioTextSecondary,
             )
             Spacer(Modifier.weight(1f))
+            Text(
+                text = "CPU " + (cpuLoad * 100f).roundToInt().coerceIn(0, 999) + "%",
+                style = StudioReadoutSmall.copy(fontSize = 9.sp),
+                color = if (cpuLoad > 0.8f) StudioTextPrimary else StudioTextSecondary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = "${tracks.size} TRACKS · ${if (simpleMode) "SIMPLE" else "PRO"}",
                 style = StudioReadoutSmall.copy(fontSize = 9.sp),
@@ -163,8 +179,11 @@ fun MixerPanel(
                 MasterStrip(
                     volume = masterVolume,
                     peak = masterPeak,
+                    limiterEnabled = limiterEnabled,
+                    grDb = grDb,
                     onChange = onMasterVolumeChange,
                     onFinished = onMasterVolumeFinished,
+                    onLimiterToggle = onLimiterToggle,
                 )
                 tracks.forEachIndexed { index, track ->
                     ChannelStrip(
@@ -179,6 +198,7 @@ fun MixerPanel(
                         onToggleMute = { onToggleMute(index) },
                         onToggleSolo = { onToggleSolo(index) },
                         onOpenEq = { eqIndex = index },
+                        onOpenSend = { sendIndex = index },
                     )
                 }
             }
@@ -193,7 +213,7 @@ fun MixerPanel(
                     LedDot(color = StudioTextMuted, size = 4.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "SIMPLE SHOWS VOLUME, MUTE AND SOLO · SWITCH TO PRO FOR PAN AND EQ",
+                        text = "SIMPLE SHOWS VOLUME, MUTE AND SOLO · SWITCH TO PRO FOR PAN, EQ, SENDS AND LIMITER",
                         style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.9.sp),
                         color = StudioTextSecondary,
                     )
@@ -217,6 +237,17 @@ fun MixerPanel(
             onDismiss = { eqIndex = null },
         )
     }
+    val sendingIndex = sendIndex
+    val sendingTrack = sendingIndex?.let { tracks.getOrNull(it) }
+    if (sendingIndex != null && sendingTrack != null) {
+        SendDialog(
+            index = sendingIndex,
+            track = sendingTrack,
+            onReverbChange = { value -> onReverbSendChange(sendingIndex, value) },
+            onDelayChange = { value -> onDelaySendChange(sendingIndex, value) },
+            onDismiss = { sendIndex = null },
+        )
+    }
 }
 
 private val StripShape = RoundedCornerShape(5.dp)
@@ -225,8 +256,11 @@ private val StripShape = RoundedCornerShape(5.dp)
 private fun MasterStrip(
     volume: Float,
     peak: Float,
+    limiterEnabled: Boolean,
+    grDb: Float,
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
+    onLimiterToggle: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -317,6 +351,26 @@ private fun MasterStrip(
                 maxLines = 1,
             )
         }
+        Spacer(Modifier.height(4.dp))
+        BarButton(
+            text = "LIMIT",
+            onClick = onLimiterToggle,
+            active = limiterEnabled,
+            height = 26.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = if (limiterEnabled) {
+                "Master limiter on. Tap to turn off"
+            } else {
+                "Master limiter off. Tap to turn on"
+            },
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = if (grDb > 0.05f) String.format(Locale.US, "-%.1f dB", grDb) else "GR 0.0",
+            style = StudioReadoutSmall.copy(fontSize = 8.5.sp),
+            color = if (grDb > 0.05f) StudioTextPrimary else StudioTextMuted,
+            maxLines = 1,
+        )
     }
 }
 
@@ -333,10 +387,12 @@ private fun ChannelStrip(
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
     onOpenEq: () -> Unit,
+    onOpenSend: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
     val eqActive = abs(track.eqLowDb) >= 0.05f || abs(track.eqMidDb) >= 0.05f ||
         abs(track.eqHighDb) >= 0.05f
+    val sendsActive = track.reverbSend >= 0.01f || track.delaySend >= 0.01f
     val name = track.name.ifBlank { "Track ${index + 1}" }
     Column(
         modifier = Modifier
@@ -453,7 +509,135 @@ private fun ChannelStrip(
                 modifier = Modifier.fillMaxWidth(),
                 contentDescription = "Equalizer for $name" + if (eqActive) ", active" else "",
             )
+            Spacer(Modifier.height(4.dp))
+            BarButton(
+                text = "SEND",
+                onClick = onOpenSend,
+                active = sendsActive,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Reverb and delay sends for $name" + if (sendsActive) ", active" else "",
+            )
         }
+    }
+}
+
+@Composable
+private fun SendDialog(
+    index: Int,
+    track: Track,
+    onReverbChange: (Float) -> Unit,
+    onDelayChange: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val color = trackColor(track.colorIndex)
+    val name = track.name.ifBlank { "Track ${index + 1}" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "SENDS",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Post-fader sends into the shared master effects. The dry signal stays at full level.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                SendSlider(
+                    label = "Reverb · room",
+                    value = track.reverbSend,
+                    color = color,
+                    onChange = onReverbChange,
+                    desc = "Reverb send ${(track.reverbSend * 100f).roundToInt()} percent",
+                )
+                Spacer(Modifier.height(8.dp))
+                SendSlider(
+                    label = "Delay · 350 ms ping-pong",
+                    value = track.delaySend,
+                    color = color,
+                    onChange = onDelayChange,
+                    desc = "Delay send ${(track.delaySend * 100f).roundToInt()} percent",
+                )
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = {
+                    onReverbChange(0f)
+                    onDelayChange(0f)
+                }) {
+                    Text(
+                        text = "CLEAR",
+                        style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                        color = StudioTextSecondary,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "DONE",
+                        style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                        color = Accent,
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SendSlider(
+    label: String,
+    value: Float,
+    color: Color,
+    onChange: (Float) -> Unit,
+    desc: String,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = StudioTextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${(value.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                style = StudioReadoutSmall,
+                color = StudioTextPrimary,
+            )
+        }
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = { onChange(it.coerceIn(0f, 1f)) },
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = color,
+                activeTrackColor = color,
+                inactiveTrackColor = StudioBorder,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { this.contentDescription = desc },
+        )
     }
 }
 

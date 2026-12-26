@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "WavReader.h"
+#include "MixFx.h"
 
 namespace {
 constexpr char kTag[] = "StudioAudio";
@@ -190,6 +191,9 @@ struct Timeline {
         float eqHighDb = 0.0f;
         bool eqActive = false;
         Biquad eq[3];
+        // Post-fader send levels into the shared reverb / delay buses (0..1).
+        float reverbSend = 0.0f;
+        float delaySend = 0.0f;
     };
     struct Clip {
         int trackIndex = 0;
@@ -208,6 +212,7 @@ struct Timeline {
     std::vector<Clip> clips;
     int64_t endFrame = 0;
     float masterGain = 1.0f;
+    bool limiterEnabled = true;
 };
 
 namespace {
@@ -257,10 +262,18 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 mix.eqMidDb = std::clamp(std::strtof(tokens[6].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
                 mix.eqHighDb = std::clamp(std::strtof(tokens[7].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
             }
+            if (tokens.size() >= 10) {
+                // P1e format adds reverb / delay send levels after the EQ gains.
+                mix.reverbSend = std::clamp(std::strtof(tokens[8].c_str(), nullptr), 0.0f, 1.0f);
+                mix.delaySend = std::clamp(std::strtof(tokens[9].c_str(), nullptr), 0.0f, 1.0f);
+            }
             configureTrackEq(mix);
         } else if (tokens[0] == "MASTER") {
             if (tokens.size() >= 2) {
                 timeline->masterGain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
+            }
+            if (tokens.size() >= 3) {
+                timeline->limiterEnabled = tokens[2] != "0";
             }
         } else if (tokens[0] == "CLIP") {
             if (timeline->trackCount == 0) {
@@ -546,6 +559,23 @@ bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
 }
 
+bool AudioEngine::setTrackSends(int index, float reverb, float delay) {
+    return pushCommand(CommandType::SetTrackSends, index, std::clamp(reverb, 0.0f, 1.0f), 0,
+                       std::clamp(delay, 0.0f, 1.0f));
+}
+
+bool AudioEngine::setLimiterEnabled(bool enabled) {
+    return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
+}
+
+float AudioEngine::cpuLoad() const noexcept {
+    return mCpuLoad.load(std::memory_order_relaxed);
+}
+
+float AudioEngine::masterGainReductionDb() const noexcept {
+    return mMasterGrDb.load(std::memory_order_relaxed);
+}
+
 bool AudioEngine::setMetronome(bool enabled, int bpm, int beatsPerBar) {
     const int clampedBpm = std::clamp(bpm, 40, 240);
     const int beats = beatsPerBar > 0 ? beatsPerBar : 4;
@@ -622,13 +652,16 @@ void AudioEngine::publishPosition(int64_t frame) noexcept {
     mPositionUs.store(us, std::memory_order_relaxed);
 }
 
-void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch, Timeline* timeline,
+void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
+                           float* reverbIn, float* delayIn, MixState* fx, Timeline* timeline,
                            int64_t blockStartFrame, uint32_t frames, bool writeMeters) {
     if (!timeline || frames == 0) {
         return;
     }
     const size_t samples = static_cast<size_t>(frames) * 2;
     constexpr float kMeterDecay = 0.88f;
+    std::fill_n(reverbIn, samples, 0.0f);
+    std::fill_n(delayIn, samples, 0.0f);
     if (writeMeters) {
         for (int t = 0; t < kMaxTracks; ++t) {
             const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
@@ -732,12 +765,22 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch, 
         }
         const float gL = gainL[t];
         const float gR = gainR[t];
+        const float rev = mix.reverbSend;
+        const float dly = mix.delaySend;
         float trackPeakValue = 0.0f;
         for (size_t i = 0; i < samples; i += 2) {
             const float l = trackScratch[i] * gL;
             const float r = trackScratch[i + 1] * gR;
             dst[i] += l;
             dst[i + 1] += r;
+            if (rev > 0.0f) {
+                reverbIn[i] += l * rev;
+                reverbIn[i + 1] += r * rev;
+            }
+            if (dly > 0.0f) {
+                delayIn[i] += l * dly;
+                delayIn[i + 1] += r * dly;
+            }
             trackPeakValue =
                 std::max(trackPeakValue, std::max(std::fabs(l), std::fabs(r)));
         }
@@ -748,16 +791,28 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch, 
         }
     }
 
+    // Shared FX returns are summed into the master bus after the track faders.
+    if (fx) {
+        fx->reverb.process(reverbIn, dst, frames);
+        fx->delay.process(delayIn, dst, frames);
+    }
     const float master = timeline->masterGain;
+    for (size_t i = 0; i < samples; ++i) {
+        dst[i] *= master;
+    }
+    const float reductionDb = fx ? fx->limiter.process(dst, frames, timeline->limiterEnabled)
+                                 : 0.0f;
     float masterPeakValue = 0.0f;
     for (size_t i = 0; i < samples; ++i) {
-        const float out = std::clamp(dst[i] * master, -1.0f, 1.0f);
+        const float out = std::clamp(dst[i], -1.0f, 1.0f);
         dst[i] = out;
         masterPeakValue = std::max(masterPeakValue, std::fabs(out));
     }
     if (writeMeters) {
         const float prev = mMasterPeak.load(std::memory_order_relaxed);
         mMasterPeak.store(std::max(prev, masterPeakValue), std::memory_order_relaxed);
+        const float prevGr = mMasterGrDb.load(std::memory_order_relaxed);
+        mMasterGrDb.store(std::max(reductionDb, prevGr * kMeterDecay), std::memory_order_relaxed);
     }
 }
 
@@ -769,6 +824,10 @@ void AudioEngine::renderLoop() {
     std::vector<float> block(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     std::vector<float> trackScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     std::vector<float> clipScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    std::vector<float> reverbIn(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    std::vector<float> delayIn(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    auto fx = std::make_unique<MixState>();
+    float cpuSmoothed = 0.0f;
     uint32_t targetFill = kInitialTargetFill;
     uint64_t seenUnderruns = 0;
     const double msToFrames = static_cast<double>(mSampleRate) / 1000.0;
@@ -790,6 +849,8 @@ void AudioEngine::renderLoop() {
             mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
         }
         mMasterPeak.store(0.0f, std::memory_order_relaxed);
+        mMasterGrDb.store(0.0f, std::memory_order_relaxed);
+        mCpuLoad.store(0.0f, std::memory_order_relaxed);
     };
 
     auto publish = [this](int64_t frame) { publishPosition(frame); };
@@ -932,6 +993,23 @@ void AudioEngine::renderLoop() {
                     metronomeBeats = beats > 0 ? beats : 4;
                     break;
                 }
+                case CommandType::SetTrackSends: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        tl->tracks[command.index].reverbSend =
+                            std::clamp(command.value, 0.0f, 1.0f);
+                        tl->tracks[command.index].delaySend =
+                            std::clamp(command.value2, 0.0f, 1.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetLimiter: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl) {
+                        tl->limiterEnabled = command.index != 0;
+                    }
+                    break;
+                }
                 case CommandType::Noop:
                 default:
                     break;
@@ -1041,13 +1119,23 @@ void AudioEngine::renderLoop() {
             continue;
         }
 
+        const auto renderStart = std::chrono::steady_clock::now();
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
-        mixBlock(block.data(), trackScratch.data(), clipScratch.data(), timeline, renderFrame,
-                 frames, true);
+        mixBlock(block.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
+                 delayIn.data(), fx.get(), timeline, renderFrame, frames, true);
         if (metronomeEnabled) {
             addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats);
         }
         mRing.write(block.data(), frames);
+        const auto renderEnd = std::chrono::steady_clock::now();
+        const double elapsedUs =
+            std::chrono::duration<double, std::micro>(renderEnd - renderStart).count();
+        const double budgetUs =
+            static_cast<double>(frames) * 1000000.0 / static_cast<double>(std::max(1, mSampleRate));
+        const float blockLoad =
+            static_cast<float>(elapsedUs / std::max(1.0, budgetUs));
+        cpuSmoothed = cpuSmoothed * 0.9f + blockLoad * 0.1f;
+        mCpuLoad.store(std::clamp(cpuSmoothed, 0.0f, 9.99f), std::memory_order_relaxed);
         renderFrame += static_cast<int64_t>(frames);
         if (loopEnabled && loopEndFrame > 0 && renderFrame >= loopEndFrame) {
             renderFrame = 0;
@@ -1107,7 +1195,10 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     std::vector<float> mix(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> trackScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> clipScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<float> reverbIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<float> delayIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<int16_t> pcm(static_cast<size_t>(kExportBlockFrames) * 2, 0);
+    auto fx = std::make_unique<MixState>();
     const int64_t total = timeline->endFrame;
     int64_t pos = 0;
     while (pos < total) {
@@ -1115,8 +1206,8 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
             static_cast<uint32_t>(std::min<int64_t>(kExportBlockFrames, total - pos));
         const size_t samples = static_cast<size_t>(frames) * 2;
         std::fill_n(mix.data(), samples, 0.0f);
-        mixBlock(mix.data(), trackScratch.data(), clipScratch.data(), timeline.get(), pos, frames,
-                 false);
+        mixBlock(mix.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
+                 delayIn.data(), fx.get(), timeline.get(), pos, frames, false);
         for (size_t i = 0; i < samples; ++i) {
             const float clamped = std::clamp(mix[i], -1.0f, 1.0f);
             pcm[i] = static_cast<int16_t>(std::lrintf(clamped * 32767.0f));

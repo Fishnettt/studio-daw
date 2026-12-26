@@ -43,6 +43,9 @@ class ProjectModelTest {
         assertEquals(0L, clip.fadeOutMs)
         assertEquals(0, project.countInBars)
         assertEquals(0, project.recordOffsetMs)
+        assertTrue(project.limiterEnabled)
+        assertEquals(0f, project.tracks[0].reverbSend)
+        assertEquals(0f, project.tracks[0].delaySend)
         assertEquals(0L, clip.safeFadeInMs())
         assertEquals(0L, clip.safeFadeOutMs())
     }

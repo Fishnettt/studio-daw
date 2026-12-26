@@ -74,6 +74,16 @@ object AudioEngine {
     /** Linear master gain (0..1 on the UI fader), applied after the track sum. */
     external fun setMasterGain(gain: Float): Boolean
 
+    external fun setTrackSends(index: Int, reverb: Float, delay: Float): Boolean
+
+    external fun setLimiterEnabled(enabled: Boolean): Boolean
+
+    /** Render load estimate 0..1+ (time spent rendering / real-time budget). */
+    external fun getCpuLoad(): Float
+
+    /** Master limiter gain reduction in dB (0 when no limiting). */
+    external fun getMasterGainReductionDb(): Float
+
     /** Click track while the transport runs; accents the first beat of each bar. */
     external fun setMetronome(enabled: Boolean, bpm: Int, beatsPerBar: Int): Boolean
 

@@ -70,6 +70,8 @@ enum class CommandType : uint8_t {
     SetMetronome,  // index = enabled, value = bpm, value2 = beats per bar
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
     StartCountIn,  // index = bars, value = bpm, value2 = beats per bar
+    SetTrackSends, // index = track, value = reverb send, value2 = delay send (0..1)
+    SetLimiter,    // index = enabled (0/1)
 };
 
 struct StudioCommand {

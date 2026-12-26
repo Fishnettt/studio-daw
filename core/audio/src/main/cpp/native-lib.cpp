@@ -43,6 +43,31 @@ Java_com_studio_audio_AudioEngine_isRunning(JNIEnv* /*env*/, jobject /*thiz*/) {
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackSends(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                                jfloat reverb, jfloat delay) {
+    return engine().setTrackSends(static_cast<int>(index), static_cast<float>(reverb),
+                                  static_cast<float>(delay))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setLimiterEnabled(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                    jboolean enabled) {
+    return engine().setLimiterEnabled(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getCpuLoad(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(engine().cpuLoad());
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getMasterGainReductionDb(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(engine().masterGainReductionDb());
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_startRecording(JNIEnv* env, jobject /*thiz*/, jstring wavPath) {
     std::string path;
     if (!jstringToStd(env, wavPath, path)) {

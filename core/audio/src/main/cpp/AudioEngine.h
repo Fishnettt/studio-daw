@@ -14,6 +14,7 @@
 #include "WavWriter.h"
 
 struct Timeline;
+struct MixState;
 
 // Real-time audio engine.
 //   P0: low-latency Oboe output stream.
@@ -86,6 +87,12 @@ public:
     bool setTrackSolo(int index, bool solo);
     bool setTrackEq(int index, float lowDb, float midDb, float highDb);
     bool setMasterGain(float gain);
+    bool setTrackSends(int index, float reverb, float delay);
+    bool setLimiterEnabled(bool enabled);
+    // Render load estimate 0..1+ (render time / real-time block budget).
+    float cpuLoad() const noexcept;
+    // Largest master limiter gain reduction in dB (decays while idle).
+    float masterGainReductionDb() const noexcept;
 
     // Metronome (click) while the transport runs: synthesized in the render
     // thread, accents beat 1 of each bar. bpm is clamped to 40..240.
@@ -133,10 +140,12 @@ private:
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
     // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
-    // trackScratch and clipScratch must each hold at least frames*2 floats.
-    // clipScratch isolates a single clip so fades can shape it before summing.
+    // trackScratch, clipScratch, reverbIn and delayIn must each hold at least
+    // frames*2 floats. clipScratch isolates a single clip so fades can shape
+    // it; reverbIn/delayIn collect post-fader sends for the shared FX buses.
     // writeMeters updates the peak meters (render thread only; export passes false).
-    void mixBlock(float* dst, float* trackScratch, float* clipScratch, Timeline* timeline,
+    void mixBlock(float* dst, float* trackScratch, float* clipScratch, float* reverbIn,
+                  float* delayIn, MixState* fx, Timeline* timeline,
                   int64_t blockStartFrame, uint32_t frames, bool writeMeters);
     void publishPosition(int64_t frame) noexcept;
     bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,
@@ -168,6 +177,8 @@ private:
     std::atomic<bool> mCountingIn{false};
     std::atomic<int64_t> mCountInRemainingUs{0};
     std::atomic<float> mRecordLatencyMs{0.0f};
+    std::atomic<float> mCpuLoad{0.0f};
+    std::atomic<float> mMasterGrDb{0.0f};
 
     // --- P2 timeline playback path ---
     static constexpr uint32_t kRingCapacityFrames = 32768; // ~683 ms at 48 kHz

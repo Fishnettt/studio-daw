@@ -21,6 +21,8 @@ data class Project(
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,
+    /** Master brickwall limiter on the output bus (default on). */
+    val limiterEnabled: Boolean = true,
     /** Count-in bars before recording starts (0 = off). */
     val countInBars: Int = 0,
     /** Manual record calibration added to the measured latency, in ms (-100..100). */
@@ -41,6 +43,10 @@ data class Track(
     val eqLowDb: Float = 0.0f,
     val eqMidDb: Float = 0.0f,
     val eqHighDb: Float = 0.0f,
+    /** Post-fader send into the shared reverb bus (0..1). */
+    val reverbSend: Float = 0f,
+    /** Post-fader send into the shared ping-pong delay bus (0..1). */
+    val delaySend: Float = 0f,
     val clips: List<Clip> = emptyList(),
 )
 
