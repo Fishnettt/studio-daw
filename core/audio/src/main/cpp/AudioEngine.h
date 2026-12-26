@@ -88,6 +88,7 @@ public:
     bool setTrackEq(int index, float lowDb, float midDb, float highDb);
     bool setMasterGain(float gain);
     bool setTrackSends(int index, float reverb, float delay);
+    bool setTrackComp(int index, bool enabled, float thresholdDb, float ratio);
     bool setLimiterEnabled(bool enabled);
     // Render load estimate 0..1+ (render time / real-time block budget).
     float cpuLoad() const noexcept;
@@ -140,7 +141,7 @@ private:
     bool startRecordingInternal(const std::string& wavPath, bool armed);
     // Render-thread loop: command handling, transport, block mixing, ring feed.
     void renderLoop();
-    // Mixes one block: clips -> per-track EQ -> pregain/pan -> master -> clamp.
+    // Mixes one block: clips -> per-track EQ -> compressor insert -> pregain/pan -> master -> clamp.
     // trackScratch, clipScratch, reverbIn and delayIn must each hold at least
     // frames*2 floats. clipScratch isolates a single clip so fades can shape
     // it; reverbIn/delayIn collect post-fader sends for the shared FX buses.

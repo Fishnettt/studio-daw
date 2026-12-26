@@ -194,6 +194,11 @@ struct Timeline {
         // Post-fader send levels into the shared reverb / delay buses (0..1).
         float reverbSend = 0.0f;
         float delaySend = 0.0f;
+        // Per-track compressor insert (pre-fader).
+        bool compEnabled = false;
+        float compThresholdDb = -18.0f;
+        float compRatio = 4.0f;
+        StudioCompressor comp;
     };
     struct Clip {
         int trackIndex = 0;
@@ -266,6 +271,12 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 // P1e format adds reverb / delay send levels after the EQ gains.
                 mix.reverbSend = std::clamp(std::strtof(tokens[8].c_str(), nullptr), 0.0f, 1.0f);
                 mix.delaySend = std::clamp(std::strtof(tokens[9].c_str(), nullptr), 0.0f, 1.0f);
+            }
+            if (tokens.size() >= 13) {
+                // P1e insert format adds compressor enabled / threshold dB / ratio.
+                mix.compEnabled = std::strtol(tokens[10].c_str(), nullptr, 10) != 0;
+                mix.compThresholdDb = std::clamp(std::strtof(tokens[11].c_str(), nullptr), -60.0f, 0.0f);
+                mix.compRatio = std::clamp(std::strtof(tokens[12].c_str(), nullptr), 1.0f, 20.0f);
             }
             configureTrackEq(mix);
         } else if (tokens[0] == "MASTER") {
@@ -564,6 +575,12 @@ bool AudioEngine::setTrackSends(int index, float reverb, float delay) {
                        std::clamp(delay, 0.0f, 1.0f));
 }
 
+bool AudioEngine::setTrackComp(int index, bool enabled, float thresholdDb, float ratio) {
+    return pushCommand(CommandType::SetTrackComp, index,
+                       std::clamp(thresholdDb, -60.0f, 0.0f), 0,
+                       std::clamp(ratio, 1.0f, 20.0f), enabled ? 1.0f : 0.0f);
+}
+
 bool AudioEngine::setLimiterEnabled(bool enabled) {
     return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
 }
@@ -762,6 +779,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 trackScratch[i + 1] = mix.eq[2].process(
                     mix.eq[1].process(mix.eq[0].process(trackScratch[i + 1], 1), 1), 1);
             }
+        }
+        if (mix.compEnabled) {
+            mix.comp.process(trackScratch, frames, true, mix.compThresholdDb, mix.compRatio);
         }
         const float gL = gainL[t];
         const float gR = gainR[t];
@@ -1000,6 +1020,18 @@ void AudioEngine::renderLoop() {
                             std::clamp(command.value, 0.0f, 1.0f);
                         tl->tracks[command.index].delaySend =
                             std::clamp(command.value2, 0.0f, 1.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetTrackComp: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.compThresholdDb = std::clamp(command.value, -60.0f, 0.0f);
+                        mix.compRatio = std::clamp(command.value2, 1.0f, 20.0f);
+                        const bool on = command.value3 > 0.5f;
+                        if (!on && mix.compEnabled) mix.comp.reset();
+                        mix.compEnabled = on;
                     }
                     break;
                 }

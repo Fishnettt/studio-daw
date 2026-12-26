@@ -72,6 +72,7 @@ enum class CommandType : uint8_t {
     StartCountIn,  // index = bars, value = bpm, value2 = beats per bar
     SetTrackSends, // index = track, value = reverb send, value2 = delay send (0..1)
     SetLimiter,    // index = enabled (0/1)
+    SetTrackComp,  // index = track, value = threshold dB, value2 = ratio, value3 = enabled
 };
 
 struct StudioCommand {

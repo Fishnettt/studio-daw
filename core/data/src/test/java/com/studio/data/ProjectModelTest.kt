@@ -46,6 +46,9 @@ class ProjectModelTest {
         assertTrue(project.limiterEnabled)
         assertEquals(0f, project.tracks[0].reverbSend)
         assertEquals(0f, project.tracks[0].delaySend)
+        assertFalse(project.tracks[0].compEnabled)
+        assertEquals(-18f, project.tracks[0].compThresholdDb)
+        assertEquals(4f, project.tracks[0].compRatio)
         assertEquals(0L, clip.safeFadeInMs())
         assertEquals(0L, clip.safeFadeOutMs())
     }

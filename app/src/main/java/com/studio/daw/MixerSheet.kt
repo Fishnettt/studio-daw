@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +90,9 @@ fun MixerPanel(
     onToggleSolo: (Int) -> Unit,
     onEqChange: (Int, Float, Float, Float) -> Unit,
     onEqFinished: (Int) -> Unit,
+    onCompEnabledChange: (Int, Boolean) -> Unit,
+    onCompThresholdChange: (Int, Float) -> Unit,
+    onCompRatioChange: (Int, Float) -> Unit,
     limiterEnabled: Boolean,
     onLimiterToggle: () -> Unit,
     onReverbSendChange: (Int, Float) -> Unit,
@@ -97,6 +102,7 @@ fun MixerPanel(
 ) {
     var eqIndex by remember { mutableStateOf<Int?>(null) }
     var sendIndex by remember { mutableStateOf<Int?>(null) }
+    var compIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
     var cpuLoad by remember { mutableFloatStateOf(0f) }
@@ -198,6 +204,7 @@ fun MixerPanel(
                         onToggleMute = { onToggleMute(index) },
                         onToggleSolo = { onToggleSolo(index) },
                         onOpenEq = { eqIndex = index },
+                        onOpenComp = { compIndex = index },
                         onOpenSend = { sendIndex = index },
                     )
                 }
@@ -246,6 +253,18 @@ fun MixerPanel(
             onReverbChange = { value -> onReverbSendChange(sendingIndex, value) },
             onDelayChange = { value -> onDelaySendChange(sendingIndex, value) },
             onDismiss = { sendIndex = null },
+        )
+    }
+    val compingIndex = compIndex
+    val compingTrack = compingIndex?.let { tracks.getOrNull(it) }
+    if (compingIndex != null && compingTrack != null) {
+        CompDialog(
+            index = compingIndex,
+            track = compingTrack,
+            onEnabledChange = { enabled -> onCompEnabledChange(compingIndex, enabled) },
+            onThresholdChange = { value -> onCompThresholdChange(compingIndex, value) },
+            onRatioChange = { value -> onCompRatioChange(compingIndex, value) },
+            onDismiss = { compIndex = null },
         )
     }
 }
@@ -387,6 +406,7 @@ private fun ChannelStrip(
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
     onOpenEq: () -> Unit,
+    onOpenComp: () -> Unit,
     onOpenSend: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
@@ -511,6 +531,15 @@ private fun ChannelStrip(
             )
             Spacer(Modifier.height(4.dp))
             BarButton(
+                text = "COMP",
+                onClick = onOpenComp,
+                active = track.compEnabled,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Compressor for $name" + if (track.compEnabled) ", on" else ", off",
+            )
+            Spacer(Modifier.height(4.dp))
+            BarButton(
                 text = "SEND",
                 onClick = onOpenSend,
                 active = sendsActive,
@@ -598,6 +627,177 @@ private fun SendDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CompDialog(
+    index: Int,
+    track: Track,
+    onEnabledChange: (Boolean) -> Unit,
+    onThresholdChange: (Float) -> Unit,
+    onRatioChange: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val color = trackColor(track.colorIndex)
+    val name = track.name.ifBlank { "Track ${index + 1}" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "INSERT",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Compressor",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = StudioTextPrimary,
+                        )
+                        Text(
+                            text = "Evens out loud parts before the fader.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = track.compEnabled,
+                        onCheckedChange = onEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioSurface,
+                            checkedTrackColor = color,
+                            uncheckedThumbColor = StudioTextSecondary,
+                            uncheckedTrackColor = StudioBorder,
+                            uncheckedBorderColor = StudioBorder,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = if (track.compEnabled) {
+                        "Threshold sets where compression starts, ratio how far loud peaks are turned down. Attack 10 ms, release 140 ms. The fader stays your level control."
+                    } else {
+                        "Switch on to shape the level. Threshold and ratio are remembered while off."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                CompSlider(
+                    label = "Threshold",
+                    valueText = track.compThresholdDb.roundToInt().toString() + " dB",
+                    value = track.compThresholdDb.coerceIn(-60f, 0f),
+                    range = -60f..0f,
+                    steps = 59,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor threshold ${track.compThresholdDb.roundToInt()} decibels",
+                    onChange = onThresholdChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Ratio",
+                    valueText = String.format(Locale.US, "%.1f:1", track.compRatio),
+                    value = track.compRatio.coerceIn(1f, 20f),
+                    range = 1f..20f,
+                    steps = 18,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor ratio ${String.format(Locale.US, "%.1f", track.compRatio)} to one",
+                    onChange = onRatioChange,
+                )
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = {
+                    onThresholdChange(-18f)
+                    onRatioChange(4f)
+                }) {
+                    Text(
+                        text = "RESET",
+                        style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                        color = StudioTextSecondary,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "DONE",
+                        style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                        color = Accent,
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun CompSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    color: Color,
+    enabled: Boolean,
+    desc: String,
+    onChange: (Float) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) StudioTextPrimary else StudioTextSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = valueText,
+                style = StudioReadoutSmall,
+                color = if (enabled) StudioTextPrimary else StudioTextSecondary,
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = { onChange(it.coerceIn(range.start, range.endInclusive)) },
+            valueRange = range,
+            steps = steps,
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = color,
+                activeTrackColor = color,
+                inactiveTrackColor = StudioBorder,
+                disabledThumbColor = StudioTextMuted,
+                disabledActiveTrackColor = StudioBorder,
+                disabledInactiveTrackColor = StudioHairline,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { this.contentDescription = desc },
+        )
+    }
 }
 
 @Composable

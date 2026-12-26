@@ -97,6 +97,57 @@ struct StudioDelay {
 
 // Brickwall peak limiter: instant attack, ~70 ms release. Guarantees the
 // output stays under the threshold so nothing hard-clips after the master gain.
+// Feed-forward peak compressor used as a per-track insert. Processes fixed
+// 32-frame chunks so the log/pow cost stays small with 16 live tracks; the
+// detector and the gain reduction in dB are both smoothed with separate
+// attack/release times. No makeup gain: the fader stays the level control.
+struct StudioCompressor {
+    static constexpr int kChunk = 32;
+    float envelope = 0.0f; // linear peak detector
+    float gainDb = 0.0f;   // current gain reduction in dB (<= 0)
+
+    void reset() noexcept {
+        envelope = 0.0f;
+        gainDb = 0.0f;
+    }
+
+    void process(float* io, uint32_t frames, bool enabled, float thresholdDb,
+                 float ratio) noexcept {
+        if (!enabled) {
+            reset();
+            return;
+        }
+        constexpr float kSampleRate = 48000.0f;
+        const float chunkSec = static_cast<float>(kChunk) / kSampleRate;
+        const float envAttack = std::exp(-chunkSec / 0.008f);
+        const float envRelease = std::exp(-chunkSec / 0.080f);
+        const float gainAttack = std::exp(-chunkSec / 0.010f);
+        const float gainRelease = std::exp(-chunkSec / 0.140f);
+        const float invRatio = 1.0f / std::max(1.0f, ratio);
+        for (uint32_t start = 0; start < frames; start += kChunk) {
+            const uint32_t n = std::min(static_cast<uint32_t>(kChunk), frames - start);
+            float peak = 0.0f;
+            for (uint32_t k = 0; k < n; ++k) {
+                const size_t i = static_cast<size_t>(start + k) * 2;
+                peak = std::max(peak, std::max(std::fabs(io[i]), std::fabs(io[i + 1])));
+            }
+            const float envCoeff = peak > envelope ? envAttack : envRelease;
+            envelope = envCoeff * envelope + (1.0f - envCoeff) * peak;
+            const float envDb = 20.0f * std::log10(std::max(envelope, 1e-5f));
+            const float over = envDb - thresholdDb;
+            const float targetDb = over > 0.0f ? -over * (1.0f - invRatio) : 0.0f;
+            const float gainCoeff = targetDb < gainDb ? gainAttack : gainRelease;
+            gainDb = gainCoeff * gainDb + (1.0f - gainCoeff) * targetDb;
+            const float g = std::pow(10.0f, gainDb / 20.0f);
+            for (uint32_t k = 0; k < n; ++k) {
+                const size_t i = static_cast<size_t>(start + k) * 2;
+                io[i] *= g;
+                io[i + 1] *= g;
+            }
+        }
+    }
+};
+
 struct StudioLimiter {
     static constexpr float kThreshold = 0.945f;
     static constexpr float kReleaseCoef = 0.9997f;

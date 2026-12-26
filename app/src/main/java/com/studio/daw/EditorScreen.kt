@@ -234,6 +234,30 @@ fun EditorScreen(
         AudioEngine.setTrackEq(index, low, mid, high)
     }
 
+    fun changeComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float) {
+        val t = thresholdDb.coerceIn(-60f, 0f)
+        val r = ratio.coerceIn(1f, 20f)
+        mutateTrack(index) {
+            it.copy(compEnabled = enabled, compThresholdDb = t, compRatio = r)
+        }
+        AudioEngine.setTrackComp(index, enabled, t, r)
+    }
+
+    fun changeCompEnabled(index: Int, enabled: Boolean) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        changeComp(index, enabled, track.compThresholdDb, track.compRatio)
+    }
+
+    fun changeCompThreshold(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        changeComp(index, track.compEnabled, value, track.compRatio)
+    }
+
+    fun changeCompRatio(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        changeComp(index, track.compEnabled, track.compThresholdDb, value)
+    }
+
     fun changeSends(index: Int, reverb: Float, delay: Float) {
         val r = reverb.coerceIn(0f, 1f)
         val d = delay.coerceIn(0f, 1f)
@@ -879,6 +903,12 @@ fun EditorScreen(
             AudioEngine.setTrackMuted(index, track.muted)
             AudioEngine.setTrackSolo(index, track.solo)
             AudioEngine.setTrackEq(index, track.eqLowDb, track.eqMidDb, track.eqHighDb)
+            AudioEngine.setTrackComp(
+                index,
+                track.compEnabled,
+                track.compThresholdDb,
+                track.compRatio,
+            )
         }
         AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
         AudioEngine.setLoop(loopEnabled, target.totalDurationMs())
@@ -1523,6 +1553,9 @@ fun EditorScreen(
                         onToggleSolo = { index -> toggleSolo(index) },
                         onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
                         onEqFinished = {},
+                        onCompEnabledChange = { index, enabled -> changeCompEnabled(index, enabled) },
+                        onCompThresholdChange = { index, value -> changeCompThreshold(index, value) },
+                        onCompRatioChange = { index, value -> changeCompRatio(index, value) },
                         limiterEnabled = current.limiterEnabled,
                         onLimiterToggle = { toggleLimiter() },
                         onReverbSendChange = { index, value -> changeReverbSend(index, value) },
@@ -2175,7 +2208,9 @@ private fun appendTrackLine(sb: StringBuilder, track: Track) {
     sb.append(if (track.solo) '1' else '0').append('\t')
     sb.append(track.eqLowDb).append('\t').append(track.eqMidDb).append('\t')
     sb.append(track.eqHighDb).append('\t')
-    sb.append(track.reverbSend).append('\t').append(track.delaySend).append('\n')
+    sb.append(track.reverbSend).append('\t').append(track.delaySend).append('\t')
+    sb.append(if (track.compEnabled) '1' else '0').append('\t')
+    sb.append(track.compThresholdDb).append('\t').append(track.compRatio).append('\n')
 }
 
 private fun appendTrackClips(

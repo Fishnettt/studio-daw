@@ -1,5 +1,6 @@
 // Host-side regression tests for the WAV reader/writer used by the native
 // engine. Built and run on Linux CI (no Android or Oboe dependency).
+#include "MixFx.h"
 #include "WavReader.h"
 #include "WavWriter.h"
 
@@ -150,6 +151,27 @@ int main() {
         WavReader reader;
         CHECK(!reader.open("/tmp/studio_wav_test_bad.wav"));
         CHECK(!reader.open("/tmp/studio_wav_test_missing.wav"));
+    }
+
+    // Compressor insert: gain reduction above threshold, bypass below/off.
+    {
+        constexpr uint32_t frames = 4800; // 100 ms
+        std::vector<float> loud(frames * 2, 0.5f);
+        StudioCompressor comp;
+        comp.process(loud.data(), frames, true, -18.0f, 4.0f);
+        const float tail = std::fabs(loud[(frames - 1) * 2]);
+        CHECK(tail < 0.30f);   // ~ -18 dB threshold, 4:1 on +6 dBFS peak -> heavy cut
+        CHECK(tail > 0.05f);   // never mutes
+
+        std::vector<float> quiet(frames * 2, 0.01f); // -40 dBFS, below -18 dB threshold
+        comp.reset();
+        comp.process(quiet.data(), frames, true, -18.0f, 4.0f);
+        CHECK(std::fabs(quiet[(frames - 1) * 2] - 0.01f) < 0.001f);
+
+        std::vector<float> bypass(frames * 2, 0.5f);
+        comp.reset();
+        comp.process(bypass.data(), frames, false, -18.0f, 4.0f);
+        CHECK(std::fabs(bypass[(frames - 1) * 2] - 0.5f) < 1e-6f);
     }
 
     std::remove(stereoPath.c_str());

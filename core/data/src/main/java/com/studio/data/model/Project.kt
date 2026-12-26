@@ -47,6 +47,10 @@ data class Track(
     val reverbSend: Float = 0f,
     /** Post-fader send into the shared ping-pong delay bus (0..1). */
     val delaySend: Float = 0f,
+    /** Per-track compressor insert (pre-fader, no makeup gain). */
+    val compEnabled: Boolean = false,
+    val compThresholdDb: Float = -18f,
+    val compRatio: Float = 4f,
     val clips: List<Clip> = emptyList(),
 )
 

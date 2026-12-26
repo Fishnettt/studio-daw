@@ -76,6 +76,7 @@ object AudioEngine {
 
     external fun setTrackSends(index: Int, reverb: Float, delay: Float): Boolean
 
+    external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
 
     /** Render load estimate 0..1+ (time spent rendering / real-time budget). */
