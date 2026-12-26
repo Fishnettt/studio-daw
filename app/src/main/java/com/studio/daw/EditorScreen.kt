@@ -823,32 +823,6 @@ fun EditorScreen(
         }
     }
 
-    fun restoreProjectVersion(version: ProjectVersion) {
-        val current = project ?: return
-        if (recording || exporting) {
-            status = "Stop recording before restoring a version."
-            return
-        }
-        if (playing) {
-            AudioEngine.pause()
-            playing = false
-        }
-        pushHistory(current)
-        val restored = store.restoreVersion(current.id, version.file)
-        if (restored == null) {
-            status = "Could not restore that version."
-            return
-        }
-        project = restored
-        selectedClip = null
-        punchTrackId = null
-        playheadMs = 0L
-        AudioEngine.seek(0L)
-        restoreEngine(restored)
-        historyVersions = store.listVersions(restored.id)
-        status = "Version restored — the previous state is kept in history."
-    }
-
     fun leaveEditor() {
         if (recording || activeClipId != null) finishRecording()
         AudioEngine.pause()
@@ -908,6 +882,32 @@ fun EditorScreen(
         }
         AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
         AudioEngine.setLoop(loopEnabled, target.totalDurationMs())
+    }
+
+    fun restoreProjectVersion(version: ProjectVersion) {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording before restoring a version."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        pushHistory(current)
+        val restored = store.restoreVersion(current.id, version.file)
+        if (restored == null) {
+            status = "Could not restore that version."
+            return
+        }
+        project = restored
+        selectedClip = null
+        punchTrackId = null
+        playheadMs = 0L
+        AudioEngine.seek(0L)
+        restoreEngine(restored)
+        historyVersions = store.listVersions(restored.id)
+        status = "Version restored — the previous state is kept in history."
     }
 
     fun undo() {
