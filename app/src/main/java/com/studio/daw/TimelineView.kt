@@ -101,6 +101,9 @@ private data class EditPreview(
     val startMs: Long,
     val durationMs: Long,
     val sourceOffsetMs: Long,
+    val deltaMs: Long = 0L,
+    val groupId: String? = null,
+    val isMove: Boolean = false,
 )
 
 internal val RulerHeight = 28.dp
@@ -170,11 +173,26 @@ fun TimelineView(
         val clip = baseClip(ref) ?: return
         var start = clip.startMs + deltaMs
         if (snapEnabled) start = snapToBeat(start, bpm)
+        var delta = start - clip.startMs
+        if (clip.groupId != null) {
+            // Linked clips move together; never let one of them cross zero.
+            var minStart = Long.MAX_VALUE
+            tracks.forEach { track ->
+                track.clips.forEach { c ->
+                    if (c.groupId == clip.groupId) minStart = minOf(minStart, c.startMs)
+                }
+            }
+            if (minStart != Long.MAX_VALUE && delta < -minStart) delta = -minStart
+        }
+        start = clip.startMs + delta
         preview = EditPreview(
             ref = ref,
             startMs = start.coerceAtLeast(0L),
             durationMs = clip.durationMs,
             sourceOffsetMs = clip.safeSourceOffsetMs(),
+            deltaMs = delta,
+            groupId = clip.groupId,
+            isMove = true,
         )
     }
 
@@ -544,12 +562,19 @@ private fun TrackLane(
                 )
             },
     ) {
+        val movePreview = preview
         track.clips.forEach { clip ->
             val ref = ClipRef(trackIndex, clip.id)
-            val active = preview?.ref == ref
-            val shownStart = if (active) preview!!.startMs else clip.startMs
-            val shownDuration = if (active) preview!!.durationMs else clip.durationMs
-            val shownOffset = if (active) preview!!.sourceOffsetMs else clip.safeSourceOffsetMs()
+            val active = movePreview?.ref == ref
+            val groupedMove = !active && movePreview != null && movePreview.isMove &&
+                clip.groupId != null && clip.groupId == movePreview.groupId
+            val shownStart = when {
+                active -> movePreview!!.startMs
+                groupedMove -> (clip.startMs + movePreview!!.deltaMs).coerceAtLeast(0L)
+                else -> clip.startMs
+            }
+            val shownDuration = if (active) movePreview!!.durationMs else clip.durationMs
+            val shownOffset = if (active) movePreview!!.sourceOffsetMs else clip.safeSourceOffsetMs()
             val leftDp = (shownStart.coerceAtLeast(0L) / 1000f * dpPerSecond).dp
             val widthDp = maxOf(20f, shownDuration.coerceAtLeast(100L) / 1000f * dpPerSecond).dp
             ClipBlock(
@@ -559,7 +584,7 @@ private fun TrackLane(
                 muted = track.muted,
                 file = clipFile(clip),
                 selected = selectedClip == ref,
-                dragging = active,
+                dragging = active || groupedMove,
                 shownDurationMs = shownDuration,
                 shownOffsetMs = shownOffset,
                 dpPerSecond = dpPerSecond,
@@ -727,6 +752,22 @@ private fun ClipBlock(
                 .align(Alignment.TopStart)
                 .padding(start = 8.dp, top = 5.dp),
         )
+        if (clip.groupId != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 6.dp, top = 5.dp)
+                    .background(StudioPanelSunken.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = "LINK",
+                    style = StudioReadoutSmall.copy(fontSize = 7.sp),
+                    color = StudioTextPrimary.copy(alpha = 0.85f),
+                    maxLines = 1,
+                )
+            }
+        }
         if (selected || dragging) {
             Box(
                 modifier = Modifier

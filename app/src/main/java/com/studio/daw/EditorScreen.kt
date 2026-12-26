@@ -390,7 +390,9 @@ fun EditorScreen(
             return
         }
         val track = current.tracks.getOrNull(index) ?: return
-        val copiedClips = track.clips.map { it.copy(id = UUID.randomUUID().toString()) }
+        val copiedClips = track.clips.map {
+            it.copy(id = UUID.randomUUID().toString(), groupId = null)
+        }
         val usedNames = current.tracks.map { it.name.trim().lowercase() }.toSet()
         val base = (track.name.trim().ifEmpty { "Track" } + " copy").take(24)
         var name = base
@@ -460,6 +462,107 @@ fun EditorScreen(
 
     // --- Clip edits ---
 
+    fun linkNextClip(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val next = track.clips
+            .filter { it.id != clip.id && it.startMs >= clip.startMs }
+            .minByOrNull { it.startMs }
+        if (next == null) {
+            status = "No later clip on this track to link."
+            return
+        }
+        if (next.groupId != null && next.groupId == clip.groupId) {
+            status = "These clips are already linked."
+            return
+        }
+        if (clip.groupId != null) {
+            val groupMax = track.clips.filter { it.groupId == clip.groupId }.maxOf { it.startMs }
+            if (clip.startMs < groupMax) {
+                status = "Select the last clip in the group to link another one."
+                return
+            }
+        }
+        val merging = clip.groupId ?: next.groupId
+        val groupId = merging ?: UUID.randomUUID().toString()
+        val touchesFrozen = current.tracks.any { t ->
+            t.frozen && t.clips.any { c ->
+                c.id == clip.id || c.id == next.id ||
+                    (c.groupId != null && (c.groupId == clip.groupId || c.groupId == next.groupId))
+            }
+        }
+        if (touchesFrozen) {
+            status = "A frozen track has linked clips here. Unfreeze it first."
+            return
+        }
+        val updatedTracks = current.tracks.map { t ->
+            if (t.id == track.id) {
+                t.copy(
+                    clips = t.clips.map { c ->
+                        when {
+                            c.id == clip.id || c.id == next.id -> c.copy(groupId = groupId)
+                            merging != null && c.groupId == merging -> c.copy(groupId = groupId)
+                            else -> c
+                        }
+                    },
+                )
+            } else if (merging != null && t.clips.any { c -> c.groupId == merging }) {
+                t.copy(
+                    clips = t.clips.map { c ->
+                        if (c.groupId == merging) c.copy(groupId = groupId) else c
+                    },
+                )
+            } else {
+                t
+            }
+        }
+        commit(current.copy(tracks = updatedTracks))
+        status = "Clips linked — drag one and they move together."
+    }
+
+    fun unlinkClip(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val groupId = clip.groupId ?: return
+        val touchesFrozen = current.tracks.any { t ->
+            t.frozen && t.clips.any { it.groupId == groupId }
+        }
+        if (touchesFrozen) {
+            status = "A frozen track has linked clips here. Unfreeze it first."
+            return
+        }
+        commit(
+            current.copy(
+                tracks = current.tracks.map { t ->
+                    if (t.clips.none { it.groupId == groupId }) {
+                        t
+                    } else {
+                        t.copy(
+                            clips = t.clips.map { c ->
+                                if (c.groupId == groupId) c.copy(groupId = null) else c
+                            },
+                        )
+                    }
+                },
+            ),
+        )
+        status = "Clips unlinked."
+    }
+
     fun replaceTrackClips(trackIndex: Int, clips: List<Clip>) {
         val current = project ?: return
         val track = current.tracks.getOrNull(trackIndex) ?: return
@@ -477,7 +580,49 @@ fun EditorScreen(
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
         val current = project ?: return
         val track = current.tracks.getOrNull(ref.trackIndex) ?: return
-        if (track.clips.none { it.id == ref.clipId }) return
+        val original = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
+        val isMove = durationMs == original.durationMs &&
+            sourceOffsetMs == original.safeSourceOffsetMs()
+        if (isMove && original.groupId != null && !recording) {
+            val groupId = original.groupId
+            if (current.tracks.any { t -> t.frozen && t.clips.any { it.groupId == groupId } }) {
+                status = "A frozen track has linked clips here. Unfreeze it first."
+                return
+            }
+            var delta = startMs.coerceAtLeast(0L) - original.startMs
+            var minStart = Long.MAX_VALUE
+            current.tracks.forEach { t ->
+                t.clips.forEach { c ->
+                    if (c.groupId == groupId) minStart = minOf(minStart, c.startMs)
+                }
+            }
+            if (minStart != Long.MAX_VALUE) delta = delta.coerceAtLeast(-minStart)
+            if (delta == 0L) return
+            commit(
+                current.copy(
+                    tracks = current.tracks.map { t ->
+                        if (t.clips.none { it.groupId == groupId }) {
+                            t
+                        } else {
+                            t.copy(
+                                clips = t.clips.map { c ->
+                                    if (c.groupId == groupId) {
+                                        c.copy(startMs = (c.startMs + delta).coerceAtLeast(0L))
+                                    } else {
+                                        c
+                                    }
+                                },
+                            )
+                        }
+                    },
+                ),
+            )
+            return
+        }
         val clips = track.clips.map { clip ->
             if (clip.id != ref.clipId) {
                 clip
@@ -555,6 +700,7 @@ fun EditorScreen(
             sourceDurationMs = sourceLen,
             fadeInMs = 0L,
             fadeOutMs = clip.safeFadeOutMs().coerceAtMost((rightDuration / 2L).coerceIn(0L, 2000L)),
+            groupId = null,
         )
         val clips = track.clips.map { if (it.id == clip.id) left else it } + right
         selectedClip = ClipRef(ref.trackIndex, right.id)
@@ -573,6 +719,7 @@ fun EditorScreen(
         val copy = clip.copy(
             id = UUID.randomUUID().toString(),
             startMs = clip.startMs + clip.durationMs,
+            groupId = null,
         )
         selectedClip = ClipRef(ref.trackIndex, copy.id)
         replaceTrackClips(ref.trackIndex, track.clips + copy)
@@ -585,9 +732,38 @@ fun EditorScreen(
         }
         val current = project ?: return
         val track = current.tracks.getOrNull(ref.trackIndex) ?: return
-        if (track.clips.none { it.id == ref.clipId }) return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
         if (selectedClip == ref) selectedClip = null
-        replaceTrackClips(ref.trackIndex, track.clips.filterNot { it.id == ref.clipId })
+        val groupId = clip.groupId
+        val remaining = if (groupId != null) {
+            current.tracks.sumOf { t -> t.clips.count { it.groupId == groupId } } - 1
+        } else {
+            0
+        }
+        if (groupId != null && remaining == 1) {
+            // Only one member left: dissolve the group so its badge disappears.
+            commit(
+                current.copy(
+                    tracks = current.tracks.map { t ->
+                        if (t.clips.none { it.groupId == groupId || it.id == clip.id }) {
+                            t
+                        } else {
+                            t.copy(
+                                clips = t.clips
+                                    .filterNot { it.id == clip.id }
+                                    .map { c -> if (c.groupId == groupId) c.copy(groupId = null) else c },
+                            )
+                        }
+                    },
+                ),
+            )
+        } else {
+            replaceTrackClips(ref.trackIndex, track.clips.filterNot { it.id == ref.clipId })
+        }
         status = "Clip removed — Undo brings it back."
     }
 
@@ -1843,6 +2019,44 @@ fun EditorScreen(
                                             height = 30.dp,
                                             contentDescription = "Lengthen fade out",
                                         )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "LINK",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                        BarButton(
+                                            text = "Next clip",
+                                            onClick = { linkNextClip(selectedInfo.first) },
+                                            enabled = !recording,
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Link selected clip with the next clip so they move together",
+                                        )
+                                        BarButton(
+                                            text = "Unlink",
+                                            onClick = { unlinkClip(selectedInfo.first) },
+                                            enabled = !recording && clip.groupId != null,
+                                            accent = false,
+                                            height = 30.dp,
+                                            contentDescription = "Unlink clips in this group",
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        if (clip.groupId != null) {
+                                            Text(
+                                                text = "LINKED",
+                                                style = StudioReadoutSmall,
+                                                color = StudioTextPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }

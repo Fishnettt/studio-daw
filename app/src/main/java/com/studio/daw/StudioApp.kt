@@ -1,5 +1,6 @@
 package com.studio.daw
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -67,6 +68,7 @@ fun StudioApp() {
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var templateOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Project?>(null) }
+    var pendingStems by remember { mutableStateOf<List<Uri>?>(null) }
 
     fun openProject(project: Project) {
         openProjectId = project.id
@@ -132,29 +134,7 @@ fun StudioApp() {
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isNotEmpty()) {
-            scope.launch {
-                busyLabel = if (uris.size == 1) "Importing file…" else "Importing ${uris.size} files…"
-                val result = withContext(Dispatchers.IO) {
-                    try {
-                        importStemsToNewProject(context, store, uris)
-                    } catch (e: Exception) {
-                        null to "Could not read the selected files. Check free storage and try again."
-                    }
-                }
-                busyLabel = null
-                val project = result.first
-                if (project != null) {
-                    openTip = result.second
-                        ?: if (uris.size == 1) {
-                            "Imported at bar 1. Tap Record to add your vocal or another track."
-                        } else {
-                            "Imported ${uris.size} files at bar 1, each on its own track."
-                        }
-                    openProject(project)
-                } else {
-                    notice = result.second ?: "Nothing was imported."
-                }
-            }
+            pendingStems = uris
         }
     }
 
@@ -264,6 +244,40 @@ fun StudioApp() {
                     createAndOpen(baseName = template.title, template = template)
                 },
                 onDismiss = { templateOpen = false },
+            )
+        }
+
+        val stems = pendingStems
+        if (stems != null) {
+            StemTempoDialog(
+                stemCount = stems.size,
+                onDismiss = { pendingStems = null },
+                onConfirm = { bpm ->
+                    pendingStems = null
+                    scope.launch {
+                        busyLabel = if (stems.size == 1) "Importing file…" else "Importing ${stems.size} files…"
+                        val result = withContext(Dispatchers.IO) {
+                            try {
+                                importStemsToNewProject(context, store, stems, bpm = bpm)
+                            } catch (e: Exception) {
+                                null to "Could not read the selected files. Check free storage and try again."
+                            }
+                        }
+                        busyLabel = null
+                        val project = result.first
+                        if (project != null) {
+                            openTip = result.second
+                                ?: if (stems.size == 1) {
+                                    "Imported at bar 1, $bpm BPM. Tap Record to add your vocal or another track."
+                                } else {
+                                    "Imported ${stems.size} files at bar 1, $bpm BPM, each on its own track."
+                                }
+                            openProject(project)
+                        } else {
+                            notice = result.second ?: "Nothing was imported."
+                        }
+                    }
+                },
             )
         }
 

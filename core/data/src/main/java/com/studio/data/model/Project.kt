@@ -74,6 +74,8 @@ data class Clip(
     val fadeInMs: Long = 0L,
     /** Fade-out length at the tail of the clip in milliseconds (0 = off). */
     val fadeOutMs: Long = 0L,
+    /** Clips sharing a non-null group id move together when dragged. */
+    val groupId: String? = null,
 )
 
 /** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */

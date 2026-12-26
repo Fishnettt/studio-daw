@@ -28,6 +28,7 @@ internal fun importStemsToNewProject(
     store: ProjectStore,
     uris: List<Uri>,
     startMs: Long = 0L,
+    bpm: Int = 120,
 ): Pair<Project?, String?> {
     if (uris.isEmpty()) return null to "No files were picked."
 
@@ -44,10 +45,14 @@ internal fun importStemsToNewProject(
         name = "$base ${suffix++}"
     }
 
-    val created = try {
+    var created = try {
         store.createProject(name)
     } catch (e: Exception) {
         return null to "Could not create the project. Check free storage and try again."
+    }
+    val tempo = bpm.coerceIn(40, 240)
+    if (tempo != created.bpm) {
+        created = store.saveProject(created.copy(bpm = tempo))
     }
 
     var latest: Project? = null

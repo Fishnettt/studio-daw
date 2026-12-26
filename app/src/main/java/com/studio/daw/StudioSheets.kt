@@ -1,5 +1,6 @@
 package com.studio.daw
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.studio.data.ProjectVersion
@@ -56,8 +58,10 @@ import com.studio.design.StudioBorder
 import com.studio.design.StudioSurface
 import com.studio.design.StudioPanel
 import com.studio.design.StudioReadoutSmall
+import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
+import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextSecondary
 import com.studio.design.TrackColors
 import java.text.SimpleDateFormat
@@ -783,4 +787,119 @@ fun ProjectHistorySheet(
             }
         }
     }
+}
+
+@Composable
+fun StemTempoDialog(
+    stemCount: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var bpmText by remember { mutableStateOf("120") }
+    var taps by remember { mutableStateOf(listOf<Long>()) }
+    val bpm = bpmText.toIntOrNull()
+    val valid = bpm != null && bpm in 40..240
+    fun tap() {
+        val now = SystemClock.uptimeMillis()
+        val recent = taps.filter { now - it < 3000L } + now
+        taps = recent.takeLast(5)
+        if (recent.size >= 2) {
+            val avg = recent.zipWithNext { a, b -> b - a }.average()
+            if (avg > 150.0) {
+                bpmText = (60000.0 / avg).roundToInt().coerceIn(40, 240).toString()
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "IMPORT",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (stemCount == 1) "1 stem selected" else "$stemCount stems selected",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "What tempo were these recorded at? The grid and click follow this. Clips land at bar 1.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = bpmText,
+                        onValueChange = { input ->
+                            if (input.length <= 3 && input.all { it.isDigit() }) {
+                                bpmText = input
+                                taps = emptyList()
+                            }
+                        },
+                        singleLine = true,
+                        isError = bpmText.isNotEmpty() && !valid,
+                        label = { Text("BPM") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Accent,
+                            unfocusedBorderColor = StudioBorder,
+                            focusedTextColor = StudioTextPrimary,
+                            unfocusedTextColor = StudioTextPrimary,
+                            cursorColor = Accent,
+                            focusedLabelColor = Accent,
+                            unfocusedLabelColor = StudioTextSecondary,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    BarButton(
+                        text = "TAP",
+                        onClick = { tap() },
+                        accent = true,
+                        height = 52.dp,
+                        contentDescription = "Tap tempo: tap along with the beat",
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        !valid && bpmText.isNotEmpty() -> "Enter a tempo from 40 to 240 BPM."
+                        taps.isNotEmpty() -> {
+                            val n = taps.size
+                            "$n tap" + (if (n == 1) "" else "s") + " — keep tapping the beat."
+                        }
+                        else -> "Tap the beat four times to detect the tempo, or type it."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (valid && bpm != null) onConfirm(bpm) },
+                enabled = valid,
+            ) {
+                Text(
+                    text = if (stemCount == 1) "Import 1 stem" else "Import $stemCount stems",
+                    color = if (valid) Accent else StudioTextMuted,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = StudioTextSecondary)
+            }
+        },
+    )
 }

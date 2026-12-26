@@ -42,6 +42,7 @@ class ProjectModelTest {
         assertEquals(0L, clip.safeSourceOffsetMs())
         assertEquals(0L, clip.fadeInMs)
         assertEquals(0L, clip.fadeOutMs)
+        assertNull(clip.groupId)
         assertEquals(0, project.countInBars)
         assertEquals(0, project.recordOffsetMs)
         assertTrue(project.limiterEnabled)
