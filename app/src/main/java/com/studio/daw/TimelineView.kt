@@ -878,12 +878,12 @@ private fun ClipWaveform(
     }
 }
 
-@Composable
 private fun formatClipGainDb(db: Float): String {
     val rounded = (db * 10f).roundToInt() / 10f
     return if (rounded == 0f) "0.0" else if (rounded > 0f) "+$rounded" else "$rounded"
 }
 
+@Composable
 private fun TrackHeader(
     track: Track,
     index: Int,
