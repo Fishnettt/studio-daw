@@ -6,7 +6,11 @@ import com.studio.data.model.Clip
 import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.maxFadeMs
+import com.studio.data.model.soundLevel
+import com.studio.data.model.soundMutedAt
 import com.studio.data.model.velocityAt
+import com.studio.data.model.withSoundLevel
+import com.studio.data.model.withSoundMuted
 import com.studio.data.model.withStep
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
