@@ -577,6 +577,52 @@ fun EditorScreen(
         )
     }
 
+    fun setClipGain(ref: ClipRef, deltaDb: Float) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val next = (clip.gainDb + deltaDb).coerceIn(-24f, 12f)
+        if (next == clip.gainDb) return
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) it.copy(gainDb = next) else it },
+        )
+        status = "Clip gain " + formatClipGainDb(next) + " dB."
+    }
+
+    fun setClipSpeed(ref: ClipRef, delta: Float) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val oldSpeed = clip.speed.coerceIn(0.5f, 2f)
+        val newSpeed = (oldSpeed + delta).coerceIn(0.5f, 2f)
+        if (newSpeed == oldSpeed) return
+        val available = (clip.sourceLengthMs() - clip.safeSourceOffsetMs()).coerceAtLeast(1L)
+        val maxDuration = (available / newSpeed).toLong().coerceAtLeast(100L)
+        val newDuration = (clip.durationMs * oldSpeed / newSpeed)
+            .roundToLong()
+            .coerceIn(100L, maxDuration)
+        val base = clip.copy(speed = newSpeed, durationMs = newDuration)
+        val maxFade = base.maxFadeMs()
+        val updated = base.copy(
+            fadeInMs = base.fadeInMs.coerceAtMost(maxFade),
+            fadeOutMs = base.fadeOutMs.coerceAtMost(maxFade),
+        )
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) updated else it },
+        )
+        status = "Clip speed " + (newSpeed * 100f).roundToInt() + "% — pitch follows."
+    }
+
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
         val current = project ?: return
         val track = current.tracks.getOrNull(ref.trackIndex) ?: return
@@ -628,7 +674,10 @@ fun EditorScreen(
                 clip
             } else {
                 val offset = sourceOffsetMs.coerceIn(0L, (clip.sourceLengthMs() - 1L).coerceAtLeast(0L))
-                val maxDuration = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+                val sourceAvailable = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+                val maxDuration = (sourceAvailable / clip.speed.coerceIn(0.5f, 2f))
+                    .toLong()
+                    .coerceAtLeast(1L)
                 val newDuration = durationMs.coerceIn(1L, maxDuration)
                 val maxFade = (newDuration / 2L).coerceIn(0L, 2000L)
                 clip.copy(
@@ -2027,6 +2076,87 @@ fun EditorScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
+                                            text = "CLIP",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                        BarButton(
+                                            text = "−",
+                                            onClick = { setClipGain(selectedInfo.first, -1f) },
+                                            enabled = !recording && clip.gainDb > -24f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Lower clip gain by 1 dB",
+                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                text = "GAIN",
+                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
+                                                color = StudioTextMuted,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = formatClipGainDb(clip.gainDb),
+                                                style = StudioReadoutSmall,
+                                                color = if (clip.gainDb != 0f) StudioTextPrimary else StudioTextMuted,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                modifier = Modifier.width(40.dp),
+                                            )
+                                        }
+                                        BarButton(
+                                            text = "+",
+                                            onClick = { setClipGain(selectedInfo.first, 1f) },
+                                            enabled = !recording && clip.gainDb < 12f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Raise clip gain by 1 dB",
+                                        )
+                                        BarButton(
+                                            text = "−",
+                                            onClick = { setClipSpeed(selectedInfo.first, -0.05f) },
+                                            enabled = !recording && clip.speed > 0.5f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Slow the clip down by 5 percent",
+                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                text = "SPEED",
+                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
+                                                color = StudioTextMuted,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = formatClipSpeed(clip.speed),
+                                                style = StudioReadoutSmall,
+                                                color = if (clip.speed != 1f) StudioTextPrimary else StudioTextMuted,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                modifier = Modifier.width(38.dp),
+                                            )
+                                        }
+                                        BarButton(
+                                            text = "+",
+                                            onClick = { setClipSpeed(selectedInfo.first, 0.05f) },
+                                            enabled = !recording && clip.speed < 2f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Speed the clip up by 5 percent",
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
                                             text = "LINK",
                                             style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
                                             color = StudioTextSecondary,
@@ -2472,6 +2602,13 @@ private fun formatBarBeat(ms: Long, bpm: Int): String {
     return "$bar.$beat"
 }
 
+private fun formatClipGainDb(db: Float): String {
+    val rounded = (db * 10f).roundToInt() / 10f
+    return if (rounded == 0f) "0.0" else String.format(Locale.US, "%+.1f", rounded)
+}
+
+private fun formatClipSpeed(speed: Float): String = (speed.coerceIn(0.5f, 2f) * 100f).roundToInt().toString() + "%"
+
 private fun formatFade(ms: Long): String =
     if (ms <= 0L) "OFF" else String.format(Locale.US, "%.2f s", ms / 1000.0)
 
@@ -2501,6 +2638,7 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
             append(',').append(clip.file)
             append(',').append(clip.safeFadeInMs()).append(',').append(clip.safeFadeOutMs())
+            append(',').append(clip.gainDb).append(',').append(clip.speed)
         }
     }
 }
@@ -2537,7 +2675,9 @@ private fun appendTrackClips(
         sb.append("CLIP\t").append(index).append('\t').append(clip.startMs).append('\t')
         sb.append(clip.durationMs).append('\t').append(clip.safeSourceOffsetMs()).append('\t')
         sb.append(store.clipFile(project, clip).absolutePath).append('\t')
-        sb.append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\n')
+        sb.append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\t')
+        sb.append(clip.gainDb.coerceIn(-24f, 12f)).append('\t')
+        sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\n')
     }
 }
 

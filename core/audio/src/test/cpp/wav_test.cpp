@@ -50,6 +50,14 @@ int main() {
             CHECK(std::fabs(out[2 * i + 1] + 0.25f) < 0.01f);
         }
 
+        // Tape speed: rate 2.0 consumes the 480-frame file in 240 frames.
+        std::vector<float> fast(300 * 2, 0.0f);
+        reader.mixInto(0, 300, fast.data(), 0, 1.0f, 1.0f, 2.0);
+        CHECK(std::fabs(fast[2 * 100] - 0.5f) < 0.01f);
+        CHECK(std::fabs(fast[2 * 239] - 0.5f) < 0.02f);
+        CHECK(std::fabs(fast[2 * 240]) < 1e-6f);
+        CHECK(std::fabs(fast[2 * 241]) < 1e-6f);
+
         // Read past the end: valid frames only, remainder stays untouched.
         std::vector<float> tail(32 * 2, 0.0f);
         reader.mixInto(470, 32, tail.data(), 0, 1.0f, 1.0f);

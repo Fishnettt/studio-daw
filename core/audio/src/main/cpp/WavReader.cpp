@@ -213,16 +213,22 @@ void WavReader::mixInto(int64_t clipFrame,
                         float* dst,
                         size_t dstFrameOffset,
                         float gainL,
-                        float gainR) {
+                        float gainR,
+                        double rate) {
     if (mFd < 0 || outFrames == 0 || mFrames == 0) {
         return;
     }
+    if (!(rate > 0.0)) {
+        rate = 1.0;
+    }
     // Output timeline runs at 48 kHz; each output frame maps linearly into the
-    // source file's own sample rate.
+    // source file's own sample rate, advancing by [rate] output frames per
+    // played frame (tape-style varispeed).
     const double step = static_cast<double>(mSampleRate) / 48000.0;
     int64_t k0 = clipFrame < 0 ? -clipFrame : 0;
     int64_t k1 = static_cast<int64_t>(outFrames);
-    const double lastK = static_cast<double>(mFrames - 1) / step - static_cast<double>(clipFrame);
+    const double lastK =
+        (static_cast<double>(mFrames - 1) / step - static_cast<double>(clipFrame)) / rate;
     if (lastK < 0.0) {
         return;
     }
@@ -233,10 +239,10 @@ void WavReader::mixInto(int64_t clipFrame,
         return;
     }
 
-    const int64_t firstPos = clipFrame + k0;
-    const int64_t lastPos = clipFrame + k1 - 1;
-    int64_t srcStart = static_cast<int64_t>(std::floor(static_cast<double>(firstPos) * step));
-    int64_t srcEnd = static_cast<int64_t>(std::floor(static_cast<double>(lastPos) * step)) + 2;
+    const double firstPos = static_cast<double>(clipFrame) + static_cast<double>(k0) * rate;
+    const double lastPos = static_cast<double>(clipFrame) + static_cast<double>(k1 - 1) * rate;
+    int64_t srcStart = static_cast<int64_t>(std::floor(firstPos * step));
+    int64_t srcEnd = static_cast<int64_t>(std::floor(lastPos * step)) + 2;
     srcStart = std::max<int64_t>(srcStart, 0);
     srcEnd = std::min<int64_t>(srcEnd, static_cast<int64_t>(mFrames));
     if (srcEnd <= srcStart) {
@@ -250,7 +256,8 @@ void WavReader::mixInto(int64_t clipFrame,
     const int64_t decodedFrames = static_cast<int64_t>(srcCount);
 
     for (int64_t k = k0; k < k1; ++k) {
-        const double srcPos = static_cast<double>(clipFrame + k) * step;
+        const double srcPos =
+            (static_cast<double>(clipFrame) + static_cast<double>(k) * rate) * step;
         int64_t idx0 = static_cast<int64_t>(std::floor(srcPos));
         const auto frac = static_cast<float>(srcPos - static_cast<double>(idx0));
         int64_t i0 = idx0 - srcStart;

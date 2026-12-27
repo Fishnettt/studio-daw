@@ -34,12 +34,16 @@ public:
     // into the block), scaling left/right by gainL/gainR. Clip-local frame 0 is
     // the first sample of the file. Negative clip frames and positions past the
     // end of the file are skipped, so a clip is safe to render past its bounds.
+    // [rate] is a tape-style speed factor (1.0 = normal, 2.0 = twice as fast
+    // and one octave up, 0.5 = half speed and one octave down). The reader
+    // consumes source frames at that rate from [clipFrame] onward.
     void mixInto(int64_t clipFrame,
                  uint32_t outFrames,
                  float* dst,
                  size_t dstFrameOffset,
                  float gainL,
-                 float gainR);
+                 float gainR,
+                 double rate = 1.0);
 
 private:
     size_t frameBytes() const noexcept {

@@ -76,6 +76,10 @@ data class Clip(
     val fadeOutMs: Long = 0L,
     /** Clips sharing a non-null group id move together when dragged. */
     val groupId: String? = null,
+    /** Clip gain in dB, applied before track processing (-24..+12). */
+    val gainDb: Float = 0f,
+    /** Tape-style speed 0.5..2.0: changes length and pitch together. */
+    val speed: Float = 1f,
 )
 
 /** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */

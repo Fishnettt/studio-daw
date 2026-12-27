@@ -210,6 +210,9 @@ struct Timeline {
         // Linear fade envelopes at the clip edges, in timeline frames.
         int64_t fadeInFrames = 0;
         int64_t fadeOutFrames = 0;
+        // Clip-level DSP: gain (linear, from dB) and tape-style speed.
+        float gain = 1.0f;
+        double speed = 1.0;
         std::unique_ptr<WavReader> reader;
     };
     TrackMix tracks[kMaxTracks];
@@ -315,6 +318,8 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double sourceOffsetMs = 0.0;
             double fadeInMs = 0.0;
             double fadeOutMs = 0.0;
+            double gainDb = 0.0;
+            double speed = 1.0;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -327,6 +332,14 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     // P1d format adds fade-in / fade-out milliseconds after the path.
                     fadeInMs = std::strtod(tokens[6].c_str(), nullptr);
                     fadeOutMs = std::strtod(tokens[7].c_str(), nullptr);
+                }
+                if (tokens.size() >= 9) {
+                    // Clip DSP format adds gain in dB after the fades.
+                    gainDb = std::clamp(std::strtod(tokens[8].c_str(), nullptr), -48.0, 24.0);
+                }
+                if (tokens.size() >= 10) {
+                    // Followed by tape-style speed (0.5..2.0).
+                    speed = std::clamp(std::strtod(tokens[9].c_str(), nullptr), 0.5, 2.0);
                 }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
@@ -354,10 +367,14 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 offsetFrames = fileFrames;
             }
             const int64_t available = fileFrames - offsetFrames;
+            // A source frame lasts 1/speed timeline frames, so the clip can
+            // occupy at most available/speed timeline frames.
+            const int64_t maxClipFrames = static_cast<int64_t>(
+                std::floor(static_cast<double>(available) / speed));
             int64_t clipFrames = durationMs > 0.0
                 ? static_cast<int64_t>(std::llround(durationMs * kMsToTimelineFrames))
-                : available;
-            clipFrames = std::min(clipFrames, available);
+                : maxClipFrames;
+            clipFrames = std::min(clipFrames, maxClipFrames);
             if (clipFrames <= 0) {
                 continue;
             }
@@ -381,6 +398,8 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             clip.sourceOffsetFrames = offsetFrames;
             clip.fadeInFrames = fadeInFrames;
             clip.fadeOutFrames = fadeOutFrames;
+            clip.gain = static_cast<float>(std::pow(10.0, gainDb / 20.0));
+            clip.speed = speed;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -776,15 +795,18 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
             const int64_t clipFrame = overlapStart - clip.startFrame + clip.sourceOffsetFrames;
             const int64_t clipFrames = clip.endFrame - clip.startFrame;
-            if (clip.fadeInFrames <= 0 && clip.fadeOutFrames <= 0) {
+            const bool plain = clip.fadeInFrames <= 0 && clip.fadeOutFrames <= 0 &&
+                               clip.gain == 1.0f && clip.speed == 1.0;
+            if (plain) {
                 clip.reader->mixInto(clipFrame, outFrames, trackScratch,
                                      static_cast<size_t>(dstOffset), 1.0f, 1.0f);
             } else {
-                // Render the clip into its own scratch so a per-sample linear
-                // fade envelope only scales this clip, then sum into the track.
+                // Render the clip into its own scratch so per-sample fades and
+                // clip gain only scale this clip, then sum into the track.
                 const size_t clipSamples = static_cast<size_t>(outFrames) * 2;
                 std::fill_n(clipScratch, clipSamples, 0.0f);
-                clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f);
+                clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f,
+                                     clip.speed);
                 const int64_t localStart = overlapStart - clip.startFrame;
                 const float invIn = clip.fadeInFrames > 0
                     ? 1.0f / static_cast<float>(clip.fadeInFrames) : 0.0f;
@@ -792,16 +814,17 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     ? 1.0f / static_cast<float>(clip.fadeOutFrames) : 0.0f;
                 for (uint32_t k = 0; k < outFrames; ++k) {
                     const int64_t local = localStart + static_cast<int64_t>(k);
-                    float gain = 1.0f;
+                    float env = 1.0f;
                     if (clip.fadeInFrames > 0 && local < clip.fadeInFrames) {
-                        gain *= static_cast<float>(local) * invIn;
+                        env *= static_cast<float>(local) * invIn;
                     }
                     if (clip.fadeOutFrames > 0) {
                         const int64_t fromEnd = clipFrames - 1 - local;
                         if (fromEnd < clip.fadeOutFrames) {
-                            gain *= static_cast<float>(fromEnd) * invOut;
+                            env *= static_cast<float>(fromEnd) * invOut;
                         }
                     }
+                    const float gain = env * clip.gain;
                     const size_t si = static_cast<size_t>(k) * 2;
                     const size_t di = (dstOffset + static_cast<size_t>(k)) * 2;
                     trackScratch[di] += clipScratch[si] * gain;

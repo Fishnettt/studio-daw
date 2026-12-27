@@ -89,6 +89,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.ceil
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -696,7 +697,8 @@ private fun ClipBlock(
             clip = clip,
             file = file,
             offsetMs = shownOffsetMs,
-            durationMs = shownDurationMs,
+            durationMs = (shownDurationMs * clip.speed.coerceIn(0.5f, 2f)).roundToLong(),
+            gain = 10f.pow(clip.gainDb.coerceIn(-24f, 12f) / 20f),
             color = lerp(color, Color.White, 0.35f),
             modifier = Modifier
                 .fillMaxSize()
@@ -768,6 +770,30 @@ private fun ClipBlock(
                 )
             }
         }
+        if (clip.gainDb != 0f || clip.speed != 1f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 6.dp, bottom = 4.dp)
+                    .background(StudioPanelSunken.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = buildString {
+                        if (clip.gainDb != 0f) {
+                            append(formatClipGainDb(clip.gainDb)).append(" dB")
+                        }
+                        if (clip.gainDb != 0f && clip.speed != 1f) append(" · ")
+                        if (clip.speed != 1f) {
+                            append((clip.speed * 100f).roundToInt()).append("%")
+                        }
+                    },
+                    style = StudioReadoutSmall.copy(fontSize = 7.sp),
+                    color = StudioTextPrimary.copy(alpha = 0.85f),
+                    maxLines = 1,
+                )
+            }
+        }
         if (selected || dragging) {
             Box(
                 modifier = Modifier
@@ -809,6 +835,7 @@ private fun ClipWaveform(
     durationMs: Long,
     color: Color = StudioTextPrimary,
     modifier: Modifier = Modifier,
+    gain: Float = 1f,
 ) {
     val peaks by produceState<FloatArray?>(null, clip.file) {
         value = withContext(Dispatchers.IO) {
@@ -838,7 +865,8 @@ private fun ClipWaveform(
         for (i in 0 until bars) {
             val pos = from + span * (i + 0.5f) / bars
             val idx = (pos * data.size).toInt().coerceIn(0, data.size - 1)
-            val h = data[idx].coerceIn(0f, 1f) * (size.height * 0.46f)
+            val h = (data[idx].coerceIn(0f, 1f) * gain)
+                .coerceIn(0f, 1f) * (size.height * 0.46f)
             val x = (i + 0.5f) * barWidth
             drawLine(
                 color = waveColor,
@@ -851,6 +879,11 @@ private fun ClipWaveform(
 }
 
 @Composable
+private fun formatClipGainDb(db: Float): String {
+    val rounded = (db * 10f).roundToInt() / 10f
+    return if (rounded == 0f) "0.0" else if (rounded > 0f) "+$rounded" else "$rounded"
+}
+
 private fun TrackHeader(
     track: Track,
     index: Int,
