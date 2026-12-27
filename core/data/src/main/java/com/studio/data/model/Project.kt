@@ -47,8 +47,12 @@ data class BeatPattern(
     val swing: Float = 0f,
     /** Beat bus level (0..1.2). */
     val gain: Float = 0.8f,
-    /** Row-major 8 sounds x 32 steps; velocities 0 (off) .. 1 (accent). */
+    /** Pattern A: row-major 8 sounds x 32 steps; velocities 0 (off) .. 1 (accent). */
     val steps: List<Float> = defaultBeatSteps(),
+    /** Pattern B: same layout, used by the chain for variations and fills. */
+    val altSteps: List<Float> = defaultAltSteps(),
+    /** Chain of pattern slots, each 0 (A) or 1 (B); 1..8 slots, loops. */
+    val chain: List<Int> = listOf(0),
     /** Per-drum level 0..1.5 (8 entries, one per sound). */
     val soundLevels: List<Float> = List(BEAT_SOUNDS) { 1f },
     /** Per-drum mute (8 entries, one per sound). */
@@ -75,6 +79,23 @@ fun defaultBeatSteps(): List<Float> = buildSteps { hit ->
     for (step in 0 until 16 step 2) hit(3, step, if (step == 4 || step == 12) 0.5f else 0.62f)
     hit(4, 14, 0.55f)
 }
+
+/** Pattern B starter: a variation with a tom fill and an open hat. */
+fun defaultAltSteps(): List<Float> = buildSteps { hit ->
+    for (step in listOf(0, 6, 8, 14)) hit(0, step, 0.92f)
+    for (step in listOf(4, 12)) hit(1, step, 0.85f)
+    hit(2, 12, 0.5f)
+    for (step in 0 until 16 step 2) {
+        hit(3, step, if (step == 4 || step == 12) 0.5f else 0.62f)
+    }
+    hit(4, 10, 0.55f)
+    hit(5, 13, 0.65f)
+    hit(6, 15, 0.7f)
+}
+
+/** Steps list for pattern 0 (A) or 1 (B). */
+fun BeatPattern.stepsFor(pattern: Int): List<Float> =
+    if (pattern == 1) altSteps else steps
 
 /** A named groove preset; [swing] is the suggested swing for the pattern. */
 data class BeatPreset(
@@ -159,19 +180,42 @@ fun BeatPattern.withSoundMuted(sound: Int, muted: Boolean): BeatPattern {
     )
 }
 
-/** Velocity of one pad (0 = off, >= 0.85 = accent). */
-fun BeatPattern.velocityAt(sound: Int, step: Int): Float =
-    steps.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1) * BEAT_MAX_STEPS +
+/** Velocity of one pad in [pattern] (0 = A, 1 = B); 0 = off, >= 0.85 = accent. */
+fun BeatPattern.velocityAt(sound: Int, step: Int, pattern: Int = 0): Float =
+    stepsFor(pattern).getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1) * BEAT_MAX_STEPS +
         step.coerceIn(0, BEAT_MAX_STEPS - 1)) { 0f }
 
-/** Returns a copy with one step changed (clamped to 0..1). */
-fun BeatPattern.withStep(sound: Int, step: Int, velocity: Float): BeatPattern {
+/** Returns a copy with one step of [pattern] changed (clamped to 0..1). */
+fun BeatPattern.withStep(
+    sound: Int,
+    step: Int,
+    velocity: Float,
+    pattern: Int = 0,
+): BeatPattern {
     if (sound !in 0 until BEAT_SOUNDS || step !in 0 until BEAT_MAX_STEPS) return this
     val index = sound * BEAT_MAX_STEPS + step
-    val list = steps.toMutableList()
+    val list = stepsFor(pattern).toMutableList()
     while (list.size < BEAT_SOUNDS * BEAT_MAX_STEPS) list.add(0f)
     list[index] = velocity.coerceIn(0f, 1f)
-    return copy(steps = list)
+    return if (pattern == 1) copy(altSteps = list) else copy(steps = list)
+}
+
+/** Pattern index (0 = A, 1 = B) for chain [slot]. */
+fun BeatPattern.chainSlot(slot: Int): Int = chain.getOrElse(slot) { 0 }.coerceIn(0, 1)
+
+/** Returns a copy with a new chain (1..8 slots, each clamped to A/B). */
+fun BeatPattern.withChain(slots: List<Int>): BeatPattern {
+    val cleaned = slots.take(8).map { it.coerceIn(0, 1) }
+    return copy(chain = cleaned.ifEmpty { listOf(0) })
+}
+
+/** Returns a copy with one chain slot switched to [pattern] (0 = A, 1 = B). */
+fun BeatPattern.withChainSlot(slot: Int, pattern: Int): BeatPattern {
+    if (slot !in 0 until 8) return this
+    val slots = chain.toMutableList()
+    while (slots.size <= slot) slots.add(slots.lastOrNull() ?: 0)
+    slots[slot] = pattern.coerceIn(0, 1)
+    return withChain(slots)
 }
 
 /** Length of one beat loop in ms at [bpm] for a pattern of [bars] bars. */

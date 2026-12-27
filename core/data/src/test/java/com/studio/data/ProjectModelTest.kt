@@ -88,10 +88,29 @@ class ProjectModelTest {
         assertEquals(2000L, com.studio.data.model.beatPatternMs(120, 1))
         assertEquals(4000L, com.studio.data.model.beatPatternMs(120, 2))
         assertEquals(4000L, com.studio.data.model.beatPatternMs(60, 1))
+        // Pattern B is edited independently; chain helpers clamp and default.
+        assertEquals(8 * 32, beat.altSteps.size)
+        assertTrue(beat.altSteps.any { it > 0f })
+        val withB = beat.withStep(0, 0, 0f, pattern = 1).withStep(1, 2, 0.8f, pattern = 1)
+        assertEquals(0f, withB.velocityAt(0, 0, pattern = 1))
+        assertEquals(0.8f, withB.velocityAt(1, 2, pattern = 1))
+        assertEquals(beat.velocityAt(0, 0), withB.velocityAt(0, 0, pattern = 0))
+        assertEquals(listOf(0), beat.chain)
+        assertEquals(0, beat.chainSlot(0))
+        assertEquals(0, beat.chainSlot(5))
+        val chained = beat.withChain(listOf(0, 1, 0, 1)).withChainSlot(2, 1)
+        assertEquals(listOf(0, 1, 1, 1), chained.chain)
+        assertEquals(1, chained.chainSlot(3))
+        assertEquals(8, beat.withChain(List(12) { it % 2 }).chain.size)
+        assertEquals(listOf(0), beat.withChain(emptyList()).chain)
+        assertEquals(listOf(0, 1), beat.withChain(listOf(0, 9)).chain)
         // Round trip keeps edited velocities and settings.
         val project = Project(
             id = "p", name = "Beat", createdAt = 1, modifiedAt = 2,
-            beat = edited.copy(enabled = true, kit = 2, bars = 2, swing = 0.25f, gain = 0.5f),
+            beat = edited.copy(
+                enabled = true, kit = 2, bars = 2, swing = 0.25f, gain = 0.5f,
+                altSteps = withB.altSteps, chain = chained.chain,
+            ),
         )
         val roundTrip = adapter.fromJson(adapter.toJson(project))!!
         assertEquals(project.beat, roundTrip.beat)

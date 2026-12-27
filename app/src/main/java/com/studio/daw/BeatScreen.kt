@@ -41,9 +41,13 @@ import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.beatPresets
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.defaultAltSteps
+import com.studio.data.model.defaultBeatSteps
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
 import com.studio.data.model.velocityAt
+import com.studio.data.model.withChain
+import com.studio.data.model.withChainSlot
 import com.studio.data.model.withSoundLevel
 import com.studio.data.model.withSoundMuted
 import com.studio.data.model.withStep
@@ -86,6 +90,8 @@ internal fun BeatPanel(
     modifier: Modifier = Modifier,
 ) {
     var selectedSound by rememberSaveable { mutableStateOf(0) }
+    var editPattern by rememberSaveable { mutableStateOf(0) }
+    val patternLetter = if (editPattern == 1) "B" else "A"
     val presets = remember { beatPresets() }
     val bars = if (beat.bars >= 2) 2 else 1
     val patternSteps = beatStepsFor(bars)
@@ -209,15 +215,17 @@ internal fun BeatPanel(
             BarButton(
                 text = "Default",
                 onClick = {
-                    onBeatChange(
-                        beat.copy(steps = com.studio.data.model.defaultBeatSteps()),
-                        "Pattern reset to the starter groove.",
-                    )
+                    val reset = if (editPattern == 1) {
+                        beat.copy(altSteps = defaultAltSteps())
+                    } else {
+                        beat.copy(steps = defaultBeatSteps())
+                    }
+                    onBeatChange(reset, "Pattern " + patternLetter + " reset to its starter groove.")
                 },
                 enabled = !locked,
                 accent = false,
                 height = 30.dp,
-                contentDescription = "Reset pattern to the starter groove",
+                contentDescription = "Reset pattern " + patternLetter + " to its starter groove",
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -238,24 +246,105 @@ internal fun BeatPanel(
                 BarButton(
                     text = preset.name,
                     onClick = {
-                        onBeatChange(
-                            beat.copy(steps = preset.steps, swing = preset.swing),
-                            "Preset: " + preset.name + ".",
-                        )
+                        val next = if (editPattern == 1) {
+                            beat.copy(altSteps = preset.steps, swing = preset.swing)
+                        } else {
+                            beat.copy(steps = preset.steps, swing = preset.swing)
+                        }
+                        onBeatChange(next, "Preset " + preset.name + " loaded into pattern " + patternLetter + ".")
                     },
                     enabled = !locked,
                     accent = false,
                     height = 30.dp,
-                    contentDescription = "Load " + preset.name + " beat preset",
+                    contentDescription = "Load " + preset.name + " into pattern " + patternLetter,
                 )
             }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "EDIT",
+                style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            StudioTabs(
+                labels = listOf("A", "B"),
+                selected = editPattern,
+                onSelect = { editPattern = it },
+                height = 30.dp,
+                modifier = Modifier.width(58.dp),
+            )
+            Text(
+                text = "CHAIN",
+                style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            BarButton(
+                text = "−",
+                onClick = {
+                    val next = beat.chain.dropLast(1)
+                    onBeatChange(
+                        beat.withChain(next),
+                        "Chain: " + chainLabel(beat.withChain(next).chain),
+                    )
+                },
+                enabled = !locked && beat.chain.size > 1,
+                accent = false,
+                height = 28.dp,
+                modifier = Modifier.width(26.dp),
+                contentDescription = "Remove last chain slot",
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                beat.chain.forEachIndexed { slot, pat ->
+                    val letter = if (pat == 1) "B" else "A"
+                    BarButton(
+                        text = letter,
+                        onClick = {
+                            val next = beat.withChainSlot(slot, 1 - pat)
+                            onBeatChange(next, "Chain: " + chainLabel(next.chain))
+                        },
+                        enabled = !locked,
+                        active = true,
+                        accent = false,
+                        height = 28.dp,
+                        modifier = Modifier.width(26.dp),
+                        contentDescription = "Chain slot " + (slot + 1) + ", pattern " + letter +
+                            ". Tap to switch",
+                    )
+                }
+            }
+            BarButton(
+                text = "+",
+                onClick = {
+                    val nextSlot = if ((beat.chain.lastOrNull() ?: 0) == 0) 1 else 0
+                    val next = beat.withChain(beat.chain + nextSlot)
+                    onBeatChange(next, "Chain: " + chainLabel(next.chain))
+                },
+                enabled = !locked && beat.chain.size < 8,
+                accent = false,
+                height = 28.dp,
+                modifier = Modifier.width(26.dp),
+                contentDescription = "Add a chain slot",
+            )
         }
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (locked) {
                 "Stop recording or exporting to edit the beat."
             } else if (beat.enabled) {
-                "Tap a pad to toggle it · hold for accent · tap a drum name to edit its level · beat plays and exports with the song."
+                "Editing pattern " + patternLetter + " · tap pads to toggle · hold for accent · tap a drum name for its level · CHAIN plays the slots in order."
             } else {
                 "Beat is off — pads still preview. Turn it ON to hear it with the song and include it in exports."
             },
@@ -408,7 +497,7 @@ internal fun BeatPanel(
                         for (step in 0 until patternSteps) {
                             if (step > 0 && step % 4 == 0) Spacer(Modifier.width(groupGap))
                             else if (step > 0) Spacer(Modifier.width(cellGap))
-                            val velocity = beat.velocityAt(snd, step)
+                            val velocity = beat.velocityAt(snd, step, editPattern)
                             val base = soundColors[snd]
                             val on = velocity > 0f
                             val accent = velocity >= BEAT_ACCENT_THRESHOLD
@@ -445,7 +534,7 @@ internal fun BeatPanel(
                                             val nextVelocity =
                                                 if (on) 0f else BEAT_NORMAL_VELOCITY
                                             onBeatChange(
-                                                beat.withStep(snd, step, nextVelocity),
+                                                beat.withStep(snd, step, nextVelocity, editPattern),
                                                 null,
                                             )
                                             if (nextVelocity > 0f) {
@@ -456,7 +545,7 @@ internal fun BeatPanel(
                                             val nextVelocity =
                                                 if (accent) BEAT_NORMAL_VELOCITY else BEAT_ACCENT_VELOCITY
                                             onBeatChange(
-                                                beat.withStep(snd, step, nextVelocity),
+                                                beat.withStep(snd, step, nextVelocity, editPattern),
                                                 null,
                                             )
                                             onPreview(snd, nextVelocity)
@@ -464,7 +553,8 @@ internal fun BeatPanel(
                                     )
                                     .semantics {
                                         role = Role.Button
-                                        contentDescription = BEAT_SOUND_LABELS[snd] + " step " +
+                                        contentDescription = "Pattern " + patternLetter + " " +
+                                            BEAT_SOUND_LABELS[snd] + " step " +
                                             (step + 1) + ", " + stateText +
                                             (if (isCurrent) ", playing" else "")
                                     },
@@ -493,6 +583,9 @@ internal fun BeatPanel(
         }
     }
 }
+
+private fun chainLabel(chain: List<Int>): String =
+    chain.take(8).joinToString(" ") { if (it == 1) "B" else "A" }
 
 @Composable
 private fun BeatStepper(

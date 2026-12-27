@@ -226,7 +226,11 @@ struct Timeline {
         double swing = 0.0;
         float gain = 0.8f;
         int64_t stepFrames = 0;
-        float velocity[drums::kSoundCount][32]{};
+        // [pattern 0 = A, 1 = B][sound][step] velocities; 0 = off.
+        float velocity[2][drums::kSoundCount][32]{};
+        // Chain of pattern slots (A=0, B=1), looping; 1..8 entries.
+        int chainLength = 1;
+        int chain[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         // Per-drum mix: user level (0..1.5) and mute, independent of kits.
         float soundGain[drums::kSoundCount] = {1.0f, 1.0f, 1.0f, 1.0f,
                                                1.0f, 1.0f, 1.0f, 1.0f};
@@ -426,7 +430,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
             timeline->clips.push_back(std::move(clip));
         } else if (tokens[0] == "BEAT") {
-            // BEAT, bpm, kit, bars, swing (0..0.5 step), gain, enabled
+            // BEAT, bpm, kit, bars, swing (0..0.5 step), gain, enabled, chainLen
             if (tokens.size() < 7) {
                 continue;
             }
@@ -440,14 +444,22 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             beat.swing = std::clamp(std::strtod(tokens[4].c_str(), nullptr), 0.0, 0.5);
             beat.gain = std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.5f);
             beat.enabled = std::strtol(tokens[6].c_str(), nullptr, 10) != 0;
+            beat.chainLength = 1;
+            for (int i = 0; i < 8; ++i) {
+                beat.chain[i] = 0;
+            }
+            if (tokens.size() >= 8) {
+                beat.chainLength = std::clamp(
+                    static_cast<int>(std::strtol(tokens[7].c_str(), nullptr, 10)), 1, 8);
+            }
             // A 16th note is 15/bpm seconds at 4/4 (60/bpm / 4).
             beat.stepFrames = static_cast<int64_t>(
                 std::llround((15.0 / bpm) * static_cast<double>(kTimelineRate)));
             if (beat.stepFrames < 1) {
                 beat.stepFrames = 1;
             }
-            std::fill(&beat.velocity[0][0], &beat.velocity[0][0] +
-                      drums::kSoundCount * 32, 0.0f);
+            std::fill(&beat.velocity[0][0][0], &beat.velocity[0][0][0] +
+                      2 * drums::kSoundCount * 32, 0.0f);
             for (int snd = 0; snd < drums::kSoundCount; ++snd) {
                 beat.hit[snd].assign(drums::kMaxHitFrames, 0.0f);
                 const int frames = drums::renderHit(beat.kit, snd, beat.hit[snd].data(),
@@ -455,17 +467,33 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 beat.hit[snd].resize(static_cast<size_t>(std::max(0, frames)));
             }
         } else if (tokens[0] == "STEP") {
-            // STEP, sound, step, velocity (0 = off)
-            if (tokens.size() < 4) {
+            // STEP, pattern (0 = A, 1 = B), sound, step, velocity (0 = off)
+            if (tokens.size() < 5) {
                 continue;
             }
-            const int snd = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
-            const int step = static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10));
-            if (snd < 0 || snd >= drums::kSoundCount || step < 0 || step >= 32) {
+            const int pat = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
+            const int snd = static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10));
+            const int step = static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10));
+            if (pat < 0 || pat > 1 || snd < 0 || snd >= drums::kSoundCount ||
+                step < 0 || step >= 32) {
                 continue;
             }
-            timeline->beat.velocity[snd][step] =
-                std::clamp(std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.0f);
+            timeline->beat.velocity[pat][snd][step] =
+                std::clamp(std::strtof(tokens[4].c_str(), nullptr), 0.0f, 1.0f);
+        } else if (tokens[0] == "CHAIN") {
+            // CHAIN, slot (0..7), pattern (0 = A, 1 = B)
+            if (tokens.size() < 3) {
+                continue;
+            }
+            const int slot = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
+            if (slot < 0 || slot >= 8) {
+                continue;
+            }
+            timeline->beat.chain[slot] =
+                std::clamp(static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10)), 0, 1);
+            if (slot + 1 > timeline->beat.chainLength) {
+                timeline->beat.chainLength = slot + 1;
+            }
         } else if (tokens[0] == "DRUM") {
             // DRUM, sound, level (0..1.5), muted (0/1)
             if (tokens.size() < 4) {
@@ -484,8 +512,10 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
     // loop when there are no clips; otherwise the beat loops under the song.
     if (timeline->beat.enabled && timeline->beat.stepFrames > 0 && timeline->beat.steps > 0) {
         const int64_t patternFrames = timeline->beat.stepFrames * timeline->beat.steps;
+        const int64_t cycleFrames =
+            patternFrames * std::clamp(timeline->beat.chainLength, 1, 8);
         const bool empty = timeline->clips.empty();
-        const int64_t minEnd = patternFrames * (empty ? 4 : 1);
+        const int64_t minEnd = std::max(patternFrames * (empty ? 4 : 1), cycleFrames);
         if (timeline->endFrame < minEnd) {
             timeline->endFrame = minEnd;
         }
@@ -979,56 +1009,68 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     {
         const Timeline::Beat& beat = timeline->beat;
         const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
-        if (beat.enabled && patternFrames > 0) {
+        const int chainLen = std::clamp(beat.chainLength, 1, 8);
+        const int64_t cycleFrames = patternFrames * chainLen;
+        if (beat.enabled && patternFrames > 0 && cycleFrames > 0) {
             int maxHit = 0;
             for (int snd = 0; snd < drums::kSoundCount; ++snd) {
                 maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
             }
             if (maxHit > 0) {
-                int64_t firstPattern =
-                    ((blockStartFrame - maxHit) / patternFrames) * patternFrames;
-                if (firstPattern < 0) {
-                    firstPattern = 0;
+                // The chain loops as A/B slots; each slot is one pattern.
+                int64_t firstCycle =
+                    ((blockStartFrame - maxHit) / cycleFrames) * cycleFrames;
+                if (firstCycle < 0) {
+                    firstCycle = 0;
                 }
-                for (int64_t pStart = firstPattern; pStart < blockEndFrame;
-                     pStart += patternFrames) {
-                    for (int snd = 0; snd < drums::kSoundCount; ++snd) {
-                        const std::vector<float>& hit = beat.hit[snd];
-                        if (hit.empty()) {
+                for (int64_t cStart = firstCycle; cStart < blockEndFrame;
+                     cStart += cycleFrames) {
+                    for (int slot = 0; slot < chainLen; ++slot) {
+                        const int64_t pStart =
+                            cStart + static_cast<int64_t>(slot) * patternFrames;
+                        if (pStart >= blockEndFrame ||
+                            pStart + patternFrames + maxHit <= blockStartFrame) {
                             continue;
                         }
-                        if (beat.soundMuted[snd] || beat.soundGain[snd] <= 0.0f) {
-                            continue;
-                        }
-                        const float drumGain = beat.gain * beat.soundGain[snd];
-                        const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
-                        const float gl = drumGain * std::cos(angle) * kCentreGain;
-                        const float gr = drumGain * std::sin(angle) * kCentreGain;
-                        for (int st = 0; st < beat.steps; ++st) {
-                            const float vel = beat.velocity[snd][st];
-                            if (vel <= 0.0f) {
+                        const int pat = std::clamp(beat.chain[slot], 0, 1);
+                        for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                            const std::vector<float>& hit = beat.hit[snd];
+                            if (hit.empty()) {
                                 continue;
                             }
-                            int64_t hitStart =
-                                pStart + static_cast<int64_t>(st) * beat.stepFrames;
-                            if ((st & 1) != 0) {
-                                hitStart += static_cast<int64_t>(
-                                    std::llround(beat.swing * static_cast<double>(beat.stepFrames)));
-                            }
-                            const int64_t hitEnd =
-                                hitStart + static_cast<int64_t>(hit.size());
-                            if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
+                            if (beat.soundMuted[snd] || beat.soundGain[snd] <= 0.0f) {
                                 continue;
                             }
-                            const int64_t from = std::max(hitStart, blockStartFrame);
-                            const int64_t to = std::min(hitEnd, blockEndFrame);
-                            for (int64_t tf = from; tf < to; ++tf) {
-                                const float v =
-                                    hit[static_cast<size_t>(tf - hitStart)] * vel;
-                                const size_t di =
-                                    static_cast<size_t>(tf - blockStartFrame) * 2;
-                                dst[di] += v * gl;
-                                dst[di + 1] += v * gr;
+                            const float drumGain = beat.gain * beat.soundGain[snd];
+                            const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
+                            const float gl = drumGain * std::cos(angle) * kCentreGain;
+                            const float gr = drumGain * std::sin(angle) * kCentreGain;
+                            for (int st = 0; st < beat.steps; ++st) {
+                                const float vel = beat.velocity[pat][snd][st];
+                                if (vel <= 0.0f) {
+                                    continue;
+                                }
+                                int64_t hitStart =
+                                    pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                                if ((st & 1) != 0) {
+                                    hitStart += static_cast<int64_t>(std::llround(
+                                        beat.swing * static_cast<double>(beat.stepFrames)));
+                                }
+                                const int64_t hitEnd =
+                                    hitStart + static_cast<int64_t>(hit.size());
+                                if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
+                                    continue;
+                                }
+                                const int64_t from = std::max(hitStart, blockStartFrame);
+                                const int64_t to = std::min(hitEnd, blockEndFrame);
+                                for (int64_t tf = from; tf < to; ++tf) {
+                                    const float v =
+                                        hit[static_cast<size_t>(tf - hitStart)] * vel;
+                                    const size_t di =
+                                        static_cast<size_t>(tf - blockStartFrame) * 2;
+                                    dst[di] += v * gl;
+                                    dst[di + 1] += v * gr;
+                                }
                             }
                         }
                     }

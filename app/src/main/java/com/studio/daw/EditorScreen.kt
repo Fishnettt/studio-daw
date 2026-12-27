@@ -83,6 +83,7 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.chainSlot
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
 import com.studio.data.model.velocityAt
@@ -2685,10 +2686,16 @@ private fun projectStructureKey(project: Project): String = buildString {
         append(',').append(project.beat.soundLevel(snd))
         append(if (project.beat.soundMutedAt(snd)) 'm' else 'u')
     }
-    for (snd in 0 until BEAT_SOUNDS) {
-        for (step in 0 until beatStepsFor(project.beat.bars)) {
-            append(',').append(project.beat.velocityAt(snd, step))
+    for (pat in 0..1) {
+        for (snd in 0 until BEAT_SOUNDS) {
+            for (step in 0 until beatStepsFor(project.beat.bars)) {
+                append(',').append(project.beat.velocityAt(snd, step, pat))
+            }
         }
+    }
+    append("|chain:")
+    for (slot in 0 until project.beat.chain.size.coerceIn(1, 8)) {
+        append(project.beat.chainSlot(slot))
     }
 }
 
@@ -2737,8 +2744,12 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append("BEAT\t").append(project.bpm.coerceIn(40, 240)).append('\t')
     sb.append(beat.kit.coerceIn(0, 2)).append('\t').append(bars).append('\t')
     sb.append(beat.swing.coerceIn(0f, 0.5f)).append('\t')
+    val chainLen = beat.chain.size.coerceIn(1, 8)
     sb.append(beat.gain.coerceIn(0f, 1.2f)).append('\t')
-    sb.append(if (beat.enabled) '1' else '0').append('\n')
+    sb.append(if (beat.enabled) '1' else '0').append('\t').append(chainLen).append('\n')
+    for (slot in 0 until chainLen) {
+        sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
+    }
     // Always describe the kit/grid, even with the beat off, so the engine can
     // audition pads instantly; enabled=0 keeps it silent in the mix.
     for (snd in 0 until BEAT_SOUNDS) {
@@ -2746,12 +2757,14 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
         sb.append(beat.soundLevel(snd)).append('\t')
         sb.append(if (beat.soundMutedAt(snd)) '1' else '0').append('\n')
     }
-    for (snd in 0 until BEAT_SOUNDS) {
-        for (step in 0 until beatStepsFor(bars)) {
-            val velocity = beat.velocityAt(snd, step)
-            if (velocity > 0f) {
-                sb.append("STEP\t").append(snd).append('\t').append(step).append('\t')
-                sb.append(velocity).append('\n')
+    for (pat in 0..1) {
+        for (snd in 0 until BEAT_SOUNDS) {
+            for (step in 0 until beatStepsFor(bars)) {
+                val velocity = beat.velocityAt(snd, step, pat)
+                if (velocity > 0f) {
+                    sb.append("STEP\t").append(pat).append('\t').append(snd).append('\t')
+                    sb.append(step).append('\t').append(velocity).append('\n')
+                }
             }
         }
     }
@@ -2768,7 +2781,8 @@ private fun projectTransportMs(project: Project): Long {
     val clipsMs = project.totalDurationMs()
     if (!project.beat.enabled) return clipsMs
     val patternMs = beatPatternMs(project.bpm, project.beat.bars)
-    return maxOf(clipsMs, if (clipsMs > 0L) patternMs else patternMs * 4L)
+    val cycleMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
+    return maxOf(clipsMs, maxOf(if (clipsMs > 0L) patternMs else patternMs * 4L, cycleMs))
 }
 
 private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
