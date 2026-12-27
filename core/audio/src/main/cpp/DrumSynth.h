@@ -80,7 +80,7 @@ struct OnePole {
 
 inline float softClip(float x, float drive) {
     const float d = std::max(1.0f, drive);
-    return std::tanh(x * d) / std::tanh(d);
+    return std::clamp(std::tanh(x * d) / std::tanh(d), -1.0f, 1.0f);
 }
 
 } // namespace detail
@@ -238,11 +238,13 @@ inline int renderHit(int kit, int sound, float* out, int maxFrames) {
     }
     }
 
-    // Short fade-out on the last samples so a hit never ends on a click.
-    const int fade = std::min(frames, 128);
+    // Smooth half-cosine release over the second half of the hit so it
+    // always lands on true silence (no clicks, no abrupt cut-off).
+    const int fade = frames / 2;
     for (int i = 0; i < fade; ++i) {
         const int idx = frames - fade + i;
-        out[idx] *= static_cast<float>(i) / static_cast<float>(fade);
+        const float u = static_cast<float>(i) / static_cast<float>(fade);
+        out[idx] *= 0.5f * (1.0f + std::cos(static_cast<float>(kPi) * u));
     }
     return frames;
 }
