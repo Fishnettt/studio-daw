@@ -1350,9 +1350,11 @@ void AudioEngine::renderLoop() {
                 const uint32_t n = std::min(kBlockFrames, remaining);
                 const float gain = previewVel * tl->beat.soundGain[previewSound] *
                                    std::max(0.5f, tl->beat.gain);
-                const float angle = (drums::soundPan(previewSound) + 1.0f) * kQuarterPi;
-                const float gl = gain * std::cos(angle) * kCentreGain;
-                const float gr = gain * std::sin(angle) * kCentreGain;
+                constexpr float kPreviewQuarterPi = 0.78539816f;
+                constexpr float kPreviewCentreGain = 1.41421356f;
+                const float angle = (drums::soundPan(previewSound) + 1.0f) * kPreviewQuarterPi;
+                const float gl = gain * std::cos(angle) * kPreviewCentreGain;
+                const float gr = gain * std::sin(angle) * kPreviewCentreGain;
                 std::fill_n(block.data(), static_cast<size_t>(n) * 2, 0.0f);
                 for (uint32_t k = 0; k < n; ++k) {
                     const float v = hit[static_cast<size_t>(previewPos) + k];
