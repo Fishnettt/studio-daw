@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.studio.data.ProjectVersion
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
@@ -57,6 +58,7 @@ import com.studio.design.Accent
 import com.studio.design.StudioBorder
 import com.studio.design.StudioSurface
 import com.studio.design.StudioPanel
+import com.studio.design.StudioPanelRaised
 import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioSurfaceElevated
