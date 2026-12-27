@@ -57,6 +57,38 @@ class ProjectModelTest {
         assertNull(project.tracks[0].frozenFile)
         assertEquals(0L, clip.safeFadeInMs())
         assertEquals(0L, clip.safeFadeOutMs())
+        assertFalse(project.beat.enabled)
+        assertEquals(0, project.beat.kit)
+        assertEquals(1, project.beat.bars)
+        assertEquals(0f, project.beat.swing)
+        assertEquals(0.8f, project.beat.gain)
+        assertEquals(8 * 32, project.beat.steps.size)
+        assertEquals(0.92f, project.beat.velocityAt(0, 0))
+        assertEquals(0f, project.beat.velocityAt(7, 31))
+    }
+
+    @Test
+    fun beatPatternEditsAndTiming() {
+        val beat = Project(
+            id = "p", name = "Beat", createdAt = 1, modifiedAt = 2,
+        ).beat
+        val edited = beat.withStep(2, 7, 0.85f).withStep(2, 7, 0.4f)
+        assertEquals(0.4f, edited.velocityAt(2, 7))
+        assertEquals(0f, beat.velocityAt(2, 7))
+        // Out-of-range edits are ignored, values are clamped.
+        assertEquals(edited, edited.withStep(9, 0, 1f))
+        assertEquals(1f, edited.withStep(1, 2, 5f).velocityAt(1, 2))
+        // 16 steps at 120 BPM = 2 s; 32 steps = 4 s.
+        assertEquals(2000L, com.studio.data.model.beatPatternMs(120, 1))
+        assertEquals(4000L, com.studio.data.model.beatPatternMs(120, 2))
+        assertEquals(4000L, com.studio.data.model.beatPatternMs(60, 1))
+        // Round trip keeps edited velocities and settings.
+        val project = Project(
+            id = "p", name = "Beat", createdAt = 1, modifiedAt = 2,
+            beat = edited.copy(enabled = true, kit = 2, bars = 2, swing = 0.25f, gain = 0.5f),
+        )
+        val roundTrip = adapter.fromJson(adapter.toJson(project))!!
+        assertEquals(project.beat, roundTrip.beat)
     }
 
     @Test

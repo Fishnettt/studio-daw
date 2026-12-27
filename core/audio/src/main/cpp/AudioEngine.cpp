@@ -13,6 +13,9 @@
 
 #include "WavReader.h"
 #include "MixFx.h"
+#include "DrumSynth.h"
+
+namespace drums = studio::drums;
 
 namespace {
 constexpr char kTag[] = "StudioAudio";
@@ -215,6 +218,19 @@ struct Timeline {
         double speed = 1.0;
         std::unique_ptr<WavReader> reader;
     };
+    // Beat sequencer (step grid rendered natively on the master bus).
+    struct Beat {
+        bool enabled = false;
+        int kit = 0;
+        int steps = 16;
+        double swing = 0.0;
+        float gain = 0.8f;
+        int64_t stepFrames = 0;
+        float velocity[drums::kSoundCount][32]{};
+        // Cached mono hits for the active kit, rendered on the control thread.
+        std::vector<float> hit[drums::kSoundCount];
+    };
+    Beat beat;
     TrackMix tracks[kMaxTracks];
     // Optional per-track frozen mixdowns (FREEZE line): played instead of the
     // track's clips and live chain (EQ, compressor, fader, sends).
@@ -405,6 +421,57 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 timeline->endFrame = clip.endFrame;
             }
             timeline->clips.push_back(std::move(clip));
+        } else if (tokens[0] == "BEAT") {
+            // BEAT, bpm, kit, bars, swing (0..0.5 step), gain, enabled
+            if (tokens.size() < 7) {
+                continue;
+            }
+            Timeline::Beat& beat = timeline->beat;
+            const double bpm = std::clamp(std::strtod(tokens[1].c_str(), nullptr), 40.0, 240.0);
+            beat.kit = std::clamp(static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10)),
+                                  0, drums::kKitCount - 1);
+            const int bars = std::clamp(static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10)),
+                                        1, 2);
+            beat.steps = bars * 16;
+            beat.swing = std::clamp(std::strtod(tokens[4].c_str(), nullptr), 0.0, 0.5);
+            beat.gain = std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.5f);
+            beat.enabled = std::strtol(tokens[6].c_str(), nullptr, 10) != 0;
+            // A 16th note is 15/bpm seconds at 4/4 (60/bpm / 4).
+            beat.stepFrames = static_cast<int64_t>(
+                std::llround((15.0 / bpm) * static_cast<double>(kTimelineRate)));
+            if (beat.stepFrames < 1) {
+                beat.stepFrames = 1;
+            }
+            std::fill(&beat.velocity[0][0], &beat.velocity[0][0] +
+                      drums::kSoundCount * 32, 0.0f);
+            for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                beat.hit[snd].assign(drums::kMaxHitFrames, 0.0f);
+                const int frames = drums::renderHit(beat.kit, snd, beat.hit[snd].data(),
+                                                    drums::kMaxHitFrames);
+                beat.hit[snd].resize(static_cast<size_t>(std::max(0, frames)));
+            }
+        } else if (tokens[0] == "STEP") {
+            // STEP, sound, step, velocity (0 = off)
+            if (tokens.size() < 4) {
+                continue;
+            }
+            const int snd = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
+            const int step = static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10));
+            if (snd < 0 || snd >= drums::kSoundCount || step < 0 || step >= 32) {
+                continue;
+            }
+            timeline->beat.velocity[snd][step] =
+                std::clamp(std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.0f);
+        }
+    }
+    // A beat-only project still needs a timeline: export four bars of the
+    // loop when there are no clips; otherwise the beat loops under the song.
+    if (timeline->beat.enabled && timeline->beat.stepFrames > 0 && timeline->beat.steps > 0) {
+        const int64_t patternFrames = timeline->beat.stepFrames * timeline->beat.steps;
+        const bool empty = timeline->clips.empty();
+        const int64_t minEnd = patternFrames * (empty ? 4 : 1);
+        if (timeline->endFrame < minEnd) {
+            timeline->endFrame = minEnd;
         }
     }
     return timeline;
@@ -880,6 +947,65 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     if (fx) {
         fx->reverb.process(reverbIn, dst, frames);
         fx->delay.process(delayIn, dst, frames);
+    }
+    // Beat sequencer: synthesized hits land on the master bus, pre-fader of
+    // nothing and pre-master, so master volume, limiter, meters and export all
+    // treat the beat like any other sound source.
+    {
+        const Timeline::Beat& beat = timeline->beat;
+        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
+        if (beat.enabled && patternFrames > 0) {
+            int maxHit = 0;
+            for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
+            }
+            if (maxHit > 0) {
+                int64_t firstPattern =
+                    ((blockStartFrame - maxHit) / patternFrames) * patternFrames;
+                if (firstPattern < 0) {
+                    firstPattern = 0;
+                }
+                for (int64_t pStart = firstPattern; pStart < blockEndFrame;
+                     pStart += patternFrames) {
+                    for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                        const std::vector<float>& hit = beat.hit[snd];
+                        if (hit.empty()) {
+                            continue;
+                        }
+                        const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
+                        const float gl = beat.gain * std::cos(angle) * kCentreGain;
+                        const float gr = beat.gain * std::sin(angle) * kCentreGain;
+                        for (int st = 0; st < beat.steps; ++st) {
+                            const float vel = beat.velocity[snd][st];
+                            if (vel <= 0.0f) {
+                                continue;
+                            }
+                            int64_t hitStart =
+                                pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                            if ((st & 1) != 0) {
+                                hitStart += static_cast<int64_t>(
+                                    std::llround(beat.swing * static_cast<double>(beat.stepFrames)));
+                            }
+                            const int64_t hitEnd =
+                                hitStart + static_cast<int64_t>(hit.size());
+                            if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
+                                continue;
+                            }
+                            const int64_t from = std::max(hitStart, blockStartFrame);
+                            const int64_t to = std::min(hitEnd, blockEndFrame);
+                            for (int64_t tf = from; tf < to; ++tf) {
+                                const float v =
+                                    hit[static_cast<size_t>(tf - hitStart)] * vel;
+                                const size_t di =
+                                    static_cast<size_t>(tf - blockStartFrame) * 2;
+                                dst[di] += v * gl;
+                                dst[di + 1] += v * gr;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     const float master = timeline->masterGain;
     for (size_t i = 0; i < samples; ++i) {

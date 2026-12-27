@@ -77,8 +77,13 @@ import com.studio.data.ProjectVersion
 import com.studio.data.WavFiles
 import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
+import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.BeatPattern
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.beatPatternMs
+import com.studio.data.model.beatStepsFor
+import com.studio.data.model.velocityAt
 import com.studio.data.model.maxFadeMs
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
@@ -171,7 +176,7 @@ fun EditorScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var newTrackOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    // Studio section: 0 = Record (arrangement), 1 = Mix. Simple mode is default.
+    // Studio section: 0 = Beat, 1 = Record (arrangement), 2 = Mix. Simple mode is default.
     var section by rememberSaveable(projectId) { mutableStateOf(0) }
     var proMode by rememberSaveable { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
@@ -342,6 +347,17 @@ fun EditorScreen(
         val current = project ?: return
         if (current.metronomeEnabled == enabled) return
         commit(current.copy(metronomeEnabled = enabled))
+    }
+
+    fun setBeat(newBeat: BeatPattern, message: String? = null) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the beat."
+            return
+        }
+        if (newBeat == current.beat) return
+        commit(current.copy(beat = newBeat))
+        if (message != null) status = message
     }
 
     fun setCountInBars(bars: Int) {
@@ -988,7 +1004,7 @@ fun EditorScreen(
 
     val recordingState = rememberUpdatedState(recording)
     val activeClipState = rememberUpdatedState(activeClipId != null)
-    val durationState = rememberUpdatedState(project?.totalDurationMs() ?: 0L)
+    val durationState = rememberUpdatedState(project?.let { projectTransportMs(it) } ?: 0L)
     val playingState = rememberUpdatedState(playing)
     val countingInState = rememberUpdatedState(countingIn)
     val punchTrackState = rememberUpdatedState(punchTrackId)
@@ -1005,6 +1021,7 @@ fun EditorScreen(
 
     fun toggleRecord() {
         if (exporting) return
+        if (!recording) section = 1
         if (recording) {
             finishRecording()
         } else if (ContextCompat.checkSelfPermission(
@@ -1021,7 +1038,7 @@ fun EditorScreen(
     fun togglePlay() {
         if (exporting || recording) return
         val current = project ?: return
-        val duration = current.totalDurationMs()
+        val duration = projectTransportMs(current)
         if (playing) {
             AudioEngine.pause()
             AudioEngine.setLoop(loopEnabled, duration)
@@ -1030,7 +1047,7 @@ fun EditorScreen(
             return
         }
         if (duration <= 0L && !current.metronomeEnabled) {
-            status = "Record or import a clip first, or turn on the Click to practise with the metronome."
+            status = "Record or import a clip first, turn on the Beat, or turn on Click to practise with the metronome."
             return
         }
         var start = playheadMs.coerceAtLeast(0L)
@@ -1051,12 +1068,12 @@ fun EditorScreen(
             status = "Stop recording before exporting."
             return
         }
-        if (current.totalDurationMs() <= 0L) {
-            status = "Add a clip before exporting."
+        if (projectTransportMs(current) <= 0L) {
+            status = "Add a clip or turn on the Beat before exporting."
             return
         }
-        if (kind == ExportKind.Stems && current.tracks.none { it.clips.isNotEmpty() }) {
-            status = "Add a clip before exporting stems."
+        if (kind == ExportKind.Stems && current.tracks.none { it.clips.isNotEmpty() } && !current.beat.enabled) {
+            status = "Add a clip or turn on the Beat before exporting stems."
             return
         }
         if (playing) {
@@ -1157,7 +1174,7 @@ fun EditorScreen(
             )
         }
         AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
-        AudioEngine.setLoop(loopEnabled, target.totalDurationMs())
+        AudioEngine.setLoop(loopEnabled, projectTransportMs(target))
     }
 
     fun restoreProjectVersion(version: ProjectVersion) {
@@ -1347,6 +1364,7 @@ fun EditorScreen(
     val metronomeNow = current.metronomeEnabled
     val limiterNow = current.limiterEnabled
     val loopEndMs = current.totalDurationMs()
+    val transportMs = projectTransportMs(current)
 
     LaunchedEffect(engineReady) {
         if (engineReady) AudioEngine.seek(playheadMs)
@@ -1373,8 +1391,8 @@ fun EditorScreen(
         if (engineReady) AudioEngine.setLimiterEnabled(limiterNow)
     }
 
-    LaunchedEffect(loopEnabled, loopEndMs, engineReady, recording) {
-        if (engineReady && !recording) AudioEngine.setLoop(loopEnabled, loopEndMs)
+    LaunchedEffect(loopEnabled, transportMs, engineReady, recording) {
+        if (engineReady && !recording) AudioEngine.setLoop(loopEnabled, transportMs)
     }
 
     LaunchedEffect(current.id, recording, engineReady) {
@@ -1641,7 +1659,7 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StudioTabs(
-                        labels = listOf("Record", "Mix"),
+                        labels = listOf("Beat", "Record", "Mix"),
                         selected = section,
                         onSelect = { index ->
                             if (!recording && !exporting) section = index
@@ -1665,7 +1683,7 @@ fun EditorScreen(
                 }
 
                 // --- Pro tool sections (Record view only) ---
-                if (proMode && section == 0) {
+                if (proMode && section == 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1856,7 +1874,7 @@ fun EditorScreen(
                     }
                 }
 
-                if (section == 1) {
+                if (section == 2) {
                     MixerPanel(
                         tracks = current.tracks,
                         masterVolume = current.masterVolume,
@@ -1882,7 +1900,7 @@ fun EditorScreen(
                             .weight(1f)
                             .fillMaxWidth(),
                     )
-                } else {
+                } else if (section == 1) {
                     // --- Arrangement timeline ---
                     Box(
                         modifier = Modifier
@@ -2192,6 +2210,18 @@ fun EditorScreen(
                             }
                         }
                     }
+                } else {
+                    BeatPanel(
+                        beat = current.beat,
+                        bpm = bpmNow,
+                        playing = playing,
+                        playheadMs = playheadMs,
+                        locked = recording || exporting,
+                        onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
                 }
 
                 // --- Bottom transport dock ---
@@ -2206,7 +2236,7 @@ fun EditorScreen(
                     onPlayPause = { togglePlay() },
                     onRecord = {
                         if (!exporting) {
-                            if (!recording) section = 0
+                            if (!recording) section = 1
                             toggleRecord()
                         }
                     },
@@ -2300,7 +2330,8 @@ fun EditorScreen(
 
             if (exportOptionsOpen) {
                 ExportOptionsDialog(
-                    trackCount = current.tracks.count { it.clips.isNotEmpty() },
+                    trackCount = current.tracks.count { it.clips.isNotEmpty() } +
+                        if (current.beat.enabled) 1 else 0,
                     onWav16 = { exportOptionsOpen = false; startExport(ExportKind.Wav16) },
                     onWav24 = { exportOptionsOpen = false; startExport(ExportKind.Wav24) },
                     onM4a = { exportOptionsOpen = false; startExport(ExportKind.M4a) },
@@ -2641,6 +2672,15 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(clip.gainDb).append(',').append(clip.speed)
         }
     }
+    append("|beat:").append(if (project.beat.enabled) '1' else '0')
+        .append(',').append(project.bpm).append(',').append(project.beat.kit)
+        .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
+        .append(',').append(project.beat.gain)
+    for (snd in 0 until BEAT_SOUNDS) {
+        for (step in 0 until beatStepsFor(project.beat.bars)) {
+            append(',').append(project.beat.velocityAt(snd, step))
+        }
+    }
 }
 
 private enum class ExportKind { Wav16, Wav24, M4a, Stems }
@@ -2681,10 +2721,45 @@ private fun appendTrackClips(
     }
 }
 
+/** BEAT + STEP lines for the native step sequencer, when the beat is on. */
+private fun appendBeatLines(sb: StringBuilder, project: Project) {
+    val beat = project.beat
+    if (!beat.enabled) return
+    val bars = if (beat.bars >= 2) 2 else 1
+    sb.append("BEAT\t").append(project.bpm.coerceIn(40, 240)).append('\t')
+    sb.append(beat.kit.coerceIn(0, 2)).append('\t').append(bars).append('\t')
+    sb.append(beat.swing.coerceIn(0f, 0.5f)).append('\t')
+    sb.append(beat.gain.coerceIn(0f, 1.2f)).append("\t1\n")
+    for (snd in 0 until BEAT_SOUNDS) {
+        for (step in 0 until beatStepsFor(bars)) {
+            val velocity = beat.velocityAt(snd, step)
+            if (velocity > 0f) {
+                sb.append("STEP\t").append(snd).append('\t').append(step).append('\t')
+                sb.append(velocity).append('\n')
+            }
+        }
+    }
+}
+
+/** Beat-only descriptor for the beat stem: no tracks, no limiter. */
+private fun buildBeatStemDescriptor(project: Project): String = buildString {
+    appendBeatLines(this, project)
+    append("MASTER\t1.0\t0\n")
+}
+
+/** Duration of the transported project: clips plus a beat-only loop pad. */
+private fun projectTransportMs(project: Project): Long {
+    val clipsMs = project.totalDurationMs()
+    if (!project.beat.enabled) return clipsMs
+    val patternMs = beatPatternMs(project.bpm, project.beat.bars)
+    return maxOf(clipsMs, if (clipsMs > 0L) patternMs else patternMs * 4L)
+}
+
 private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
     project.tracks.forEach { track -> appendTrackLine(this, track) }
     append("MASTER\t").append(project.masterVolume).append('\t')
     append(if (project.limiterEnabled) '1' else '0').append('\n')
+    appendBeatLines(this, project)
     project.tracks.forEachIndexed { index, track ->
         appendTrackClips(this, project, store, index, track)
     }
@@ -2813,9 +2888,29 @@ private fun exportStems(
         maxDurationMs = maxOf(maxDurationMs, durationMs)
         exported++
     }
+    if (project.beat.enabled) {
+        val file = File(
+            folder,
+            (project.tracks.size + 1).toString().padStart(2, '0') + "_beat.wav",
+        )
+        val minMs = project.totalDurationMs().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val durationMs = AudioEngine.exportWavMinDuration(
+            buildBeatStemDescriptor(project),
+            file.absolutePath,
+            24,
+            minMs,
+        )
+        if (durationMs <= 0L) {
+            file.delete()
+            folder.deleteRecursively()
+            return null to "Stem export failed for the Beat."
+        }
+        maxDurationMs = maxOf(maxDurationMs, durationMs)
+        exported++
+    }
     if (exported == 0) {
         folder.deleteRecursively()
-        return null to "Add a clip before exporting stems."
+        return null to "Add a clip or turn on the Beat before exporting stems."
     }
     val zip = File(dir, safeName + "_stems_" + stamp + ".zip")
     try {

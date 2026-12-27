@@ -8,6 +8,9 @@ import com.squareup.moshi.JsonClass
 // Per-track volume/pan/mute/solo and clip startMs are persisted from P1/P2 so
 // the on-disk schema does not have to change between phases.
 const val MAX_TRACKS = 16
+const val BEAT_SOUNDS = 8
+const val BEAT_MAX_STEPS = 32
+const val BEAT_KITS = 3
 
 @JsonClass(generateAdapter = false)
 data class Project(
@@ -28,7 +31,60 @@ data class Project(
     /** Manual record calibration added to the measured latency, in ms (-100..100). */
     val recordOffsetMs: Int = 0,
     val tracks: List<Track> = emptyList(),
+    /** Built-in step sequencer pattern (synthesized drums, no samples shipped). */
+    val beat: BeatPattern = BeatPattern(),
 )
+
+@JsonClass(generateAdapter = false)
+data class BeatPattern(
+    /** When on, the beat plays with the song and is included in exports. */
+    val enabled: Boolean = false,
+    /** 0 = SUB, 1 = PUNCH, 2 = ROOM. */
+    val kit: Int = 0,
+    /** Pattern length in bars of 4/4: 1 (16 steps) or 2 (32 steps). */
+    val bars: Int = 1,
+    /** Swing amount as a fraction of a 16th step (0..0.5). */
+    val swing: Float = 0f,
+    /** Beat bus level (0..1.2). */
+    val gain: Float = 0.8f,
+    /** Row-major 8 sounds x 32 steps; velocities 0 (off) .. 1 (accent). */
+    val steps: List<Float> = defaultBeatSteps(),
+)
+
+/** Steps in a pattern of [bars] bars (16 steps per bar). */
+fun beatStepsFor(bars: Int): Int = if (bars >= 2) 32 else 16
+
+/** A playable starter groove: kick, snare, closed hats and a light open hat. */
+fun defaultBeatSteps(): List<Float> {
+    val s = FloatArray(BEAT_SOUNDS * BEAT_MAX_STEPS)
+    fun hit(sound: Int, step: Int, velocity: Float) {
+        s[sound * BEAT_MAX_STEPS + step] = velocity
+    }
+    for (step in listOf(0, 8, 10)) hit(0, step, 0.92f)
+    for (step in listOf(4, 12)) hit(1, step, 0.85f)
+    for (step in 0 until 16 step 2) hit(3, step, if (step == 4 || step == 12) 0.5f else 0.62f)
+    hit(4, 14, 0.55f)
+    return s.toList()
+}
+
+/** Velocity of one pad (0 = off, >= 0.85 = accent). */
+fun BeatPattern.velocityAt(sound: Int, step: Int): Float =
+    steps.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1) * BEAT_MAX_STEPS +
+        step.coerceIn(0, BEAT_MAX_STEPS - 1)) { 0f }
+
+/** Returns a copy with one step changed (clamped to 0..1). */
+fun BeatPattern.withStep(sound: Int, step: Int, velocity: Float): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS || step !in 0 until BEAT_MAX_STEPS) return this
+    val index = sound * BEAT_MAX_STEPS + step
+    val list = steps.toMutableList()
+    while (list.size < BEAT_SOUNDS * BEAT_MAX_STEPS) list.add(0f)
+    list[index] = velocity.coerceIn(0f, 1f)
+    return copy(steps = list)
+}
+
+/** Length of one beat loop in ms at [bpm] for a pattern of [bars] bars. */
+fun beatPatternMs(bpm: Int, bars: Int): Long =
+    beatStepsFor(bars) * 15_000L / bpm.coerceIn(40, 240)
 
 @JsonClass(generateAdapter = false)
 data class Track(

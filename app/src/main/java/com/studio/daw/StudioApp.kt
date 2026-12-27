@@ -96,6 +96,13 @@ fun StudioApp() {
                     if (clickOn != null) {
                         project = store.saveProject(project.copy(metronomeEnabled = clickOn))
                     }
+                    if (template == null && clickOn == null) {
+                        // Blank project: start with the built-in beat switched on so
+                        // the first Play press makes sound.
+                        project = store.saveProject(
+                            project.copy(beat = project.beat.copy(enabled = true)),
+                        )
+                    }
                     if (template != null) {
                         project = store.saveProject(
                             project.copy(

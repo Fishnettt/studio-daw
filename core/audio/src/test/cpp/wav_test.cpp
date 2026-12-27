@@ -1,5 +1,6 @@
 // Host-side regression tests for the WAV reader/writer used by the native
 // engine. Built and run on Linux CI (no Android or Oboe dependency).
+#include "DrumSynth.h"
 #include "MixFx.h"
 #include "WavReader.h"
 #include "WavWriter.h"
@@ -21,6 +22,38 @@ static int failures = 0;
     } while (0)
 
 int main() {
+    {
+        // Drum synth: every kit/sound renders a bounded, click-free,
+        // deterministic hit with a real signal in it.
+        std::vector<float> hit(studio::drums::kMaxHitFrames, 0.0f);
+        std::vector<float> again(studio::drums::kMaxHitFrames, 0.0f);
+        for (int kit = 0; kit < studio::drums::kKitCount; ++kit) {
+            for (int snd = 0; snd < studio::drums::kSoundCount; ++snd) {
+                const int n = studio::drums::renderHit(kit, snd, hit.data(),
+                                                       studio::drums::kMaxHitFrames);
+                CHECK(n > 100 && n <= studio::drums::kMaxHitFrames);
+                float peak = 0.0f;
+                float tail = 0.0f;
+                for (int i = 0; i < n; ++i) {
+                    CHECK(std::isfinite(hit[i]));
+                    peak = std::max(peak, std::fabs(hit[i]));
+                }
+                for (int i = std::max(0, n - 64); i < n; ++i) {
+                    tail = std::max(tail, std::fabs(hit[i]));
+                }
+                CHECK(peak > 0.05f && peak <= 1.0001f);
+                CHECK(tail < 0.02f);
+                const int n2 = studio::drums::renderHit(kit, snd, again.data(),
+                                                        studio::drums::kMaxHitFrames);
+                CHECK(n2 == n);
+                float diff = 0.0f;
+                for (int i = 0; i < n; ++i) {
+                    diff = std::max(diff, std::fabs(hit[i] - again[i]));
+                }
+                CHECK(diff < 1e-6f);
+            }
+        }
+    }
     const std::string stereoPath = "/tmp/studio_wav_test_stereo.wav";
     {
         WavWriter writer;
