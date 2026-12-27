@@ -2,6 +2,7 @@ package com.studio.data
 
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.studio.data.model.BeatPattern
 import com.studio.data.model.Clip
 import com.studio.data.model.Project
 import com.studio.data.model.Track
