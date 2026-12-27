@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,9 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,7 +73,19 @@ private val BEAT_KIT_LABELS = listOf("SUB", "PUNCH", "ROOM")
 private val BEAT_KIT_NAMES = listOf("Deep sub kit", "Punch kit", "Room kit")
 private const val BEAT_NORMAL_VELOCITY = 0.7f
 private const val BEAT_ACCENT_VELOCITY = 1f
+private const val BEAT_GHOST_VELOCITY = 0.35f
 private const val BEAT_ACCENT_THRESHOLD = 0.85f
+private const val BEAT_GHOST_THRESHOLD = 0.5f
+
+/** Stroke state for drag-painting on the pad grid (one per gesture). */
+private class PaintDrag(
+    val originSnd: Int,
+    val originStep: Int,
+    var snd: Int,
+    var step: Int,
+    var accX: Float = 0f,
+    var accY: Float = 0f,
+)
 
 /**
  * Beat tab: native 8-sound step sequencer with three synthesized kits. The
@@ -91,6 +106,8 @@ internal fun BeatPanel(
 ) {
     var selectedSound by rememberSaveable { mutableStateOf(0) }
     var editPattern by rememberSaveable { mutableStateOf(0) }
+    var paintMode by rememberSaveable { mutableStateOf(false) }
+    val dragBeatState = remember { mutableStateOf<BeatPattern?>(null) }
     val patternLetter = if (editPattern == 1) "B" else "A"
     val presets = remember { beatPresets() }
     val bars = if (beat.bars >= 2) 2 else 1
@@ -109,6 +126,9 @@ internal fun BeatPanel(
     val headerHeight = 16.dp
     val gridScroll = rememberScrollState()
     val soundColors = remember { List(BEAT_SOUNDS) { TrackColors[it % TrackColors.size] } }
+    val density = LocalDensity.current
+    val stepPx = with(density) { (cellWidth + cellGap).toPx() }
+    val rowPx = with(density) { (rowHeight + rowGap).toPx() }
 
     Column(
         modifier = modifier
@@ -343,8 +363,10 @@ internal fun BeatPanel(
         Text(
             text = if (locked) {
                 "Stop recording or exporting to edit the beat."
+            } else if (paintMode) {
+                "PAINT on — drag across pads to draw steps. Tap PAINT again for normal editing."
             } else if (beat.enabled) {
-                "Editing pattern " + patternLetter + " · tap pads to toggle · hold for accent · tap a drum name for its level · CHAIN plays the slots in order."
+                "Editing pattern " + patternLetter + " · tap toggles · hold cycles accent / ghost / normal · PAINT lets you drag to draw."
             } else {
                 "Beat is off — pads still preview. Turn it ON to hear it with the song and include it in exports."
             },
@@ -399,6 +421,23 @@ internal fun BeatPanel(
                 contentLabel = BEAT_SOUND_LABELS[selectedSound] + " level",
             )
             Spacer(Modifier.weight(1f))
+            BarButton(
+                text = "PAINT",
+                onClick = {
+                    paintMode = !paintMode
+                    dragBeatState.value = null
+                },
+                enabled = !locked,
+                active = paintMode,
+                accent = true,
+                height = 30.dp,
+                modifier = Modifier.width(52.dp),
+                contentDescription = if (paintMode) {
+                    "Paint mode on. Tap to turn off"
+                } else {
+                    "Paint mode off. Tap to draw steps by dragging"
+                },
+            )
             BarButton(
                 text = if (beat.soundMutedAt(selectedSound)) "MUTED" else "MUTE",
                 onClick = {
@@ -497,25 +536,30 @@ internal fun BeatPanel(
                         for (step in 0 until patternSteps) {
                             if (step > 0 && step % 4 == 0) Spacer(Modifier.width(groupGap))
                             else if (step > 0) Spacer(Modifier.width(cellGap))
-                            val velocity = beat.velocityAt(snd, step, editPattern)
+                            val shownBeat = dragBeatState.value ?: beat
+                            val velocity = shownBeat.velocityAt(snd, step, editPattern)
                             val base = soundColors[snd]
                             val on = velocity > 0f
                             val accent = velocity >= BEAT_ACCENT_THRESHOLD
+                            val ghost = on && !accent && velocity < BEAT_GHOST_THRESHOLD
                             val isCurrent = step == currentStep
                             val bg = when {
                                 accent -> base
-                                on -> base.copy(alpha = 0.6f)
+                                on && !ghost -> base.copy(alpha = 0.6f)
+                                ghost -> base.copy(alpha = 0.26f)
                                 step == currentStep && playing -> StudioPanel
                                 else -> StudioPanelSunken
                             }
                             val borderColor = when {
                                 isCurrent -> StudioTextPrimary
                                 accent -> StudioTextPrimary.copy(alpha = 0.75f)
-                                on -> base.copy(alpha = 0.9f)
+                                on && !ghost -> base.copy(alpha = 0.9f)
+                                ghost -> base.copy(alpha = 0.5f)
                                 else -> StudioHairline
                             }
                             val stateText = when {
                                 accent -> "accent"
+                                ghost -> "ghost"
                                 on -> "on"
                                 else -> "off"
                             }
@@ -526,26 +570,130 @@ internal fun BeatPanel(
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(bg)
                                     .border(if (isCurrent) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(2.dp))
+                                    .pointerInput(
+                                        paintMode, locked, editPattern, beat, patternSteps,
+                                        stepPx, rowPx,
+                                    ) {
+                                        if (!paintMode) return@pointerInput
+                                        val state = PaintDrag(snd, step, snd, step)
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                if (locked) return@detectDragGestures
+                                                val cur = dragBeatState.value ?: beat
+                                                if (cur.velocityAt(snd, step, editPattern) <= 0f) {
+                                                    dragBeatState.value = cur.withStep(
+                                                        snd, step, BEAT_NORMAL_VELOCITY, editPattern,
+                                                    )
+                                                    onPreview(snd, BEAT_NORMAL_VELOCITY)
+                                                } else {
+                                                    dragBeatState.value = cur
+                                                }
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                if (locked) return@detectDragGestures
+                                                change.consume()
+                                                state.accX += dragAmount.x
+                                                state.accY += dragAmount.y
+                                                var moved = false
+                                                while (state.accX >= stepPx) {
+                                                    state.accX -= stepPx
+                                                    if (state.step < patternSteps - 1) {
+                                                        state.step++
+                                                        moved = true
+                                                    }
+                                                }
+                                                while (state.accX <= -stepPx) {
+                                                    state.accX += stepPx
+                                                    if (state.step > 0) {
+                                                        state.step--
+                                                        moved = true
+                                                    }
+                                                }
+                                                while (state.accY >= rowPx) {
+                                                    state.accY -= rowPx
+                                                    if (state.snd < BEAT_SOUNDS - 1) {
+                                                        state.snd++
+                                                        moved = true
+                                                    }
+                                                }
+                                                while (state.accY <= -rowPx) {
+                                                    state.accY += rowPx
+                                                    if (state.snd > 0) {
+                                                        state.snd--
+                                                        moved = true
+                                                    }
+                                                }
+                                                if (!moved) return@detectDragGestures
+                                                val cur = dragBeatState.value ?: beat
+                                                val target = cur.velocityAt(
+                                                    state.snd, state.step, editPattern,
+                                                )
+                                                if (target <= 0f || target < BEAT_GHOST_THRESHOLD) {
+                                                    dragBeatState.value = cur.withStep(
+                                                        state.snd, state.step,
+                                                        BEAT_NORMAL_VELOCITY, editPattern,
+                                                    )
+                                                    onPreview(state.snd, BEAT_NORMAL_VELOCITY)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val finished = dragBeatState.value
+                                                dragBeatState.value = null
+                                                if (!locked && finished != null) {
+                                                    onBeatChange(
+                                                        finished,
+                                                        "Painted steps in pattern " + patternLetter + ".",
+                                                    )
+                                                }
+                                            },
+                                            onDragCancel = { dragBeatState.value = null },
+                                        )
+                                    }
                                     .combinedClickable(
                                         enabled = !locked,
-                                        onClickLabel = if (on) "Turn off" else "Turn on",
-                                        onLongClickLabel = if (accent) "Remove accent" else "Accent",
+                                        onClickLabel = if (paintMode) {
+                                            "Paint step"
+                                        } else {
+                                            if (on) "Turn off" else "Turn on"
+                                        },
+                                        onLongClickLabel = "Cycle velocity: accent, ghost, normal",
                                         onClick = {
-                                            val nextVelocity =
-                                                if (on) 0f else BEAT_NORMAL_VELOCITY
-                                            onBeatChange(
-                                                beat.withStep(snd, step, nextVelocity, editPattern),
-                                                null,
-                                            )
-                                            if (nextVelocity > 0f) {
-                                                onPreview(snd, nextVelocity)
+                                            if (paintMode) {
+                                                if (velocity <= 0f) {
+                                                    onBeatChange(
+                                                        beat.withStep(
+                                                            snd, step, BEAT_NORMAL_VELOCITY,
+                                                            editPattern,
+                                                        ),
+                                                        null,
+                                                    )
+                                                    onPreview(snd, BEAT_NORMAL_VELOCITY)
+                                                }
+                                            } else {
+                                                val nextVelocity =
+                                                    if (on) 0f else BEAT_NORMAL_VELOCITY
+                                                onBeatChange(
+                                                    beat.withStep(
+                                                        snd, step, nextVelocity, editPattern,
+                                                    ),
+                                                    null,
+                                                )
+                                                if (nextVelocity > 0f) {
+                                                    onPreview(snd, nextVelocity)
+                                                }
                                             }
                                         },
                                         onLongClick = {
-                                            val nextVelocity =
-                                                if (accent) BEAT_NORMAL_VELOCITY else BEAT_ACCENT_VELOCITY
+                                            val nextVelocity = when {
+                                                !on -> BEAT_ACCENT_VELOCITY
+                                                accent -> BEAT_GHOST_VELOCITY
+                                                ghost -> BEAT_NORMAL_VELOCITY
+                                                else -> BEAT_ACCENT_VELOCITY
+                                            }
                                             onBeatChange(
-                                                beat.withStep(snd, step, nextVelocity, editPattern),
+                                                beat.withStep(
+                                                    snd, step, nextVelocity, editPattern,
+                                                ),
                                                 null,
                                             )
                                             onPreview(snd, nextVelocity)
@@ -566,6 +714,13 @@ internal fun BeatPanel(
                                             .width(cellWidth * 0.45f)
                                             .height(2.dp)
                                             .background(Color.White.copy(alpha = 0.9f)),
+                                    )
+                                } else if (ghost) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(3.dp)
+                                            .background(base.copy(alpha = 0.85f), RoundedCornerShape(1.dp)),
                                     )
                                 } else if (on) {
                                     Box(
