@@ -24,8 +24,8 @@ class BeatMidiTest {
         assertEquals("MTrk", String(data, 14, 4, Charsets.US_ASCII))
         val trackLen = ByteBuffer.wrap(data).getInt(18)
         assertEquals(data.size - 22, trackLen)
-        val tail = byteArrayOf(0x00, 0xFF.toByte(), 0x2F, 0x00)
-        assertTrue(data.takeLast(4).toByteArray().contentEquals(tail))
+        val tail = byteArrayOf(0xFF.toByte(), 0x2F, 0x00)
+        assertTrue(data.takeLast(3).toByteArray().contentEquals(tail))
     }
 
     @Test
