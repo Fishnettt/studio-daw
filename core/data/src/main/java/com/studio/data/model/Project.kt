@@ -57,6 +57,10 @@ data class BeatPattern(
     val soundLevels: List<Float> = List(BEAT_SOUNDS) { 1f },
     /** Per-drum mute (8 entries, one per sound). */
     val soundMuted: List<Boolean> = List(BEAT_SOUNDS) { false },
+    /** Sidechain-style pump: tracks duck on every kick (0 = off .. 1 = full mute). */
+    val duckAmount: Float = 0f,
+    /** Ducking recovery time in milliseconds (40..400). */
+    val duckReleaseMs: Int = 160,
 )
 
 /** Steps in a pattern of [bars] bars (16 steps per bar). */

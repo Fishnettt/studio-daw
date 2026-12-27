@@ -234,7 +234,22 @@ class ProjectModelTest {
                     ),
                 ),
             ),
+            beat = BeatPattern(
+                bars = 2,
+                swing = 0.1f,
+                duckAmount = 0.35f,
+                duckReleaseMs = 180,
+            ),
         )
         assertEquals(p, adapter.fromJson(adapter.toJson(p)))
+    }
+
+    @Test
+    fun sidechainDefaultsAndClampedValuesSurviveJson() {
+        val d = BeatPattern()
+        assertEquals(0f, d.duckAmount, 0f)
+        assertEquals(160, d.duckReleaseMs)
+        val withPump = BeatPattern(duckAmount = 0.5f, duckReleaseMs = 80)
+        assertEquals(withPump, adapter.fromJson(adapter.toJson(withPump)))
     }
 }

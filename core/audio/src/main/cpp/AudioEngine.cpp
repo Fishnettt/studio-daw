@@ -235,6 +235,10 @@ struct Timeline {
         float soundGain[drums::kSoundCount] = {1.0f, 1.0f, 1.0f, 1.0f,
                                                1.0f, 1.0f, 1.0f, 1.0f};
         bool soundMuted[drums::kSoundCount] = {};
+        // Sidechain-style pump: tracks duck on every kick (0 = off .. 1 = full mute).
+        float duckDepth = 0.0f;
+        // Ducking recovery time in frames (40..400 ms).
+        int64_t duckReleaseFrames = 0;
         // Cached mono hits for the active kit, rendered on the control thread.
         std::vector<float> hit[drums::kSoundCount];
     };
@@ -451,6 +455,19 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             if (tokens.size() >= 8) {
                 beat.chainLength = std::clamp(
                     static_cast<int>(std::strtol(tokens[7].c_str(), nullptr, 10)), 1, 8);
+            }
+            beat.duckDepth = 0.0f;
+            beat.duckReleaseFrames = 0;
+            if (tokens.size() >= 9) {
+                beat.duckDepth =
+                    std::clamp(std::strtof(tokens[8].c_str(), nullptr), 0.0f, 1.0f);
+            }
+            if (tokens.size() >= 10) {
+                const int releaseMs = std::clamp(
+                    static_cast<int>(std::strtol(tokens[9].c_str(), nullptr, 10)), 40, 400);
+                beat.duckReleaseFrames = static_cast<int64_t>(
+                    std::llround(static_cast<double>(releaseMs) * 0.001 *
+                                 static_cast<double>(kTimelineRate)));
             }
             // A 16th note is 15/bpm seconds at 4/4 (60/bpm / 4).
             beat.stepFrames = static_cast<int64_t>(
@@ -1002,6 +1019,58 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     if (fx) {
         fx->reverb.process(reverbIn, dst, frames);
         fx->delay.process(delayIn, dst, frames);
+    }
+    // Sidechain-style ducking: tracks and their FX returns pump down on every
+    // kick of the beat and recover linearly over the release time. The beat
+    // itself and the metronome are not ducked.
+    if (timeline->beat.enabled && timeline->beat.duckDepth > 0.0f &&
+        timeline->beat.duckReleaseFrames > 0 && timeline->beat.stepFrames > 0 &&
+        timeline->beat.steps > 0 && frames > 0) {
+        const Timeline::Beat& beat = timeline->beat;
+        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
+        const int chainLen = std::clamp(beat.chainLength, 1, 8);
+        const int64_t cycleFrames = patternFrames * chainLen;
+        const int64_t releaseFrames = beat.duckReleaseFrames;
+        const int64_t blockEndFrame = blockStartFrame + static_cast<int64_t>(frames);
+        int64_t cycleStart = ((blockStartFrame - releaseFrames) / cycleFrames) * cycleFrames;
+        if (cycleStart < 0) {
+            cycleStart = 0;
+        }
+        for (int64_t cStart = cycleStart; cStart < blockEndFrame; cStart += cycleFrames) {
+            for (int slot = 0; slot < chainLen; ++slot) {
+                const int64_t pStart = cStart + static_cast<int64_t>(slot) * patternFrames;
+                if (pStart >= blockEndFrame) {
+                    break;
+                }
+                const int pat = std::clamp(beat.chain[slot], 0, 1);
+                for (int st = 0; st < beat.steps; ++st) {
+                    const float vel = beat.velocity[pat][0][st];
+                    if (vel <= 0.0f) {
+                        continue;
+                    }
+                    int64_t onset = pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                    if ((st & 1) != 0) {
+                        onset += static_cast<int64_t>(
+                            std::llround(beat.swing * static_cast<double>(beat.stepFrames)));
+                    }
+                    if (onset + releaseFrames <= blockStartFrame || onset >= blockEndFrame) {
+                        continue;
+                    }
+                    const int64_t from = std::max(onset, blockStartFrame);
+                    const int64_t to = std::min(onset + releaseFrames, blockEndFrame);
+                    const float depth = beat.duckDepth * std::min(1.0f, vel);
+                    const float invRelease = 1.0f / static_cast<float>(releaseFrames);
+                    for (int64_t tf = from; tf < to; ++tf) {
+                        const float elapsed = static_cast<float>(tf - onset);
+                        const float dip = depth * std::max(0.0f, 1.0f - elapsed * invRelease);
+                        const float g = 1.0f - dip;
+                        const size_t di = static_cast<size_t>(tf - blockStartFrame) * 2;
+                        dst[di] *= g;
+                        dst[di + 1] *= g;
+                    }
+                }
+            }
+        }
     }
     // Beat sequencer: synthesized hits land on the master bus, pre-fader of
     // nothing and pre-master, so master volume, limiter, meters and export all

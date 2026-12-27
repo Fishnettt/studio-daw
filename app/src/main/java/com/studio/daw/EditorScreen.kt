@@ -83,6 +83,7 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.beatToMidi
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
@@ -1071,7 +1072,13 @@ fun EditorScreen(
             status = "Stop recording before exporting."
             return
         }
-        if (projectTransportMs(current) <= 0L) {
+        if (kind == ExportKind.Midi) {
+            val hasNotes = current.beat.steps.any { it > 0f } || current.beat.altSteps.any { it > 0f }
+            if (!hasNotes) {
+                status = "Add notes to the beat grid before exporting MIDI."
+                return
+            }
+        } else if (projectTransportMs(current) <= 0L) {
             status = "Add a clip or turn on the Beat before exporting."
             return
         }
@@ -1089,6 +1096,7 @@ fun EditorScreen(
             ExportKind.Wav24 -> "Exporting 24-bit mixdown…"
             ExportKind.M4a -> "Encoding M4A…"
             ExportKind.Stems -> "Exporting stems…"
+            ExportKind.Midi -> "Writing MIDI file…"
         }
         scope.launch {
             val (result, error) = withContext(Dispatchers.IO) {
@@ -1097,6 +1105,7 @@ fun EditorScreen(
                     ExportKind.Wav24 -> exportProject(context, store, current, 24)
                     ExportKind.M4a -> exportM4a(context, store, current)
                     ExportKind.Stems -> exportStems(context, store, current)
+                    ExportKind.Midi -> exportBeatMidi(context, current)
                 }
             }
             exporting = false
@@ -1105,6 +1114,7 @@ fun EditorScreen(
                 status = when (kind) {
                     ExportKind.Stems -> "Stems saved to exports/."
                     ExportKind.M4a -> "M4A saved to exports/."
+                    ExportKind.Midi -> "MIDI saved to exports/."
                     else -> "Mixdown saved to exports/."
                 }
             } else {
@@ -2342,6 +2352,8 @@ fun EditorScreen(
                     onWav24 = { exportOptionsOpen = false; startExport(ExportKind.Wav24) },
                     onM4a = { exportOptionsOpen = false; startExport(ExportKind.M4a) },
                     onStems = { exportOptionsOpen = false; startExport(ExportKind.Stems) },
+                    midiEnabled = current.beat.steps.any { it > 0f } || current.beat.altSteps.any { it > 0f },
+                    onMidi = { exportOptionsOpen = false; startExport(ExportKind.Midi) },
                     onDismiss = { exportOptionsOpen = false },
                 )
             }
@@ -2440,6 +2452,8 @@ private fun ExportOptionsDialog(
     onWav24: () -> Unit,
     onM4a: () -> Unit,
     onStems: () -> Unit,
+    midiEnabled: Boolean,
+    onMidi: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -2483,6 +2497,16 @@ private fun ExportOptionsDialog(
                     subtitle = "One 24-bit WAV per track (" + trackCount + "), pre-master",
                     onClick = onStems,
                 )
+                ExportOptionRow(
+                    title = "MIDI · Beat pattern (.mid)",
+                    subtitle = if (midiEnabled) {
+                        "Drum pattern, tempo and swing for any DAW (channel 10)"
+                    } else {
+                        "Add notes to the beat grid to enable MIDI export"
+                    },
+                    enabled = midiEnabled,
+                    onClick = onMidi,
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "Files are saved in the exports/ folder and can be shared straight from the result dialog.",
@@ -2504,18 +2528,22 @@ private fun ExportOptionsDialog(
 }
 
 @Composable
-private fun ExportOptionRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun ExportOptionRow(title: String, subtitle: String, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .background(StudioSurface)
             .border(1.dp, StudioBorder, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics { role = Role.Button },
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) StudioTextPrimary else StudioTextMuted,
+        )
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
     }
 }
@@ -2682,6 +2710,8 @@ private fun projectStructureKey(project: Project): String = buildString {
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
         .append(',').append(project.beat.gain)
+        .append(',').append(project.beat.duckAmount)
+        .append(',').append(project.beat.duckReleaseMs)
     for (snd in 0 until BEAT_SOUNDS) {
         append(',').append(project.beat.soundLevel(snd))
         append(if (project.beat.soundMutedAt(snd)) 'm' else 'u')
@@ -2699,7 +2729,7 @@ private fun projectStructureKey(project: Project): String = buildString {
     }
 }
 
-private enum class ExportKind { Wav16, Wav24, M4a, Stems }
+private enum class ExportKind { Wav16, Wav24, M4a, Stems, Midi }
 
 private data class ExportResult(val file: File, val durationMs: Long, val format: String, val mime: String)
 
@@ -2746,7 +2776,9 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append(beat.swing.coerceIn(0f, 0.5f)).append('\t')
     val chainLen = beat.chain.size.coerceIn(1, 8)
     sb.append(beat.gain.coerceIn(0f, 1.2f)).append('\t')
-    sb.append(if (beat.enabled) '1' else '0').append('\t').append(chainLen).append('\n')
+    sb.append(if (beat.enabled) '1' else '0').append('\t').append(chainLen)
+    sb.append('\t').append(beat.duckAmount.coerceIn(0f, 1f))
+    sb.append('\t').append(beat.duckReleaseMs.coerceIn(40, 400)).append('\n')
     for (slot in 0 until chainLen) {
         sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
     }
@@ -2879,6 +2911,34 @@ private fun exportM4a(
         ) to null
     } finally {
         tempWav.delete()
+    }
+}
+
+private fun exportBeatMidi(
+    context: Context,
+    project: Project,
+): Pair<ExportResult?, String?> {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "exports")
+    if (!dir.exists() && !dir.mkdirs()) {
+        return null to "Could not create the export folder."
+    }
+    val safeName = safeExportName(project)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val out = File(dir, safeName + "_" + stamp + ".mid")
+    return try {
+        out.writeBytes(beatToMidi(project.beat, project.bpm))
+        val patternMs = beatPatternMs(project.bpm, project.beat.bars)
+        val durationMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
+        ExportResult(
+            file = out,
+            durationMs = durationMs,
+            format = "Standard MIDI File · beat pattern on channel 10",
+            mime = "audio/midi",
+        ) to null
+    } catch (e: Exception) {
+        out.delete()
+        null to (e.message ?: "Could not write the MIDI file.")
     }
 }
 

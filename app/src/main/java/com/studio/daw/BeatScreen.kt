@@ -460,6 +460,62 @@ internal fun BeatPanel(
             )
         }
         Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "SIDECHAIN",
+                style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 0.8.sp),
+                color = StudioTextMuted,
+                maxLines = 1,
+            )
+            val duckPct = (beat.duckAmount.coerceIn(0f, 1f) * 100f).roundToInt()
+            BeatStepper(
+                label = "DUCK %",
+                value = duckPct.toString(),
+                onMinus = {
+                    val next = (duckPct - 10).coerceAtLeast(0)
+                    onBeatChange(
+                        beat.copy(duckAmount = next / 100f),
+                        "Sidechain pump " + next + "%, release " + beat.duckReleaseMs + " ms.",
+                    )
+                },
+                onPlus = {
+                    val next = (duckPct + 10).coerceAtMost(100)
+                    onBeatChange(
+                        beat.copy(duckAmount = next / 100f),
+                        "Sidechain pump " + next + "%, release " + beat.duckReleaseMs + " ms.",
+                    )
+                },
+                minusEnabled = !locked && duckPct > 0,
+                plusEnabled = !locked && duckPct < 100,
+                contentLabel = "sidechain ducking amount",
+            )
+            BeatStepper(
+                label = "REL MS",
+                value = beat.duckReleaseMs.toString(),
+                onMinus = {
+                    val next = (beat.duckReleaseMs - 20).coerceAtLeast(40)
+                    onBeatChange(
+                        beat.copy(duckReleaseMs = next),
+                        "Sidechain release " + next + " ms.",
+                    )
+                },
+                onPlus = {
+                    val next = (beat.duckReleaseMs + 20).coerceAtMost(400)
+                    onBeatChange(
+                        beat.copy(duckReleaseMs = next),
+                        "Sidechain release " + next + " ms.",
+                    )
+                },
+                minusEnabled = !locked && beat.duckReleaseMs > 40,
+                plusEnabled = !locked && beat.duckReleaseMs < 400,
+                contentLabel = "sidechain release time",
+            )
+        }
+        Spacer(Modifier.height(6.dp))
 
         Row(modifier = Modifier.fillMaxWidth()) {
             Column(

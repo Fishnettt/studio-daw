@@ -1,0 +1,78 @@
+package com.studio.data
+
+import com.studio.data.model.BeatPattern
+import com.studio.data.model.MIDI_PPQ
+import com.studio.data.model.beatToMidi
+import java.nio.ByteBuffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BeatMidiTest {
+    private fun countStatus(data: ByteArray, status: Int): Int =
+        data.count { (it.toInt() and 0xFF) == status }
+
+    @Test
+    fun headerIsWellFormedFormat0() {
+        val data = beatToMidi(BeatPattern(), 120)
+        assertEquals("MThd", String(data, 0, 4, Charsets.US_ASCII))
+        val buf = ByteBuffer.wrap(data)
+        assertEquals(6, buf.getInt(4))
+        assertEquals(0, buf.getShort(8).toInt())
+        assertEquals(1, buf.getShort(10).toInt())
+        assertEquals(MIDI_PPQ, buf.getShort(12).toInt())
+        assertEquals("MTrk", String(data, 14, 4, Charsets.US_ASCII))
+        val trackLen = ByteBuffer.wrap(data).getInt(18)
+        assertEquals(data.size - 22, trackLen)
+        val tail = byteArrayOf(0x00, 0xFF.toByte(), 0x2F, 0x00)
+        assertTrue(data.takeLast(4).toByteArray().contentEquals(tail))
+    }
+
+    @Test
+    fun tempoAndTimeSignatureMetaPresent() {
+        val data = beatToMidi(BeatPattern(), 120)
+        val text = data.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        // 500000 us/quarter = 07 A1 20
+        assertTrue(text.contains("ff 51 3 7 a1 20"))
+        assertTrue(text.contains("ff 58 4 4 2 18 8"))
+    }
+
+    @Test
+    fun noteCountMatchesActiveStepsTimesChain() {
+        val beat = BeatPattern(chain = listOf(0, 1))
+        val activeA = beat.steps.count { it > 0f }
+        val activeB = beat.altSteps.count { it > 0f }
+        val data = beatToMidi(beat, 120)
+        assertEquals(activeA + activeB, countStatus(data, 0x99))
+        assertEquals(activeA + activeB, countStatus(data, 0x89))
+        val single = beatToMidi(beat.copy(chain = listOf(0)), 120)
+        assertEquals(activeA, countStatus(single, 0x99))
+    }
+
+    @Test
+    fun emptyPatternStillProducesValidFile() {
+        val silent = BeatPattern(
+            steps = List(8 * 32) { 0f },
+            altSteps = List(8 * 32) { 0f },
+        )
+        val data = beatToMidi(silent, 100)
+        assertEquals(0, countStatus(data, 0x99))
+        assertTrue(data.size > 30)
+        assertEquals("MTrk", String(data, 14, 4, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun velocityIsScaledAndGhostIsQuieter() {
+        val empty = List(8 * 32) { 0f }
+        val accent = empty.toMutableList().also { it[0] = 1f }
+        val ghost = empty.toMutableList().also { it[0] = 0.35f }
+        val a = beatToMidi(BeatPattern(steps = accent, altSteps = empty), 120)
+        val g = beatToMidi(BeatPattern(steps = ghost, altSteps = empty), 120)
+        val aIdx = a.indexOfFirst { (it.toInt() and 0xFF) == 0x99 }
+        val gIdx = g.indexOfFirst { (it.toInt() and 0xFF) == 0x99 }
+        assertEquals(127, a[aIdx + 2].toInt() and 0x7F)
+        assertEquals(44, g[gIdx + 2].toInt() and 0x7F)
+        // Kick maps to GM note 36.
+        assertEquals(36, a[aIdx + 1].toInt() and 0x7F)
+    }
+}
