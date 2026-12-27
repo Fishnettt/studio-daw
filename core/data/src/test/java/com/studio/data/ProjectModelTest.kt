@@ -6,6 +6,8 @@ import com.studio.data.model.Clip
 import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.maxFadeMs
+import com.studio.data.model.velocityAt
+import com.studio.data.model.withStep
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
