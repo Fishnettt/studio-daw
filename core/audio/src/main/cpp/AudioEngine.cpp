@@ -227,6 +227,10 @@ struct Timeline {
         float gain = 0.8f;
         int64_t stepFrames = 0;
         float velocity[drums::kSoundCount][32]{};
+        // Per-drum mix: user level (0..1.5) and mute, independent of kits.
+        float soundGain[drums::kSoundCount] = {1.0f, 1.0f, 1.0f, 1.0f,
+                                               1.0f, 1.0f, 1.0f, 1.0f};
+        bool soundMuted[drums::kSoundCount] = {};
         // Cached mono hits for the active kit, rendered on the control thread.
         std::vector<float> hit[drums::kSoundCount];
     };
@@ -462,6 +466,18 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
             timeline->beat.velocity[snd][step] =
                 std::clamp(std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.0f);
+        } else if (tokens[0] == "DRUM") {
+            // DRUM, sound, level (0..1.5), muted (0/1)
+            if (tokens.size() < 4) {
+                continue;
+            }
+            const int snd = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
+            if (snd < 0 || snd >= drums::kSoundCount) {
+                continue;
+            }
+            timeline->beat.soundGain[snd] =
+                std::clamp(std::strtof(tokens[2].c_str(), nullptr), 0.0f, 1.5f);
+            timeline->beat.soundMuted[snd] = std::strtol(tokens[3].c_str(), nullptr, 10) != 0;
         }
     }
     // A beat-only project still needs a timeline: export four bars of the
@@ -688,6 +704,15 @@ bool AudioEngine::setTrackComp(int index, bool enabled, float thresholdDb, float
 
 bool AudioEngine::setLimiterEnabled(bool enabled) {
     return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
+}
+
+bool AudioEngine::previewHit(int sound, float velocity) {
+    if (!mRunning.load(std::memory_order_acquire)) {
+        return false;
+    }
+    return pushCommand(CommandType::PreviewHit,
+                       std::clamp(sound, 0, drums::kSoundCount - 1),
+                       std::clamp(velocity, 0.0f, 1.0f));
 }
 
 float AudioEngine::cpuLoad() const noexcept {
@@ -972,9 +997,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                         if (hit.empty()) {
                             continue;
                         }
+                        if (beat.soundMuted[snd] || beat.soundGain[snd] <= 0.0f) {
+                            continue;
+                        }
+                        const float drumGain = beat.gain * beat.soundGain[snd];
                         const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
-                        const float gl = beat.gain * std::cos(angle) * kCentreGain;
-                        const float gr = beat.gain * std::sin(angle) * kCentreGain;
+                        const float gl = drumGain * std::cos(angle) * kCentreGain;
+                        const float gr = drumGain * std::sin(angle) * kCentreGain;
                         for (int st = 0; st < beat.steps; ++st) {
                             const float vel = beat.velocity[snd][st];
                             if (vel <= 0.0f) {
@@ -1055,6 +1084,12 @@ void AudioEngine::renderLoop() {
     int countInBeats = 4;
     int64_t countInFrame = 0;
     int64_t countInTotalFrames = 0;
+    // Drum pad audition (works while the transport is stopped): one hit is
+    // streamed into the ring from the render thread, never touching the mixer.
+    int previewSound = -1;
+    int previewPos = 0;
+    float previewVel = 0.0f;
+    bool previewActive = false;
     auto resetMeters = [this]() {
         for (int i = 0; i < kMaxTracks; ++i) {
             mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
@@ -1077,10 +1112,12 @@ void AudioEngine::renderLoop() {
                     Timeline* next = reinterpret_cast<Timeline*>(command.ptr);
                     delete mRenderTimeline;
                     mRenderTimeline = next;
+                    previewActive = false;
                     break;
                 }
                 case CommandType::Play: {
                     countingIn = false;
+                    previewActive = false;
                     mCountingIn.store(false, std::memory_order_release);
                     mCountInRemainingUs.store(0, std::memory_order_relaxed);
                     // Only auto-rewind from the project end when looping is off:
@@ -1099,6 +1136,7 @@ void AudioEngine::renderLoop() {
                 }
                 case CommandType::Pause: {
                     countingIn = false;
+                    previewActive = false;
                     mCountingIn.store(false, std::memory_order_release);
                     mCountInRemainingUs.store(0, std::memory_order_relaxed);
                     mRecordGateOpen.store(false, std::memory_order_release);
@@ -1214,6 +1252,16 @@ void AudioEngine::renderLoop() {
                     }
                     break;
                 }
+                case CommandType::PreviewHit: {
+                    const int snd = std::clamp(static_cast<int>(command.index), 0,
+                                               drums::kSoundCount - 1);
+                    previewSound = snd;
+                    previewVel = std::clamp(command.value, 0.0f, 1.0f);
+                    previewPos = 0;
+                    previewActive = !playing && mRenderTimeline != nullptr &&
+                                    !mRenderTimeline->beat.hit[snd].empty();
+                    break;
+                }
                 case CommandType::SetTrackComp: {
                     Timeline* tl = mRenderTimeline;
                     if (tl && command.index >= 0 && command.index < tl->trackCount) {
@@ -1276,6 +1324,48 @@ void AudioEngine::renderLoop() {
             mPlayingFlag.store(true, std::memory_order_release);
             publish(renderFrame);
             continue;
+        }
+
+        // Pad audition while stopped: stream the cached hit into the ring.
+        if (!playing && previewActive) {
+            if (mRing.availableToRead() >= targetFill) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            if (mRing.availableToWrite() < kBlockFrames) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            Timeline* tl = mRenderTimeline;
+            if (!tl || previewSound < 0 || previewSound >= drums::kSoundCount ||
+                tl->beat.hit[previewSound].empty()) {
+                previewActive = false;
+            } else {
+                const std::vector<float>& hit = tl->beat.hit[previewSound];
+                if (previewPos >= static_cast<int>(hit.size()) || previewPos < 0) {
+                    previewPos = 0;
+                }
+                const uint32_t remaining =
+                    static_cast<uint32_t>(hit.size()) - static_cast<uint32_t>(previewPos);
+                const uint32_t n = std::min(kBlockFrames, remaining);
+                const float gain = previewVel * tl->beat.soundGain[previewSound] *
+                                   std::max(0.5f, tl->beat.gain);
+                const float angle = (drums::soundPan(previewSound) + 1.0f) * kQuarterPi;
+                const float gl = gain * std::cos(angle) * kCentreGain;
+                const float gr = gain * std::sin(angle) * kCentreGain;
+                std::fill_n(block.data(), static_cast<size_t>(n) * 2, 0.0f);
+                for (uint32_t k = 0; k < n; ++k) {
+                    const float v = hit[static_cast<size_t>(previewPos) + k];
+                    block[static_cast<size_t>(k) * 2] = v * gl;
+                    block[static_cast<size_t>(k) * 2 + 1] = v * gr;
+                }
+                mRing.write(block.data(), n);
+                previewPos += static_cast<int>(n);
+                if (previewPos >= static_cast<int>(hit.size())) {
+                    previewActive = false;
+                }
+                continue;
+            }
         }
 
         if (!playing) {

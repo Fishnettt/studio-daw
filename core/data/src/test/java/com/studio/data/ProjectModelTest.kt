@@ -91,6 +91,32 @@ class ProjectModelTest {
         )
         val roundTrip = adapter.fromJson(adapter.toJson(project))!!
         assertEquals(project.beat, roundTrip.beat)
+        // Per-drum mix defaults, clamping and round trip.
+        assertEquals(8, roundTrip.beat.soundLevels.size)
+        assertEquals(8, roundTrip.beat.soundMuted.size)
+        val tuned = project.beat
+            .withSoundLevel(3, 1.25f)
+            .withSoundLevel(0, 5f)
+            .withSoundMuted(2, true)
+        assertEquals(1.25f, tuned.soundLevel(3))
+        assertEquals(1.5f, tuned.soundLevel(0))
+        assertEquals(1f, tuned.soundLevel(7))
+        assertTrue(tuned.soundMutedAt(2))
+        assertFalse(tuned.soundMutedAt(1))
+        val mixed = adapter.fromJson(adapter.toJson(project.copy(beat = tuned)))!!
+        assertEquals(tuned, mixed.beat)
+    }
+
+    @Test
+    fun beatPresetsArePlayable() {
+        val presets = com.studio.data.model.beatPresets()
+        assertTrue(presets.size >= 5)
+        assertEquals("STARTER", presets[0].name)
+        for (preset in presets) {
+            assertEquals(8 * 32, preset.steps.size)
+            assertTrue(preset.swing in 0f..0.5f)
+            assertTrue(preset.steps.any { it > 0f })
+        }
     }
 
     @Test

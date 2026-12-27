@@ -90,6 +90,10 @@ public:
     bool setTrackSends(int index, float reverb, float delay);
     bool setTrackComp(int index, bool enabled, float thresholdDb, float ratio);
     bool setLimiterEnabled(bool enabled);
+
+    // Auditions one synthesized drum hit on the output stream (works while the
+    // transport is stopped; the Beat tab uses it when a pad is edited).
+    bool previewHit(int sound, float velocity);
     // Render load estimate 0..1+ (render time / real-time block budget).
     float cpuLoad() const noexcept;
     // Largest master limiter gain reduction in dB (decays while idle).

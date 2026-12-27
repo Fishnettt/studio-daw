@@ -83,6 +83,8 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.soundLevel
+import com.studio.data.model.soundMutedAt
 import com.studio.data.model.velocityAt
 import com.studio.data.model.maxFadeMs
 import com.studio.data.model.safeFadeInMs
@@ -2218,6 +2220,9 @@ fun EditorScreen(
                         playheadMs = playheadMs,
                         locked = recording || exporting,
                         onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
+                        onPreview = { sound, velocity ->
+                            if (engineReady) AudioEngine.previewHit(sound, velocity)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -2677,6 +2682,10 @@ private fun projectStructureKey(project: Project): String = buildString {
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
         .append(',').append(project.beat.gain)
     for (snd in 0 until BEAT_SOUNDS) {
+        append(',').append(project.beat.soundLevel(snd))
+        append(if (project.beat.soundMutedAt(snd)) 'm' else 'u')
+    }
+    for (snd in 0 until BEAT_SOUNDS) {
         for (step in 0 until beatStepsFor(project.beat.bars)) {
             append(',').append(project.beat.velocityAt(snd, step))
         }
@@ -2724,12 +2733,19 @@ private fun appendTrackClips(
 /** BEAT + STEP lines for the native step sequencer, when the beat is on. */
 private fun appendBeatLines(sb: StringBuilder, project: Project) {
     val beat = project.beat
-    if (!beat.enabled) return
     val bars = if (beat.bars >= 2) 2 else 1
     sb.append("BEAT\t").append(project.bpm.coerceIn(40, 240)).append('\t')
     sb.append(beat.kit.coerceIn(0, 2)).append('\t').append(bars).append('\t')
     sb.append(beat.swing.coerceIn(0f, 0.5f)).append('\t')
-    sb.append(beat.gain.coerceIn(0f, 1.2f)).append("\t1\n")
+    sb.append(beat.gain.coerceIn(0f, 1.2f)).append('\t')
+    sb.append(if (beat.enabled) '1' else '0').append('\n')
+    // Always describe the kit/grid, even with the beat off, so the engine can
+    // audition pads instantly; enabled=0 keeps it silent in the mix.
+    for (snd in 0 until BEAT_SOUNDS) {
+        sb.append("DRUM\t").append(snd).append('\t')
+        sb.append(beat.soundLevel(snd)).append('\t')
+        sb.append(if (beat.soundMutedAt(snd)) '1' else '0').append('\n')
+    }
     for (snd in 0 until BEAT_SOUNDS) {
         for (step in 0 until beatStepsFor(bars)) {
             val velocity = beat.velocityAt(snd, step)

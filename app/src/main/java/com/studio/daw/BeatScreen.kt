@@ -3,6 +3,7 @@ package com.studio.daw
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,12 +39,18 @@ import androidx.compose.ui.unit.sp
 import com.studio.data.model.BEAT_KITS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.beatPresets
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.soundLevel
+import com.studio.data.model.soundMutedAt
 import com.studio.data.model.velocityAt
+import com.studio.data.model.withSoundLevel
+import com.studio.data.model.withSoundMuted
 import com.studio.data.model.withStep
 import com.studio.design.StudioBorder
 import com.studio.design.StudioHairline
 import com.studio.design.StudioPanel
+import com.studio.design.StudioPanelRaised
 import com.studio.design.StudioPanelSunken
 import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSectionLabel
@@ -71,8 +82,11 @@ internal fun BeatPanel(
     playheadMs: Long,
     locked: Boolean,
     onBeatChange: (BeatPattern, String?) -> Unit,
+    onPreview: (Int, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var selectedSound by rememberSaveable { mutableStateOf(0) }
+    val presets = remember { beatPresets() }
     val bars = if (beat.bars >= 2) 2 else 1
     val patternSteps = beatStepsFor(bars)
     val stepMs = 15_000.0 / bpm.coerceIn(40, 240)
@@ -207,18 +221,117 @@ internal fun BeatPanel(
             )
         }
         Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "PRESETS",
+                style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            presets.forEach { preset ->
+                BarButton(
+                    text = preset.name,
+                    onClick = {
+                        onBeatChange(
+                            beat.copy(steps = preset.steps, swing = preset.swing),
+                            "Preset: " + preset.name + ".",
+                        )
+                    },
+                    enabled = !locked,
+                    accent = false,
+                    height = 30.dp,
+                    contentDescription = "Load " + preset.name + " beat preset",
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
             text = if (locked) {
                 "Stop recording or exporting to edit the beat."
             } else if (beat.enabled) {
-                "Tap a pad to toggle it · hold for accent · the beat loops with the song and exports in the mix."
+                "Tap a pad to toggle it · hold for accent · tap a drum name to edit its level · beat plays and exports with the song."
             } else {
-                "Beat is off. Turn it ON to hear it with the song and include it in exports."
+                "Beat is off — pads still preview. Turn it ON to hear it with the song and include it in exports."
             },
             style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.7.sp),
             color = if (beat.enabled) StudioTextSecondary else StudioTextMuted,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(StudioPanelRaised)
+                    .padding(vertical = 3.dp, horizontal = 4.dp),
+            ) {
+                Text(
+                    text = BEAT_SOUND_LABELS[selectedSound],
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 0.8.sp),
+                    color = soundColors[selectedSound],
+                    maxLines = 1,
+                )
+            }
+            BeatStepper(
+                label = "DRUM LEVEL",
+                value = (beat.soundLevel(selectedSound) * 100f).roundToInt().toString(),
+                onMinus = {
+                    onBeatChange(
+                        beat.withSoundLevel(
+                            selectedSound,
+                            ((beat.soundLevel(selectedSound) - 0.1f) * 10f).roundToInt()
+                                .coerceAtLeast(0) / 10f,
+                        ),
+                        null,
+                    )
+                },
+                onPlus = {
+                    onBeatChange(
+                        beat.withSoundLevel(
+                            selectedSound,
+                            ((beat.soundLevel(selectedSound) + 0.1f) * 10f).roundToInt()
+                                .coerceAtMost(15) / 10f,
+                        ),
+                        null,
+                    )
+                },
+                minusEnabled = !locked && beat.soundLevel(selectedSound) > 0.001f,
+                plusEnabled = !locked && beat.soundLevel(selectedSound) < 1.499f,
+                contentLabel = BEAT_SOUND_LABELS[selectedSound] + " level",
+            )
+            Spacer(Modifier.weight(1f))
+            BarButton(
+                text = if (beat.soundMutedAt(selectedSound)) "MUTED" else "MUTE",
+                onClick = {
+                    val next = !beat.soundMutedAt(selectedSound)
+                    onBeatChange(
+                        beat.withSoundMuted(selectedSound, next),
+                        BEAT_SOUND_LABELS[selectedSound] + if (next) " muted." else " unmuted.",
+                    )
+                },
+                enabled = !locked,
+                active = beat.soundMutedAt(selectedSound),
+                danger = beat.soundMutedAt(selectedSound),
+                height = 30.dp,
+                modifier = Modifier.width(62.dp),
+                contentDescription = if (beat.soundMutedAt(selectedSound)) {
+                    "Unmute " + BEAT_SOUND_LABELS[selectedSound]
+                } else {
+                    "Mute " + BEAT_SOUND_LABELS[selectedSound]
+                },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
 
         Row(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -227,8 +340,24 @@ internal fun BeatPanel(
             ) {
                 Spacer(Modifier.height(headerHeight))
                 for (snd in 0 until BEAT_SOUNDS) {
+                    val selected = selectedSound == snd
+                    val muted = beat.soundMutedAt(snd)
                     Row(
-                        modifier = Modifier.height(rowHeight),
+                        modifier = Modifier
+                            .height(rowHeight)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (selected) StudioPanelRaised else Color.Transparent)
+                            .clickable {
+                                selectedSound = snd
+                                if (!locked) onPreview(snd, 0.85f)
+                            }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Edit " + BEAT_SOUND_LABELS[snd] +
+                                    (if (muted) ", muted" else "") +
+                                    (if (selected) ", selected" else "")
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -240,8 +369,8 @@ internal fun BeatPanel(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = BEAT_SOUND_LABELS[snd],
-                            style = StudioSectionLabel.copy(fontSize = 8.sp, letterSpacing = 0.5.sp),
-                            color = StudioTextPrimary,
+                            style = StudioSectionLabel.copy(fontSize = 7.5.sp, letterSpacing = 0.3.sp),
+                            color = if (muted) StudioTextMuted else StudioTextPrimary,
                             maxLines = 1,
                         )
                     }
@@ -313,24 +442,24 @@ internal fun BeatPanel(
                                         onClickLabel = if (on) "Turn off" else "Turn on",
                                         onLongClickLabel = if (accent) "Remove accent" else "Accent",
                                         onClick = {
+                                            val nextVelocity =
+                                                if (on) 0f else BEAT_NORMAL_VELOCITY
                                             onBeatChange(
-                                                beat.withStep(
-                                                    snd,
-                                                    step,
-                                                    if (on) 0f else BEAT_NORMAL_VELOCITY,
-                                                ),
+                                                beat.withStep(snd, step, nextVelocity),
                                                 null,
                                             )
+                                            if (nextVelocity > 0f) {
+                                                onPreview(snd, nextVelocity)
+                                            }
                                         },
                                         onLongClick = {
+                                            val nextVelocity =
+                                                if (accent) BEAT_NORMAL_VELOCITY else BEAT_ACCENT_VELOCITY
                                             onBeatChange(
-                                                beat.withStep(
-                                                    snd,
-                                                    step,
-                                                    if (accent) BEAT_NORMAL_VELOCITY else BEAT_ACCENT_VELOCITY,
-                                                ),
+                                                beat.withStep(snd, step, nextVelocity),
                                                 null,
                                             )
+                                            onPreview(snd, nextVelocity)
                                         },
                                     )
                                     .semantics {

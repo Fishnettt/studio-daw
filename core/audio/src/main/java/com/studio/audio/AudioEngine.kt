@@ -79,6 +79,9 @@ object AudioEngine {
     external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
 
+    /** Auditions one synthesized drum hit (0..7) at [velocity] (0..1); works while stopped. */
+    external fun previewHit(sound: Int, velocity: Float): Boolean
+
     /** Render load estimate 0..1+ (time spent rendering / real-time budget). */
     external fun getCpuLoad(): Float
 

@@ -68,6 +68,13 @@ Java_com_studio_audio_AudioEngine_setLimiterEnabled(JNIEnv* /*env*/, jobject /*t
     return engine().setLimiterEnabled(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_previewHit(JNIEnv* /*env*/, jobject /*thiz*/,
+                                             jint sound, jfloat velocity) {
+    return engine().previewHit(static_cast<int>(sound),
+                               static_cast<float>(velocity)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jfloat JNICALL
 Java_com_studio_audio_AudioEngine_getCpuLoad(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jfloat>(engine().cpuLoad());

@@ -49,22 +49,114 @@ data class BeatPattern(
     val gain: Float = 0.8f,
     /** Row-major 8 sounds x 32 steps; velocities 0 (off) .. 1 (accent). */
     val steps: List<Float> = defaultBeatSteps(),
+    /** Per-drum level 0..1.5 (8 entries, one per sound). */
+    val soundLevels: List<Float> = List(BEAT_SOUNDS) { 1f },
+    /** Per-drum mute (8 entries, one per sound). */
+    val soundMuted: List<Boolean> = List(BEAT_SOUNDS) { false },
 )
 
 /** Steps in a pattern of [bars] bars (16 steps per bar). */
 fun beatStepsFor(bars: Int): Int = if (bars >= 2) 32 else 16
 
-/** A playable starter groove: kick, snare, closed hats and a light open hat. */
-fun defaultBeatSteps(): List<Float> {
+private fun buildSteps(block: (hit: (sound: Int, step: Int, velocity: Float) -> Unit) -> Unit): List<Float> {
     val s = FloatArray(BEAT_SOUNDS * BEAT_MAX_STEPS)
-    fun hit(sound: Int, step: Int, velocity: Float) {
-        s[sound * BEAT_MAX_STEPS + step] = velocity
+    block { sound, step, velocity ->
+        if (sound in 0 until BEAT_SOUNDS && step in 0 until BEAT_MAX_STEPS) {
+            s[sound * BEAT_MAX_STEPS + step] = velocity
+        }
     }
+    return s.toList()
+}
+
+/** A playable starter groove: kick, snare, closed hats and a light open hat. */
+fun defaultBeatSteps(): List<Float> = buildSteps { hit ->
     for (step in listOf(0, 8, 10)) hit(0, step, 0.92f)
     for (step in listOf(4, 12)) hit(1, step, 0.85f)
     for (step in 0 until 16 step 2) hit(3, step, if (step == 4 || step == 12) 0.5f else 0.62f)
     hit(4, 14, 0.55f)
-    return s.toList()
+}
+
+/** A named groove preset; [swing] is the suggested swing for the pattern. */
+data class BeatPreset(
+    val name: String,
+    val swing: Float,
+    val steps: List<Float>,
+)
+
+/** Built-in grooves covering the usual styles; always 16 steps (one bar). */
+fun beatPresets(): List<BeatPreset> = listOf(
+    BeatPreset("STARTER", 0f, defaultBeatSteps()),
+    BeatPreset("BOOM BAP", 0.15f, buildSteps { hit ->
+        for (step in listOf(0, 7, 10)) hit(0, step, 0.95f)
+        for (step in listOf(4, 12)) hit(1, step, 0.9f)
+        for (step in listOf(0, 2, 4, 6, 8, 10, 12, 14)) {
+            hit(3, step, if (step == 4 || step == 12) 0.55f else 0.68f)
+        }
+        hit(2, 11, 0.45f)
+    }),
+    BeatPreset("TRAP", 0f, buildSteps { hit ->
+        for (step in listOf(0, 3, 7, 10)) hit(0, step, 0.95f)
+        hit(1, 8, 0.9f)
+        hit(2, 8, 0.7f)
+        for (step in 0 until 16) {
+            hit(3, step, if (step % 4 == 0) 0.8f else 0.5f)
+        }
+        hit(3, 15, 0.72f)
+        for (step in listOf(0, 4, 12)) hit(6, step, 0.6f)
+        hit(4, 14, 0.6f)
+    }),
+    BeatPreset("HOUSE", 0.05f, buildSteps { hit ->
+        for (step in listOf(0, 4, 8, 12)) hit(0, step, 0.95f)
+        for (step in listOf(4, 12)) hit(2, step, 0.8f)
+        for (step in listOf(2, 6, 10, 14)) hit(4, step, 0.62f)
+        for (step in listOf(0, 4, 8, 12)) hit(3, step, 0.45f)
+    }),
+    BeatPreset("BREAKS", 0.1f, buildSteps { hit ->
+        for (step in listOf(0, 6, 10)) hit(0, step, 0.95f)
+        for (step in listOf(4, 12, 15)) hit(1, step, 0.88f)
+        for (step in listOf(0, 2, 4, 6, 8, 10, 12, 14)) hit(3, step, 0.62f)
+        hit(5, 13, 0.55f)
+        hit(7, 5, 0.5f)
+        hit(7, 11, 0.5f)
+    }),
+    BeatPreset("LATIN", 0.08f, buildSteps { hit ->
+        for (step in listOf(0, 3, 8, 11)) hit(0, step, 0.9f)
+        for (step in listOf(4, 12)) hit(7, step, 0.75f)
+        for (step in listOf(2, 6, 10, 14)) hit(3, step, 0.5f)
+        for (step in listOf(5, 13)) hit(5, step, 0.62f)
+        hit(6, 7, 0.62f)
+        hit(6, 15, 0.62f)
+        hit(2, 4, 0.4f)
+        hit(2, 12, 0.4f)
+    }),
+)
+
+/** User level 0..1.5 for one drum sound. */
+fun BeatPattern.soundLevel(sound: Int): Float =
+    soundLevels.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) { 1f }.coerceIn(0f, 1.5f)
+
+/** Whether one drum sound is muted. */
+fun BeatPattern.soundMutedAt(sound: Int): Boolean =
+    soundMuted.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) { false }
+
+/** Returns a copy with one drum's level changed (clamped to 0..1.5). */
+fun BeatPattern.withSoundLevel(sound: Int, level: Float): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    return copy(
+        soundLevels = List(BEAT_SOUNDS) { i ->
+            if (i == sound) level.coerceIn(0f, 1.5f) else soundLevel(i)
+        },
+    )
+}
+
+/** Returns a copy with one drum muted or unmuted. */
+fun BeatPattern.withSoundMuted(sound: Int, muted: Boolean): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    return copy(
+        soundMuted = List(BEAT_SOUNDS) { i ->
+            if (i == sound) muted else soundMutedAt(i)
+        },
+    )
 }
 
 /** Velocity of one pad (0 = off, >= 0.85 = accent). */
