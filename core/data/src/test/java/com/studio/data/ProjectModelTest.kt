@@ -250,7 +250,7 @@ class ProjectModelTest {
         val d = BeatPattern()
         assertEquals(0f, d.duckAmount, 0f)
         assertEquals(160, d.duckReleaseMs)
-        val withPump = BeatPattern(duckAmount = 0.5f, duckReleaseMs = 80)
+        val withPump = Project(beat = BeatPattern(duckAmount = 0.5f, duckReleaseMs = 80))
         assertEquals(withPump, adapter.fromJson(adapter.toJson(withPump)))
     }
 }
