@@ -2,7 +2,7 @@ package com.studio.data
 
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.MidiImportException
-import com.studio.data.model.BeatMidiImport
+import com.studio.data.model.MidiBeatImport
 import com.studio.data.model.BEAT_MAX_STEPS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.beatToMidi
@@ -117,7 +117,7 @@ class BeatMidiImportTest {
         smf.write(byteArrayOf((body.size shr 24).toByte(), (body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()))
         smf.write(body)
 
-        val imported: BeatMidiImport = importBeatMidi(smf.toByteArray())
+        val imported: MidiBeatImport = importBeatMidi(smf.toByteArray())
         assertEquals(120, imported.bpm)
         val a = imported.beat.stepsFor(0)
         assertEquals(0.5f, a[0], 0.011f) // kick velocity 64/127
