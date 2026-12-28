@@ -42,6 +42,7 @@ import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
+import com.studio.design.TrackColors
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -91,7 +92,7 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         lines = listOf(0f, 0.5f, 1f, 1.5f),
         axisLabel = "1.5x top · 1.0x line · 0 bottom",
         hint = "Rides the track fader post-FX, including its sends. Holds the first and last point; empty lane = unity.",
-        readout = { percentOf(it) + "% of fader" },
+        readout = { percentOf(it).toString() + "% of fader" },
     )
     AutoLane.Pan -> AutoSpec(
         min = -1f,
@@ -111,7 +112,7 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         lines = listOf(0f, 0.5f, 1f),
         axisLabel = "100% top · 50% line · 0 bottom",
         hint = "Rides the post-fader reverb send. Empty lane = the Send knob value.",
-        readout = { percentOf(it) + "% reverb send" },
+        readout = { percentOf(it).toString() + "% reverb send" },
     )
     AutoLane.Delay -> AutoSpec(
         min = 0f,
@@ -121,7 +122,7 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         lines = listOf(0f, 0.5f, 1f),
         axisLabel = "100% top · 50% line · 0 bottom",
         hint = "Rides the post-fader delay send. Empty lane = the Send knob value.",
-        readout = { percentOf(it) + "% delay send" },
+        readout = { percentOf(it).toString() + "% delay send" },
     )
 }
 
