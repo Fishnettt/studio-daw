@@ -271,3 +271,108 @@ void WavReader::mixInto(int64_t clipFrame,
         dst[di + 1] += r * gainR;
     }
 }
+
+
+void WavReader::mixIntoPitched(int64_t clipFrame,
+                               uint32_t outFrames,
+                               float* dst,
+                               size_t dstFrameOffset,
+                               float gainL,
+                               float gainR,
+                               double rate,
+                               double pitch) {
+    if (mFd < 0 || outFrames == 0 || mFrames == 0) {
+        return;
+    }
+    if (!(rate > 0.0)) {
+        rate = 1.0;
+    }
+    if (!(pitch > 0.0)) {
+        pitch = 1.0;
+    }
+    const double step = static_cast<double>(mSampleRate) / 48000.0;
+    constexpr int64_t kGrain = 2048; // ~43 ms grains at 48 kHz
+    constexpr int64_t kHop = kGrain / 2; // 50% overlap: two Hann windows sum to 1
+    constexpr double kTwoPi = 6.28318530717958647692;
+    auto floorDiv = [](int64_t a, int64_t b) {
+        int64_t q = a / b;
+        if ((a % b != 0) && ((a < 0) != (b < 0))) {
+            --q;
+        }
+        return q;
+    };
+
+    const int64_t first = clipFrame;
+    const int64_t last = clipFrame + static_cast<int64_t>(outFrames) - 1;
+    const int64_t gFirst = floorDiv(first, kHop) - 1;
+    const int64_t gLast = floorDiv(last, kHop);
+    // Source sample window touched by every grain overlapping this block.
+    // Each grain starts kHop*(1-pitch) before its timed position so that the
+    // window centre (where the Hann weight is 1) lands on the right source
+    // frame, keeping transients aligned in time.
+    int64_t srcMin = INT64_MAX;
+    int64_t srcMax = INT64_MIN;
+    for (int64_t g = gFirst; g <= gLast; ++g) {
+        const double base =
+            (static_cast<double>(g * kHop) +
+             static_cast<double>(kHop) * (1.0 - pitch)) * rate * step;
+        const double end = base + static_cast<double>(kGrain) * pitch * rate * step;
+        const double lo = std::min(base, end);
+        const double hi = std::max(base, end);
+        srcMin = std::min(srcMin, static_cast<int64_t>(std::floor(lo)));
+        srcMax = std::max(srcMax, static_cast<int64_t>(std::ceil(hi)) + 1);
+    }
+    srcMin = std::max<int64_t>(srcMin, 0);
+    srcMax = std::min<int64_t>(srcMax, static_cast<int64_t>(mFrames));
+    if (srcMax <= srcMin) {
+        return;
+    }
+    const auto srcCount = static_cast<uint32_t>(srcMax - srcMin);
+    const size_t bytes = static_cast<size_t>(srcCount) * frameBytes();
+    mRaw.resize(bytes);
+    readRaw(mDataOffset + static_cast<uint64_t>(srcMin) * frameBytes(), mRaw.data(), bytes);
+    decodeFrames(mRaw.data(), srcCount, mDecoded);
+    const int64_t decodedFrames = static_cast<int64_t>(srcCount);
+
+    auto sampleAt = [&](double globalPos, float& l, float& r) {
+        const double rel = globalPos - static_cast<double>(srcMin);
+        if (rel < 0.0 || rel > static_cast<double>(decodedFrames - 1)) {
+            l = 0.0f;
+            r = 0.0f;
+            return;
+        }
+        const int64_t i0 = static_cast<int64_t>(std::floor(rel));
+        const float frac = static_cast<float>(rel - static_cast<double>(i0));
+        const int64_t i1 = std::min(i0 + 1, decodedFrames - 1);
+        l = mDecoded[i0 * 2] + (mDecoded[i1 * 2] - mDecoded[i0 * 2]) * frac;
+        r = mDecoded[i0 * 2 + 1] + (mDecoded[i1 * 2 + 1] - mDecoded[i0 * 2 + 1]) * frac;
+    };
+
+    for (int64_t k = 0; k < static_cast<int64_t>(outFrames); ++k) {
+        const int64_t n = clipFrame + k;
+        const int64_t g = floorDiv(n, kHop);
+        float l = 0.0f;
+        float r = 0.0f;
+        for (int64_t gg = g - 1; gg <= g; ++gg) {
+            const int64_t u = n - gg * kHop;
+            if (u < 0 || u >= kGrain) {
+                continue;
+            }
+            const double w =
+                0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(u) /
+                                     static_cast<double>(kGrain));
+            const double src =
+                (static_cast<double>(gg * kHop) +
+                 static_cast<double>(kHop) * (1.0 - pitch) +
+                 static_cast<double>(u) * pitch) * rate * step;
+            float sl = 0.0f;
+            float sr = 0.0f;
+            sampleAt(src, sl, sr);
+            l += sl * static_cast<float>(w);
+            r += sr * static_cast<float>(w);
+        }
+        const size_t di = (dstFrameOffset + static_cast<size_t>(k)) * 2;
+        dst[di] += l * gainL;
+        dst[di + 1] += r * gainR;
+    }
+}

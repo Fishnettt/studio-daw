@@ -45,6 +45,22 @@ public:
                  float gainR,
                  double rate = 1.0);
 
+    // Like mixInto, but also shifts pitch by [pitch] (2.0 = one octave up,
+    // 0.5 = one octave down) WITHOUT changing how long the clip plays: [rate]
+    // still controls the timeline speed/duration like tape varispeed, while
+    // [pitch] is layered on top. Implemented as deterministic dual-grain
+    // Hann-windowed overlap-add read from the absolute clip frame, so it is
+    // stateless across render blocks, seeks and exports. pitch = 1.0 matches
+    // mixInto() exactly.
+    void mixIntoPitched(int64_t clipFrame,
+                        uint32_t outFrames,
+                        float* dst,
+                        size_t dstFrameOffset,
+                        float gainL,
+                        float gainR,
+                        double rate,
+                        double pitch);
+
 private:
     size_t frameBytes() const noexcept {
         return static_cast<size_t>(mChannels) * (mBitsPerSample / 8);

@@ -215,6 +215,76 @@ int main() {
         CHECK(std::fabs(bypass[(frames - 1) * 2] - 0.5f) < 1e-6f);
     }
 
+    // Independent pitch shift: time preserved, octave up, identity at 1.0,
+    // and block-split invariance (stateless absolute-frame reading).
+    const std::string pitchPath = "/tmp/studio_wav_test_pitch.wav";
+    {
+        WavWriter writer;
+        CHECK(writer.open(pitchPath, 48000, 2, 24));
+        constexpr int frames = 48000;
+        std::vector<float> samples(static_cast<size_t>(frames) * 2);
+        for (int i = 0; i < frames; ++i) {
+            const float v = 0.5f * std::sin(2.0f * 3.14159265358979f * 440.0f *
+                                            static_cast<float>(i) / 48000.0f);
+            samples[2 * i] = v;
+            samples[2 * i + 1] = v;
+        }
+        CHECK(writer.writeFloat(samples.data(), samples.size()));
+        CHECK(writer.finalize());
+    }
+    {
+        WavReader reader;
+        CHECK(reader.open(pitchPath));
+        CHECK(reader.frames() == 48000);
+        std::vector<float> plain(4096 * 2, 0.0f);
+        std::vector<float> identity(4096 * 2, 0.0f);
+        reader.mixInto(1000, 4096, plain.data(), 0, 1.0f, 1.0f);
+        reader.mixIntoPitched(1000, 4096, identity.data(), 0, 1.0f, 1.0f, 1.0, 1.0);
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < plain.size(); ++i) {
+            CHECK(std::isfinite(identity[i]));
+            maxDiff = std::max(maxDiff, std::fabs(plain[i] - identity[i]));
+        }
+        CHECK(maxDiff < 0.002f);
+
+        std::vector<float> up(48000 * 2, 0.0f);
+        reader.mixIntoPitched(0, 48000, up.data(), 0, 1.0f, 1.0f, 1.0, 2.0);
+        int crossings = 0;
+        float peak = 0.0f;
+        for (int i = 9600; i < 38400; ++i) {
+            CHECK(std::isfinite(up[2 * i]));
+            if (up[2 * (i - 1)] <= 0.0f && up[2 * i] > 0.0f) {
+                ++crossings;
+            }
+            peak = std::max(peak, std::fabs(up[2 * i]));
+        }
+        const float freq = static_cast<float>(crossings) /
+                           (static_cast<float>(38400 - 9600) / 48000.0f);
+        CHECK(freq > 820.0f && freq < 940.0f);
+        CHECK(peak > 0.4f && peak < 0.65f);
+        // Silence stays silent before the source starts.
+        std::vector<float> before(512 * 2, 0.0f);
+        reader.mixIntoPitched(-4096, 512, before.data(), 0, 1.0f, 1.0f, 1.0, 2.0);
+        for (float v : before) {
+            CHECK(v == 0.0f);
+        }
+        // Block-split invariance: 512-frame chunks equal one 4096-frame call.
+        std::vector<float> chunked(4096 * 2, 0.0f);
+        for (uint32_t off = 0; off < 4096; off += 512) {
+            reader.mixIntoPitched(2000 + static_cast<int64_t>(off), 512, chunked.data(),
+                                  off, 1.0f, 1.0f, 1.0, 1.5);
+        }
+        std::vector<float> single(4096 * 2, 0.0f);
+        reader.mixIntoPitched(2000, 4096, single.data(), 0, 1.0f, 1.0f, 1.0, 1.5);
+        float splitDiff = 0.0f;
+        for (size_t i = 0; i < single.size(); ++i) {
+            splitDiff = std::max(splitDiff, std::fabs(single[i] - chunked[i]));
+        }
+        CHECK(splitDiff < 1e-6f);
+        reader.close();
+    }
+    std::remove(pitchPath.c_str());
+
     std::remove(stereoPath.c_str());
     std::remove(monoPath.c_str());
     std::remove("/tmp/studio_wav_test_bad.wav");

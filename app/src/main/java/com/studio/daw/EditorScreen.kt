@@ -666,6 +666,23 @@ fun EditorScreen(
         status = "Clip speed " + (newSpeed * 100f).roundToInt() + "% — pitch follows."
     }
 
+    fun setClipPitch(ref: ClipRef, deltaSemitones: Float) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val next = (clip.pitchSemitones + deltaSemitones).coerceIn(-12f, 12f)
+        if (next == clip.pitchSemitones) return
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) it.copy(pitchSemitones = next) else it },
+        )
+        status = "Clip pitch " + formatClipPitch(next) + " — duration unchanged."
+    }
+
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
         val current = project ?: return
         val track = current.tracks.getOrNull(ref.trackIndex) ?: return
@@ -2211,6 +2228,59 @@ fun EditorScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
+                                            text = "PITCH",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                        BarButton(
+                                            text = "−",
+                                            onClick = { setClipPitch(selectedInfo.first, -1f) },
+                                            enabled = !recording && clip.pitchSemitones > -12f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Lower clip pitch by 1 semitone",
+                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                text = "SEMITONES",
+                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
+                                                color = StudioTextMuted,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = formatClipPitch(clip.pitchSemitones),
+                                                style = StudioReadoutSmall,
+                                                color = if (clip.pitchSemitones != 0f) StudioTextPrimary else StudioTextMuted,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                modifier = Modifier.width(46.dp),
+                                            )
+                                        }
+                                        BarButton(
+                                            text = "+",
+                                            onClick = { setClipPitch(selectedInfo.first, 1f) },
+                                            enabled = !recording && clip.pitchSemitones < 12f,
+                                            accent = false,
+                                            height = 30.dp,
+                                            modifier = Modifier.width(30.dp),
+                                            contentDescription = "Raise clip pitch by 1 semitone",
+                                        )
+                                        Text(
+                                            text = "no speed change",
+                                            style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.4.sp),
+                                            color = StudioTextMuted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
                                             text = "LINK",
                                             style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
                                             color = StudioTextSecondary,
@@ -2725,6 +2795,11 @@ private fun formatClipGainDb(db: Float): String {
 
 private fun formatClipSpeed(speed: Float): String = (speed.coerceIn(0.5f, 2f) * 100f).roundToInt().toString() + "%"
 
+private fun formatClipPitch(semitones: Float): String {
+    val rounded = semitones.roundToInt()
+    return if (rounded == 0) "0 st" else String.format(Locale.US, "%+d st", rounded)
+}
+
 private fun formatFade(ms: Long): String =
     if (ms <= 0L) "OFF" else String.format(Locale.US, "%.2f s", ms / 1000.0)
 
@@ -2755,6 +2830,7 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(clip.file)
             append(',').append(clip.safeFadeInMs()).append(',').append(clip.safeFadeOutMs())
             append(',').append(clip.gainDb).append(',').append(clip.speed)
+            append(',').append(clip.pitchSemitones)
         }
         append("|auto")
         track.automation.forEach { point ->
@@ -2818,7 +2894,8 @@ private fun appendTrackClips(
         sb.append(store.clipFile(project, clip).absolutePath).append('\t')
         sb.append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\t')
         sb.append(clip.gainDb.coerceIn(-24f, 12f)).append('\t')
-        sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\n')
+        sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\t')
+        sb.append(clip.pitchSemitones.coerceIn(-12f, 12f)).append('\n')
     }
 }
 

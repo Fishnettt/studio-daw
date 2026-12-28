@@ -250,6 +250,27 @@ class ProjectModelTest {
     }
 
     @Test
+    fun clipPitchDefaultsToZeroAndSurvivesJson() {
+        val clip = Clip(id = "c", file = "clips/c.wav", durationMs = 1000)
+        assertEquals(0f, clip.pitchSemitones, 0f)
+        val p = Project(
+            id = "p",
+            name = "Pitch",
+            createdAt = 0L,
+            modifiedAt = 0L,
+            tracks = listOf(
+                Track(
+                    id = "t",
+                    name = "T",
+                    colorIndex = 0,
+                    clips = listOf(clip.copy(gainDb = -3f, speed = 1.25f, pitchSemitones = -5f)),
+                ),
+            ),
+        )
+        assertEquals(p, adapter.fromJson(adapter.toJson(p)))
+    }
+
+    @Test
     fun automationEnvelopeInterpolatesAndHolds() {
         val lane = listOf(AutomationPoint(1000, 0.2f), AutomationPoint(3000, 1.0f))
         assertEquals(0.2f, lane.automationGainAt(0), 1e-4f)

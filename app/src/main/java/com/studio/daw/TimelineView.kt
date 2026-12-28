@@ -770,7 +770,7 @@ private fun ClipBlock(
                 )
             }
         }
-        if (clip.gainDb != 0f || clip.speed != 1f) {
+        if (clip.gainDb != 0f || clip.speed != 1f || clip.pitchSemitones != 0f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -786,6 +786,10 @@ private fun ClipBlock(
                         if (clip.gainDb != 0f && clip.speed != 1f) append(" · ")
                         if (clip.speed != 1f) {
                             append((clip.speed * 100f).roundToInt()).append("%")
+                        }
+                        if (clip.pitchSemitones != 0f) {
+                            if (clip.gainDb != 0f || clip.speed != 1f) append(" · ")
+                            append(formatClipPitchSt(clip.pitchSemitones))
                         }
                     },
                     style = StudioReadoutSmall.copy(fontSize = 7.sp),
@@ -876,6 +880,11 @@ private fun ClipWaveform(
             )
         }
     }
+}
+
+private fun formatClipPitchSt(semitones: Float): String {
+    val rounded = semitones.roundToInt()
+    return if (rounded == 0) "0 st" else String.format(java.util.Locale.US, "%+d st", rounded)
 }
 
 private fun formatClipGainDb(db: Float): String {

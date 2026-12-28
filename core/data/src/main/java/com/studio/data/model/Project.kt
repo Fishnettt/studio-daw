@@ -287,6 +287,8 @@ data class Clip(
     val gainDb: Float = 0f,
     /** Tape-style speed 0.5..2.0: changes length and pitch together. */
     val speed: Float = 1f,
+    /** Independent pitch shift in semitones (-12..+12); duration stays fixed. */
+    val pitchSemitones: Float = 0f,
 )
 
 /** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */

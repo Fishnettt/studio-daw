@@ -249,9 +249,11 @@ struct Timeline {
         // Linear fade envelopes at the clip edges, in timeline frames.
         int64_t fadeInFrames = 0;
         int64_t fadeOutFrames = 0;
-        // Clip-level DSP: gain (linear, from dB) and tape-style speed.
+        // Clip-level DSP: gain (linear, from dB), tape-style speed, and an
+        // independent pitch ratio (2^(semitones/12), 1 = no shift).
         float gain = 1.0f;
         double speed = 1.0;
+        double pitch = 1.0;
         std::unique_ptr<WavReader> reader;
     };
     // Beat sequencer (step grid rendered natively on the master bus).
@@ -398,6 +400,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double fadeOutMs = 0.0;
             double gainDb = 0.0;
             double speed = 1.0;
+            double pitchSemitones = 0.0;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -418,6 +421,12 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 if (tokens.size() >= 10) {
                     // Followed by tape-style speed (0.5..2.0).
                     speed = std::clamp(std::strtod(tokens[9].c_str(), nullptr), 0.5, 2.0);
+                }
+                if (tokens.size() >= 11) {
+                    // Independent pitch shift in semitones (-12..+12), does
+                    // not change the clip's duration (that is [speed]).
+                    pitchSemitones = std::clamp(std::strtod(tokens[10].c_str(), nullptr),
+                                                -12.0, 12.0);
                 }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
@@ -478,6 +487,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             clip.fadeOutFrames = fadeOutFrames;
             clip.gain = static_cast<float>(std::pow(10.0, gainDb / 20.0));
             clip.speed = speed;
+            clip.pitch = std::pow(2.0, pitchSemitones / 12.0);
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -1010,8 +1020,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
             const int64_t clipFrame = overlapStart - clip.startFrame + clip.sourceOffsetFrames;
             const int64_t clipFrames = clip.endFrame - clip.startFrame;
+            const bool pitched = std::fabs(clip.pitch - 1.0) > 1e-4;
             const bool plain = clip.fadeInFrames <= 0 && clip.fadeOutFrames <= 0 &&
-                               clip.gain == 1.0f && clip.speed == 1.0;
+                               clip.gain == 1.0f && clip.speed == 1.0 && !pitched;
             if (plain) {
                 clip.reader->mixInto(clipFrame, outFrames, trackScratch,
                                      static_cast<size_t>(dstOffset), 1.0f, 1.0f);
@@ -1020,8 +1031,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 // clip gain only scale this clip, then sum into the track.
                 const size_t clipSamples = static_cast<size_t>(outFrames) * 2;
                 std::fill_n(clipScratch, clipSamples, 0.0f);
-                clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f,
-                                     clip.speed);
+                if (pitched) {
+                    clip.reader->mixIntoPitched(clipFrame, outFrames, clipScratch, 0, 1.0f,
+                                                1.0f, clip.speed, clip.pitch);
+                } else {
+                    clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f,
+                                         clip.speed);
+                }
                 const int64_t localStart = overlapStart - clip.startFrame;
                 const float invIn = clip.fadeInFrames > 0
                     ? 1.0f / static_cast<float>(clip.fadeInFrames) : 0.0f;
