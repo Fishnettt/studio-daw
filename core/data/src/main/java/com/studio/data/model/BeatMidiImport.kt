@@ -84,7 +84,7 @@ fun importBeatMidi(bytes: ByteArray): MidiBeatImport {
     if (headerLength < 6L || 8L + headerLength > bytes.size.toLong()) {
         throw MidiImportException("Invalid MIDI header.")
     }
-    cur.skip(4) // format (0/1/2 all parsed the same way)
+    cur.skip(2) // format (0/1/2 all parsed the same way)
     cur.skip(2) // track count (tracks are read until the data runs out)
     val division = cur.u16()
     if (division and 0x8000 != 0) {

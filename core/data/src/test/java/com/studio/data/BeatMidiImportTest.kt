@@ -33,7 +33,7 @@ class BeatMidiImportTest {
         assertEquals(120, imported.bpm)
         assertEquals(1, imported.beat.bars)
         assertTrue(imported.beat.enabled)
-        assertEquals("roundtrip chain=" + imported.beat.chain + " notes=" + imported.noteCount + " bars=" + imported.beat.bars + " total=" + imported.totalBars, listOf(0, 1), imported.beat.chain)
+        assertEquals(listOf(0, 1), imported.beat.chain)
         assertFalse(imported.truncated)
         assertEquals(2, imported.totalBars)
         assertEquals(activeCount(source, 0) + activeCount(source, 1), imported.noteCount)
@@ -65,7 +65,7 @@ class BeatMidiImportTest {
             chain = listOf(0, 1, 0),
         )
         val imported = importBeatMidi(beatToMidi(source, 120))
-        assertTrue("trunc chain=" + imported.beat.chain + " notes=" + imported.noteCount + " bars=" + imported.beat.bars + " total=" + imported.totalBars, imported.truncated)
+        assertTrue(imported.truncated)
         assertEquals(5, imported.totalBars)
         assertEquals(2, imported.beat.bars)
         assertEquals(listOf(0, 1), imported.beat.chain)
