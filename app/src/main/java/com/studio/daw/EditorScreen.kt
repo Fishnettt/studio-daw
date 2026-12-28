@@ -85,7 +85,9 @@ import com.studio.data.model.Track
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
 import com.studio.data.model.automationEndMs
+import com.studio.data.model.MidiImportException
 import com.studio.data.model.beatToMidi
+import com.studio.data.model.importBeatMidi
 import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundLevel
@@ -1168,6 +1170,59 @@ fun EditorScreen(
         AudioEngine.pause()
         playing = false
         onBack()
+    }
+
+    val midiImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val current = project
+            when {
+                recording || exporting -> status = "Stop recording or exporting before importing MIDI."
+                current == null -> status = "Project is no longer available."
+                else -> {
+                    try {
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(16384)
+                            var total = 0
+                            while (total < 2 * 1024 * 1024) {
+                                val n = input.read(chunk)
+                                if (n <= 0) break
+                                total += n
+                                out.write(chunk, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                        if (bytes == null || bytes.isEmpty()) {
+                            status = "Could not read the MIDI file."
+                        } else {
+                            val imported = importBeatMidi(bytes)
+                            commit(
+                                current.copy(
+                                    bpm = imported.bpm ?: current.bpm,
+                                    beat = imported.beat,
+                                ),
+                            )
+                            val tempoText = imported.bpm?.let { " · " + it + " BPM" } ?: ""
+                            val truncText = if (imported.truncated) {
+                                " · first " + (imported.beat.bars * 2) + " bars kept"
+                            } else {
+                                ""
+                            }
+                            status = "MIDI in: " + imported.noteCount + " notes · pattern " +
+                                imported.beat.bars + "-bar A" +
+                                (if (imported.beat.chain.size > 1) "/B" else "") +
+                                tempoText + truncText + "."
+                        }
+                    } catch (e: MidiImportException) {
+                        status = e.message ?: "Could not import the MIDI file."
+                    } catch (e: Exception) {
+                        status = "Could not import the MIDI file."
+                    }
+                }
+            }
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -2326,6 +2381,9 @@ fun EditorScreen(
                         onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
                         onPreview = { sound, velocity ->
                             if (engineReady) AudioEngine.previewHit(sound, velocity)
+                        },
+                        onImportMidi = {
+                            midiImportLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "*/*"))
                         },
                         modifier = Modifier
                             .weight(1f)

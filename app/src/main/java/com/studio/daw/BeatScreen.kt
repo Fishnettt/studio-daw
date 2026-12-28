@@ -102,6 +102,7 @@ internal fun BeatPanel(
     locked: Boolean,
     onBeatChange: (BeatPattern, String?) -> Unit,
     onPreview: (Int, Float) -> Unit,
+    onImportMidi: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedSound by rememberSaveable { mutableStateOf(0) }
@@ -279,6 +280,14 @@ internal fun BeatPanel(
                     contentDescription = "Load " + preset.name + " into pattern " + patternLetter,
                 )
             }
+            BarButton(
+                text = "IMPORT .MID",
+                onClick = onImportMidi,
+                enabled = !locked,
+                accent = false,
+                height = 30.dp,
+                contentDescription = "Import a drum MIDI file into the beat grid",
+            )
         }
         Spacer(Modifier.height(6.dp))
         Row(
