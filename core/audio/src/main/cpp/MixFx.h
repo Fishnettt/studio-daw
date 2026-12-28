@@ -178,9 +178,9 @@ struct StudioLimiter {
     }
 };
 
-// Per-track de-esser: splits each channel with a one-pole low-pass (~6 kHz),
+// Per-track de-esser: splits each channel with a one-pole low-pass (~4 kHz; sibilance sits above it),
 // tracks the high-band envelope and ducks only the high band when sibilance
-// exceeds the threshold. amount 0 = bypass, 1 = full reduction to threshold.
+// exceeds the threshold. amount 0 = bypass, 1 = full duck to threshold.
 class StudioDeEsser {
 public:
     void reset() {
@@ -195,9 +195,9 @@ public:
         if (a <= 0.0001f || frames == 0) {
             return;
         }
-        constexpr float kSplitHz = 6000.0f;
+        constexpr float kSplitHz = 4000.0f;
         constexpr float kRate = 48000.0f;
-        constexpr float kThreshold = 0.16f; // ~ -16 dBFS on the high band
+        constexpr float kThreshold = 0.14f; // usable sibilance threshold on the high band
         constexpr float kAttack = 0.35f;
         constexpr float kRelease = 0.9994f; // ~ 35 ms at 48 kHz
         const float lowCoef = 1.0f - std::exp(-6.283185307179586f * kSplitHz / kRate);

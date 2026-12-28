@@ -774,7 +774,7 @@ private fun CompDialog(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (track.deEssAmount >= 0.01f) {
-                        "De-esser tames harsh S and SH sounds above 6 kHz before compression."
+                        "De-esser tames harsh S and SH sounds above 4 kHz before compression."
                     } else {
                         "De-esser is off. Raise it if vocal S sounds are piercing."
                     },
