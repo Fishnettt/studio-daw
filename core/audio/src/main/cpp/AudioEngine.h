@@ -89,6 +89,7 @@ public:
     bool setMasterGain(float gain);
     bool setTrackSends(int index, float reverb, float delay);
     bool setTrackComp(int index, bool enabled, float thresholdDb, float ratio);
+    bool setTrackDeEss(int index, float amount);
     bool setLimiterEnabled(bool enabled);
 
     // Auditions one synthesized drum hit on the output stream (works while the

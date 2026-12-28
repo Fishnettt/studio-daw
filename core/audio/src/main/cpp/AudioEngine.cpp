@@ -235,6 +235,10 @@ struct Timeline {
         float compThresholdDb = -18.0f;
         float compRatio = 4.0f;
         StudioCompressor comp;
+        // Pre-compressor de-esser insert (0 = bypass, 1 = full sibilance taming).
+        float deEssAmount = 0.0f;
+        bool deEssActive = false;
+        StudioDeEsser deEss;
         // Volume automation (AUTO lines): sorted (timeline frame, gain) points.
         // Rides the fader post-FX, including post-fader sends; empty = unity.
         std::vector<std::pair<int64_t, float>> automation;
@@ -349,6 +353,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 mix.compEnabled = std::strtol(tokens[10].c_str(), nullptr, 10) != 0;
                 mix.compThresholdDb = std::clamp(std::strtof(tokens[11].c_str(), nullptr), -60.0f, 0.0f);
                 mix.compRatio = std::clamp(std::strtof(tokens[12].c_str(), nullptr), 1.0f, 20.0f);
+            }
+            if (tokens.size() >= 14) {
+                // Vocal chain format adds the de-esser amount after the compressor.
+                mix.deEssAmount = std::clamp(std::strtof(tokens[13].c_str(), nullptr), 0.0f, 1.0f);
+                mix.deEssActive = mix.deEssAmount > 0.0005f;
             }
             configureTrackEq(mix);
         } else if (tokens[0] == "MASTER") {
@@ -823,6 +832,11 @@ bool AudioEngine::setTrackComp(int index, bool enabled, float thresholdDb, float
                        std::clamp(ratio, 1.0f, 20.0f), enabled ? 1.0f : 0.0f);
 }
 
+bool AudioEngine::setTrackDeEss(int index, float amount) {
+    return pushCommand(CommandType::SetTrackDeEss, index,
+                       std::clamp(amount, 0.0f, 1.0f));
+}
+
 bool AudioEngine::setLimiterEnabled(bool enabled) {
     return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
 }
@@ -1075,6 +1089,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 trackScratch[i + 1] = mix.eq[2].process(
                     mix.eq[1].process(mix.eq[0].process(trackScratch[i + 1], 1), 1), 1);
             }
+        }
+        if (mix.deEssActive) {
+            mix.deEss.process(trackScratch, frames, mix.deEssAmount);
         }
         if (mix.compEnabled) {
             mix.comp.process(trackScratch, frames, true, mix.compThresholdDb, mix.compRatio);
@@ -1500,6 +1517,17 @@ void AudioEngine::renderLoop() {
                         const bool on = command.value3 > 0.5f;
                         if (!on && mix.compEnabled) mix.comp.reset();
                         mix.compEnabled = on;
+                    }
+                    break;
+                }
+                case CommandType::SetTrackDeEss: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.deEssAmount = std::clamp(command.value, 0.0f, 1.0f);
+                        const bool on = mix.deEssAmount > 0.0005f;
+                        if (!on && mix.deEssActive) mix.deEss.reset();
+                        mix.deEssActive = on;
                     }
                     break;
                 }

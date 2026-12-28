@@ -285,6 +285,64 @@ int main() {
     }
     std::remove(pitchPath.c_str());
 
+    {
+        // De-esser: ducks the high band on sibilant signal, leaves lows alone.
+        const uint32_t frames = 4800;
+        auto make = [&](float lowAmp, float highAmp) {
+            std::vector<float> buf(frames * 2, 0.0f);
+            for (uint32_t i = 0; i < frames; ++i) {
+                const float low = lowAmp * std::sin(6.2831853f * 200.0f * i / 48000.0f);
+                const float high = highAmp * std::sin(6.2831853f * 8000.0f * i / 48000.0f);
+                buf[2 * i] = low + high;
+                buf[2 * i + 1] = low + high;
+            }
+            return buf;
+        };
+        auto rms = [&](const std::vector<float>& buf) {
+            double sum = 0.0;
+            for (float v : buf) sum += static_cast<double>(v) * v;
+            return std::sqrt(sum / static_cast<double>(buf.size()));
+        };
+        StudioDeEsser bypass;
+        std::vector<float> raw = make(0.3f, 0.5f);
+        std::vector<float> same = raw;
+        bypass.process(same.data(), frames, 0.0f);
+        float bypassDiff = 0.0f;
+        for (size_t i = 0; i < raw.size(); ++i) bypassDiff = std::max(bypassDiff, std::fabs(raw[i] - same[i]));
+        CHECK(bypassDiff == 0.0f);
+
+        StudioDeEsser ess;
+        std::vector<float> ducked = raw;
+        ess.process(ducked.data(), frames, 1.0f);
+        const float rawRms = rms(raw);
+        const float duckedRms = rms(ducked);
+        CHECK(duckedRms < rawRms * 0.88f);
+        CHECK(duckedRms > rawRms * 0.6f);
+        bool allFinite = true;
+        float peak = 0.0f;
+        for (float v : ducked) {
+            allFinite = allFinite && std::isfinite(v);
+            peak = std::max(peak, std::fabs(v));
+        }
+        CHECK(allFinite);
+        CHECK(peak < 1.2f);
+
+        std::vector<float> lowOnly = make(0.5f, 0.0f);
+        const float lowRawRms = rms(lowOnly);
+        StudioDeEsser lowEss;
+        lowEss.process(lowOnly.data(), frames, 1.0f);
+        const float lowAfterRms = rms(lowOnly);
+        CHECK(lowAfterRms > lowRawRms * 0.98f);
+        CHECK(lowAfterRms < lowRawRms * 1.02f);
+
+        std::vector<float> again = raw;
+        ess.reset();
+        ess.process(again.data(), frames, 1.0f);
+        float repeatDiff = 0.0f;
+        for (size_t i = 0; i < again.size(); ++i) repeatDiff = std::max(repeatDiff, std::fabs(again[i] - ducked[i]));
+        CHECK(repeatDiff < 1e-6f);
+    }
+
     std::remove(stereoPath.c_str());
     std::remove(monoPath.c_str());
     std::remove("/tmp/studio_wav_test_bad.wav");

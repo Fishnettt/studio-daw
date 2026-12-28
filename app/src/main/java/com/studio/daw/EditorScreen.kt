@@ -82,6 +82,8 @@ import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.TrackPreset
+import com.studio.data.model.withPreset
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
 import com.studio.data.model.automationEndMs
@@ -276,6 +278,22 @@ fun EditorScreen(
     fun changeCompRatio(index: Int, value: Float) {
         val track = project?.tracks?.getOrNull(index) ?: return
         changeComp(index, track.compEnabled, track.compThresholdDb, value)
+    }
+
+    fun changeDeEss(index: Int, value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        mutateTrack(index) { it.copy(deEssAmount = v) }
+        AudioEngine.setTrackDeEss(index, v)
+    }
+
+    fun applyTrackPreset(index: Int, preset: TrackPreset) {
+        val updated = mutateTrack(index) { it.withPreset(preset) } ?: return
+        val track = updated.tracks.getOrNull(index) ?: return
+        AudioEngine.setTrackEq(index, track.eqLowDb, track.eqMidDb, track.eqHighDb)
+        AudioEngine.setTrackComp(index, track.compEnabled, track.compThresholdDb, track.compRatio)
+        AudioEngine.setTrackSends(index, track.reverbSend, track.delaySend)
+        AudioEngine.setTrackDeEss(index, track.deEssAmount)
+        status = (track.name.ifBlank { "Track ${index + 1}" }) + ": " + preset.name + " preset applied."
     }
 
     fun changeSends(index: Int, reverb: Float, delay: Float) {
@@ -1280,6 +1298,7 @@ fun EditorScreen(
                 track.compThresholdDb,
                 track.compRatio,
             )
+            AudioEngine.setTrackDeEss(index, track.deEssAmount)
         }
         AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
         AudioEngine.setLoop(loopEnabled, projectTransportMs(target))
@@ -2003,6 +2022,8 @@ fun EditorScreen(
                         onLimiterToggle = { toggleLimiter() },
                         onReverbSendChange = { index, value -> changeReverbSend(index, value) },
                         onDelaySendChange = { index, value -> changeDelaySend(index, value) },
+                        onDeEssChange = { index, value -> changeDeEss(index, value) },
+                        onPresetApply = { index, preset -> applyTrackPreset(index, preset) },
                         simpleMode = !proMode,
                         modifier = Modifier
                             .weight(1f)
@@ -2881,7 +2902,7 @@ private fun projectStructureKey(project: Project): String = buildString {
     append(project.tracks.size)
     project.tracks.forEach { track ->
         append('|').append(track.id).append(':').append(if (track.frozen) '1' else '0')
-            .append(track.frozenFile ?: "")
+            .append(track.frozenFile ?: "").append(',').append(track.deEssAmount)
         track.clips.forEach { clip ->
             append(';').append(clip.id).append(',').append(clip.startMs).append(',')
             append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
@@ -2936,7 +2957,8 @@ private fun appendTrackLine(sb: StringBuilder, track: Track) {
     sb.append(track.eqHighDb).append('\t')
     sb.append(track.reverbSend).append('\t').append(track.delaySend).append('\t')
     sb.append(if (track.compEnabled) '1' else '0').append('\t')
-    sb.append(track.compThresholdDb).append('\t').append(track.compRatio).append('\n')
+    sb.append(track.compThresholdDb).append('\t').append(track.compRatio).append('\t')
+    sb.append(track.deEssAmount.coerceIn(0f, 1f)).append('\n')
 }
 
 private fun appendTrackClips(

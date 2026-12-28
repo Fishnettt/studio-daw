@@ -178,6 +178,58 @@ struct StudioLimiter {
     }
 };
 
+// Per-track de-esser: splits each channel with a one-pole low-pass (~6 kHz),
+// tracks the high-band envelope and ducks only the high band when sibilance
+// exceeds the threshold. amount 0 = bypass, 1 = full reduction to threshold.
+class StudioDeEsser {
+public:
+    void reset() {
+        mLowL = 0.0f;
+        mLowR = 0.0f;
+        mEnvL = 0.0f;
+        mEnvR = 0.0f;
+    }
+
+    void process(float* stereo, uint32_t frames, float amount) {
+        const float a = std::clamp(amount, 0.0f, 1.0f);
+        if (a <= 0.0001f || frames == 0) {
+            return;
+        }
+        constexpr float kSplitHz = 6000.0f;
+        constexpr float kRate = 48000.0f;
+        constexpr float kThreshold = 0.16f; // ~ -16 dBFS on the high band
+        constexpr float kAttack = 0.35f;
+        constexpr float kRelease = 0.9994f; // ~ 35 ms at 48 kHz
+        const float lowCoef = 1.0f - std::exp(-6.283185307179586f * kSplitHz / kRate);
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float l = stereo[n * 2];
+            const float r = stereo[n * 2 + 1];
+            mLowL += lowCoef * (l - mLowL);
+            mLowR += lowCoef * (r - mLowR);
+            const float highL = l - mLowL;
+            const float highR = r - mLowR;
+            const float absL = std::fabs(highL);
+            const float absR = std::fabs(highR);
+            mEnvL = absL > mEnvL ? mEnvL + kAttack * (absL - mEnvL) : mEnvL * kRelease;
+            mEnvR = absR > mEnvR ? mEnvR + kAttack * (absR - mEnvR) : mEnvR * kRelease;
+            const float gL = mEnvL > kThreshold
+                                 ? 1.0f - a * std::min(1.0f, (mEnvL - kThreshold) / mEnvL)
+                                 : 1.0f;
+            const float gR = mEnvR > kThreshold
+                                 ? 1.0f - a * std::min(1.0f, (mEnvR - kThreshold) / mEnvR)
+                                 : 1.0f;
+            stereo[n * 2] = mLowL + highL * gL;
+            stereo[n * 2 + 1] = mLowR + highR * gR;
+        }
+    }
+
+private:
+    float mLowL = 0.0f;
+    float mLowR = 0.0f;
+    float mEnvL = 0.0f;
+    float mEnvR = 0.0f;
+};
+
 // Per-render-context effect state (render thread owns one, export owns one).
 struct MixState {
     StudioReverb reverb;

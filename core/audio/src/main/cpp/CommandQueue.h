@@ -73,6 +73,7 @@ enum class CommandType : uint8_t {
     SetTrackSends, // index = track, value = reverb send, value2 = delay send (0..1)
     SetLimiter,    // index = enabled (0/1)
     SetTrackComp,  // index = track, value = threshold dB, value2 = ratio, value3 = enabled
+    SetTrackDeEss, // index = track, value = de-esser amount (0..1)
     PreviewHit,    // index = drum sound (0..7), value = velocity (0..1)
 };
 

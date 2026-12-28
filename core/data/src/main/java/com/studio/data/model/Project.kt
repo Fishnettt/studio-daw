@@ -254,6 +254,8 @@ data class Track(
     val clips: List<Clip> = emptyList(),
     /** Fader-ride volume automation over time; empty = fixed fader. */
     val automation: List<AutomationPoint> = emptyList(),
+    /** Pre-compressor de-esser amount (0 = bypass, 1 = full sibilance taming). */
+    val deEssAmount: Float = 0f,
 )
 
 /** One breakpoint on a track's volume automation lane. */

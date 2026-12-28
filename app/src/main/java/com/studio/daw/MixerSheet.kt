@@ -3,7 +3,9 @@ package com.studio.daw
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
+import com.studio.data.model.TrackPreset
+import com.studio.data.model.trackPresets
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
 import com.studio.design.StudioHairline
@@ -97,12 +101,15 @@ fun MixerPanel(
     onLimiterToggle: () -> Unit,
     onReverbSendChange: (Int, Float) -> Unit,
     onDelaySendChange: (Int, Float) -> Unit,
+    onDeEssChange: (Int, Float) -> Unit = { _, _ -> },
+    onPresetApply: (Int, TrackPreset) -> Unit = { _, _ -> },
     simpleMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var eqIndex by remember { mutableStateOf<Int?>(null) }
     var sendIndex by remember { mutableStateOf<Int?>(null) }
     var compIndex by remember { mutableStateOf<Int?>(null) }
+    var presetIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
     var cpuLoad by remember { mutableFloatStateOf(0f) }
@@ -206,6 +213,7 @@ fun MixerPanel(
                         onOpenEq = { eqIndex = index },
                         onOpenComp = { compIndex = index },
                         onOpenSend = { sendIndex = index },
+                        onOpenPreset = { presetIndex = index },
                     )
                 }
             }
@@ -264,7 +272,21 @@ fun MixerPanel(
             onEnabledChange = { enabled -> onCompEnabledChange(compingIndex, enabled) },
             onThresholdChange = { value -> onCompThresholdChange(compingIndex, value) },
             onRatioChange = { value -> onCompRatioChange(compingIndex, value) },
+            onDeEssChange = { value -> onDeEssChange(compingIndex, value) },
             onDismiss = { compIndex = null },
+        )
+    }
+    val presettingIndex = presetIndex
+    val presettingTrack = presettingIndex?.let { tracks.getOrNull(it) }
+    if (presettingIndex != null && presettingTrack != null) {
+        PresetDialog(
+            index = presettingIndex,
+            track = presettingTrack,
+            onApply = { preset ->
+                onPresetApply(presettingIndex, preset)
+                presetIndex = null
+            },
+            onDismiss = { presetIndex = null },
         )
     }
 }
@@ -408,8 +430,10 @@ private fun ChannelStrip(
     onOpenEq: () -> Unit,
     onOpenComp: () -> Unit,
     onOpenSend: () -> Unit,
+    onOpenPreset: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
+    val deEssActive = track.deEssAmount >= 0.01f
     val eqActive = abs(track.eqLowDb) >= 0.05f || abs(track.eqMidDb) >= 0.05f ||
         abs(track.eqHighDb) >= 0.05f
     val sendsActive = track.reverbSend >= 0.01f || track.delaySend >= 0.01f
@@ -533,10 +557,11 @@ private fun ChannelStrip(
             BarButton(
                 text = "COMP",
                 onClick = onOpenComp,
-                active = track.compEnabled,
+                active = track.compEnabled || deEssActive,
                 height = 28.dp,
                 modifier = Modifier.fillMaxWidth(),
-                contentDescription = "Compressor for $name" + if (track.compEnabled) ", on" else ", off",
+                contentDescription = "Compressor and de-esser for $name" +
+                    if (track.compEnabled || deEssActive) ", active" else ", off",
             )
             Spacer(Modifier.height(4.dp))
             BarButton(
@@ -546,6 +571,15 @@ private fun ChannelStrip(
                 height = 28.dp,
                 modifier = Modifier.fillMaxWidth(),
                 contentDescription = "Reverb and delay sends for $name" + if (sendsActive) ", active" else "",
+            )
+            Spacer(Modifier.height(4.dp))
+            BarButton(
+                text = "PRESET",
+                onClick = onOpenPreset,
+                active = eqActive || track.compEnabled || sendsActive || deEssActive,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Channel presets for $name",
             )
         }
     }
@@ -636,6 +670,7 @@ private fun CompDialog(
     onEnabledChange: (Boolean) -> Unit,
     onThresholdChange: (Float) -> Unit,
     onRatioChange: (Float) -> Unit,
+    onDeEssChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
@@ -724,6 +759,28 @@ private fun CompDialog(
                     desc = "Compressor ratio ${String.format(Locale.US, "%.1f", track.compRatio)} to one",
                     onChange = onRatioChange,
                 )
+                Spacer(Modifier.height(12.dp))
+                CompSlider(
+                    label = "De-ess",
+                    valueText = (track.deEssAmount.coerceIn(0f, 1f) * 100f).roundToInt().toString() + "%",
+                    value = track.deEssAmount.coerceIn(0f, 1f),
+                    range = 0f..1f,
+                    steps = 19,
+                    color = color,
+                    enabled = true,
+                    desc = "De-esser level percent",
+                    onChange = onDeEssChange,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (track.deEssAmount >= 0.01f) {
+                        "De-esser tames harsh S and SH sounds above 6 kHz before compression."
+                    } else {
+                        "De-esser is off. Raise it if vocal S sounds are piercing."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
             }
         },
         confirmButton = {
@@ -731,6 +788,7 @@ private fun CompDialog(
                 TextButton(onClick = {
                     onThresholdChange(-18f)
                     onRatioChange(4f)
+                    onDeEssChange(0f)
                 }) {
                     Text(
                         text = "RESET",
@@ -1105,4 +1163,83 @@ private fun biquadResponseDb(
     val denIm = -(a1 * s1 + a2 * s2)
     val mag = sqrt(numRe * numRe + numIm * numIm) / sqrt(denRe * denRe + denIm * denIm)
     return 20.0 * log10(mag.coerceAtLeast(1e-9))
+}
+
+
+@Composable
+private fun PresetDialog(
+    index: Int,
+    track: Track,
+    onApply: (TrackPreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val name = track.name.ifBlank { "Track ${index + 1}" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "CHANNEL PRESET",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.3.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "Sets EQ, compressor, sends and de-esser in one tap. Undo restores the previous chain.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                trackPresets().forEach { preset ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onApply(preset) }
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "Apply " + preset.name + " preset to $name"
+                            }
+                            .padding(vertical = 9.dp, horizontal = 6.dp),
+                    ) {
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StudioTextPrimary,
+                        )
+                        Text(
+                            text = preset.hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary,
+                        )
+                    }
+                    Hairline()
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "DONE",
+                    style = StudioSectionLabel.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+                    color = Accent,
+                )
+            }
+        },
+    )
 }

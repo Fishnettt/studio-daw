@@ -77,6 +77,7 @@ object AudioEngine {
     external fun setTrackSends(index: Int, reverb: Float, delay: Float): Boolean
 
     external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
+    external fun setTrackDeEss(index: Int, amount: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
 
     /** Auditions one synthesized drum hit (0..7) at [velocity] (0..1); works while stopped. */
