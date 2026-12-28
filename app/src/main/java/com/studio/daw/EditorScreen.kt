@@ -404,22 +404,39 @@ fun EditorScreen(
 
     // --- Track edits ---
 
-    fun setAutomation(index: Int, raw: List<AutomationPoint>) {
+    fun setAutomation(index: Int, lane: AutoLane, raw: List<AutomationPoint>) {
         val current = project ?: return
         val track = current.tracks.getOrNull(index) ?: return
-        val points = raw.normalizedAutomation()
-        if (points == track.automation) return
+        val points = when (lane) {
+            AutoLane.Volume -> raw.normalizedAutomation()
+            AutoLane.Pan -> raw.normalizedAutomation(-1f, 1f)
+            AutoLane.Reverb, AutoLane.Delay -> raw.normalizedAutomation(0f, 1f)
+        }
+        val existing = when (lane) {
+            AutoLane.Volume -> track.automation
+            AutoLane.Pan -> track.panAutomation
+            AutoLane.Reverb -> track.reverbAutomation
+            AutoLane.Delay -> track.delayAutomation
+        }
+        if (points == existing) return
         commit(
             current.copy(
                 tracks = current.tracks.map {
-                    if (it.id == track.id) it.copy(automation = points) else it
+                    if (it.id != track.id) {
+                        it
+                    } else when (lane) {
+                        AutoLane.Volume -> it.copy(automation = points)
+                        AutoLane.Pan -> it.copy(panAutomation = points)
+                        AutoLane.Reverb -> it.copy(reverbAutomation = points)
+                        AutoLane.Delay -> it.copy(delayAutomation = points)
+                    }
                 },
             ),
         )
         status = if (points.isEmpty()) {
-            "Automation cleared on " + track.name + "."
+            lane.title + " automation cleared on " + track.name + "."
         } else {
-            "Automation: " + points.size + " points on " + track.name + "."
+            "Automation: " + points.size + " points · " + lane.title.lowercase() + " · " + track.name + "."
         }
     }
 
@@ -2496,16 +2513,17 @@ fun EditorScreen(
                     val autoDuration = maxOf(
                         projectTransportMs(current),
                         autoTrack.automation.maxOfOrNull { it.timeMs } ?: 0L,
+                        autoTrack.panAutomation.maxOfOrNull { it.timeMs } ?: 0L,
+                        autoTrack.reverbAutomation.maxOfOrNull { it.timeMs } ?: 0L,
+                        autoTrack.delayAutomation.maxOfOrNull { it.timeMs } ?: 0L,
                         4000L,
                     )
                     AutomationDialog(
-                        trackName = autoTrack.name,
-                        trackColor = TrackColors[autoTrack.colorIndex.coerceIn(0, TrackColors.lastIndex)],
-                        points = autoTrack.automation,
+                        track = autoTrack,
                         durationMs = autoDuration,
                         playheadMs = playheadMs,
                         locked = recording || exporting,
-                        onChange = { points -> setAutomation(autoIndex, points) },
+                        onChange = { lane, points -> setAutomation(autoIndex, lane, points) },
                         onDismiss = { automationTrackIndex = null },
                     )
                 }
@@ -2915,6 +2933,18 @@ private fun projectStructureKey(project: Project): String = buildString {
         track.automation.forEach { point ->
             append(',').append(point.timeMs).append(':').append(point.gain)
         }
+        append("|pan")
+        track.panAutomation.forEach { point ->
+            append(',').append(point.timeMs).append(':').append(point.gain)
+        }
+        append("|rev")
+        track.reverbAutomation.forEach { point ->
+            append(',').append(point.timeMs).append(':').append(point.gain)
+        }
+        append("|dly")
+        track.delayAutomation.forEach { point ->
+            append(',').append(point.timeMs).append(':').append(point.gain)
+        }
     }
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
@@ -3034,6 +3064,18 @@ private fun projectTransportMs(project: Project): Long {
 private fun appendAutomationLines(sb: StringBuilder, trackIndex: Int, track: Track) {
     for (point in track.automation.normalizedAutomation()) {
         sb.append("AUTO\t").append(trackIndex).append('\t').append(point.timeMs).append('\t')
+        sb.append(point.gain).append('\n')
+    }
+    for (point in track.panAutomation.normalizedAutomation(-1f, 1f)) {
+        sb.append("PAN\t").append(trackIndex).append('\t').append(point.timeMs).append('\t')
+        sb.append(point.gain).append('\n')
+    }
+    for (point in track.reverbAutomation.normalizedAutomation(0f, 1f)) {
+        sb.append("REV\t").append(trackIndex).append('\t').append(point.timeMs).append('\t')
+        sb.append(point.gain).append('\n')
+    }
+    for (point in track.delayAutomation.normalizedAutomation(0f, 1f)) {
+        sb.append("DLY\t").append(trackIndex).append('\t').append(point.timeMs).append('\t')
         sb.append(point.gain).append('\n')
     }
 }

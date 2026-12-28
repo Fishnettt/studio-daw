@@ -9,6 +9,7 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.automationEndMs
 import com.studio.data.model.automationGainAt
+import com.studio.data.model.automationValueAt
 import com.studio.data.model.maxFadeMs
 import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
@@ -313,6 +314,45 @@ class ProjectModelTest {
         assertEquals(2500L, p.automationEndMs())
         assertEquals(p, adapter.fromJson(adapter.toJson(p)))
         assertEquals(0L, Project(id = "q", name = "Q", createdAt = 0L, modifiedAt = 0L).automationEndMs())
+    }
+
+    @Test
+    fun panAndSendLanesUseCustomRangesAndDefaults() {
+        val lane = listOf(AutomationPoint(0, -1f), AutomationPoint(1000, 1f))
+        assertEquals(0f, lane.automationGainAt(500), 1e-4f)
+        assertEquals(0.25f, emptyList<AutomationPoint>().automationValueAt(100, 0.25f), 1e-4f)
+        val raw = listOf(AutomationPoint(2000, 4f), AutomationPoint(1000, -3f), AutomationPoint(-1, 0f))
+        assertEquals(
+            listOf(AutomationPoint(1000, -1f), AutomationPoint(2000, 1f)),
+            raw.normalizedAutomation(-1f, 1f),
+        )
+        assertEquals(
+            listOf(AutomationPoint(1000, 0f), AutomationPoint(2000, 1f)),
+            raw.normalizedAutomation(0f, 1f),
+        )
+    }
+
+    @Test
+    fun extendedAutomationLanesSurviveJsonAndExtendProject() {
+        val p = Project(
+            id = "p",
+            name = "Auto2",
+            createdAt = 0L,
+            modifiedAt = 0L,
+            tracks = listOf(
+                Track(
+                    id = "t",
+                    name = "T",
+                    colorIndex = 0,
+                    automation = listOf(AutomationPoint(1000, 0.5f)),
+                    panAutomation = listOf(AutomationPoint(0, -0.5f), AutomationPoint(4000, 0.5f)),
+                    reverbAutomation = listOf(AutomationPoint(3200, 0.3f)),
+                    delayAutomation = listOf(AutomationPoint(2600, 0.2f)),
+                ),
+            ),
+        )
+        assertEquals(4000L, p.automationEndMs())
+        assertEquals(p, adapter.fromJson(adapter.toJson(p)))
     }
 
     @Test

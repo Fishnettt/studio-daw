@@ -256,6 +256,12 @@ data class Track(
     val automation: List<AutomationPoint> = emptyList(),
     /** Pre-compressor de-esser amount (0 = bypass, 1 = full sibilance taming). */
     val deEssAmount: Float = 0f,
+    /** Pan automation (-1..1); empty = the Pan knob value. */
+    val panAutomation: List<AutomationPoint> = emptyList(),
+    /** Reverb-send automation (0..1); empty = the Send knob value. */
+    val reverbAutomation: List<AutomationPoint> = emptyList(),
+    /** Delay-send automation (0..1); empty = the Send knob value. */
+    val delayAutomation: List<AutomationPoint> = emptyList(),
 )
 
 /** One breakpoint on a track's volume automation lane. */
@@ -315,10 +321,13 @@ fun Project.totalDurationMs(): Long =
 
 
 /** Sorted, de-duplicated automation lane; at equal times the later entry wins. */
-fun List<AutomationPoint>.normalizedAutomation(): List<AutomationPoint> {
+fun List<AutomationPoint>.normalizedAutomation(
+    minValue: Float = 0f,
+    maxValue: Float = 1.5f,
+): List<AutomationPoint> {
     val out = ArrayList<AutomationPoint>(size)
     for (point in filter { it.timeMs >= 0L }.sortedBy { it.timeMs }) {
-        val clamped = AutomationPoint(point.timeMs, point.gain.coerceIn(0f, 1.5f))
+        val clamped = AutomationPoint(point.timeMs, point.gain.coerceIn(minValue, maxValue))
         if (out.isNotEmpty() && out.last().timeMs == clamped.timeMs) {
             out[out.lastIndex] = clamped
         } else {
@@ -332,8 +341,15 @@ fun List<AutomationPoint>.normalizedAutomation(): List<AutomationPoint> {
  * Envelope gain at [timeMs]: linear between points, held flat before the first
  * and after the last point, unity when the lane is empty. Assumes sorted input.
  */
-fun List<AutomationPoint>.automationGainAt(timeMs: Long): Float {
-    if (isEmpty()) return 1f
+fun List<AutomationPoint>.automationGainAt(timeMs: Long): Float =
+    automationValueAt(timeMs, 1f)
+
+/**
+ * Envelope value at [timeMs] using [defaultValue] when the lane is empty.
+ * Linear between points, held flat before the first and after the last point.
+ */
+fun List<AutomationPoint>.automationValueAt(timeMs: Long, defaultValue: Float): Float {
+    if (isEmpty()) return defaultValue
     if (timeMs <= first().timeMs) return first().gain
     if (timeMs >= last().timeMs) return last().gain
     var lo = 0
@@ -350,6 +366,13 @@ fun List<AutomationPoint>.automationGainAt(timeMs: Long): Float {
     return a.gain + (b.gain - a.gain) * t
 }
 
-/** Last automation point time across all tracks, or 0 when none. */
+/** Last automation point time across all tracks and lanes, or 0 when none. */
 fun Project.automationEndMs(): Long =
-    tracks.maxOfOrNull { track -> track.automation.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L
+    tracks.maxOfOrNull { track ->
+        listOf(
+            track.automation,
+            track.panAutomation,
+            track.reverbAutomation,
+            track.delayAutomation,
+        ).maxOfOrNull { lane -> lane.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L
+    } ?: 0L

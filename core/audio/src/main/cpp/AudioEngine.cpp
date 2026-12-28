@@ -240,8 +240,11 @@ struct Timeline {
         bool deEssActive = false;
         StudioDeEsser deEss;
         // Volume automation (AUTO lines): sorted (timeline frame, gain) points.
-        // Rides the fader post-FX, including post-fader sends; empty = unity.
         std::vector<std::pair<int64_t, float>> automation;
+        // Pan / reverb-send / delay-send automation lanes (PAN / REV / DLY).
+        std::vector<std::pair<int64_t, float>> panAuto;
+        std::vector<std::pair<int64_t, float>> revAuto;
+        std::vector<std::pair<int64_t, float>> dlyAuto;
     };
     struct Clip {
         int trackIndex = 0;
@@ -381,6 +384,27 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 std::clamp(std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.5f);
             timeline->tracks[trackIndex].automation.emplace_back(
                 static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)), gain);
+        } else if (tokens[0] == "PAN" || tokens[0] == "REV" || tokens[0] == "DLY") {
+            // PAN|REV|DLY, trackIndex, timeMs, value: one lane breakpoint.
+            if (tokens.size() < 4 || timeline->trackCount == 0) {
+                continue;
+            }
+            const long trackIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+            if (trackIndex < 0 || trackIndex >= timeline->trackCount) {
+                continue;
+            }
+            const double timeMs = std::strtod(tokens[2].c_str(), nullptr);
+            const int64_t frame =
+                static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate));
+            const float raw = std::strtof(tokens[3].c_str(), nullptr);
+            Timeline::TrackMix& mix = timeline->tracks[trackIndex];
+            if (tokens[0] == "PAN") {
+                mix.panAuto.emplace_back(frame, std::clamp(raw, -1.0f, 1.0f));
+            } else if (tokens[0] == "REV") {
+                mix.revAuto.emplace_back(frame, std::clamp(raw, 0.0f, 1.0f));
+            } else {
+                mix.dlyAuto.emplace_back(frame, std::clamp(raw, 0.0f, 1.0f));
+            }
         } else if (tokens[0] == "FREEZE") {
             if (tokens.size() < 3 || timeline->trackCount == 0) {
                 continue;
@@ -596,10 +620,9 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
     }
     // Sort automation lanes by time and let a trailing automation point extend
     // the timeline, so a fader ride after the last clip still plays and exports.
-    for (int t = 0; t < timeline->trackCount; ++t) {
-        auto& lane = timeline->tracks[t].automation;
+    auto sortLane = [&](std::vector<std::pair<int64_t, float>>& lane) {
         if (lane.empty()) {
-            continue;
+            return;
         }
         std::stable_sort(lane.begin(), lane.end(),
                          [](const std::pair<int64_t, float>& a,
@@ -607,6 +630,12 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
         if (lane.back().first > timeline->endFrame) {
             timeline->endFrame = lane.back().first;
         }
+    };
+    for (int t = 0; t < timeline->trackCount; ++t) {
+        sortLane(timeline->tracks[t].automation);
+        sortLane(timeline->tracks[t].panAuto);
+        sortLane(timeline->tracks[t].revAuto);
+        sortLane(timeline->tracks[t].dlyAuto);
     }
     // A beat-only project still needs a timeline: export four bars of the
     // loop when there are no clips; otherwise the beat loops under the song.
@@ -1100,8 +1129,12 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const float gR = gainR[t];
         const float rev = mix.reverbSend;
         const float dly = mix.delaySend;
+        const bool volAutoOn = !mix.automation.empty();
+        const bool panAutoOn = !mix.panAuto.empty();
+        const bool revAutoOn = !mix.revAuto.empty();
+        const bool dlyAutoOn = !mix.dlyAuto.empty();
         float trackPeakValue = 0.0f;
-        if (mix.automation.empty()) {
+        if (!volAutoOn && !panAutoOn && !revAutoOn && !dlyAutoOn) {
             for (size_t i = 0; i < samples; i += 2) {
                 const float l = trackScratch[i] * gL;
                 const float r = trackScratch[i + 1] * gR;
@@ -1119,25 +1152,55 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     std::max(trackPeakValue, std::max(std::fabs(l), std::fabs(r)));
             }
         } else {
-            // Ride the fader with the automation envelope, linearly ramped
-            // across the block between its start and end values.
+            // Ride fader, pan and sends with their automation envelopes,
+            // linearly ramped across the block between start and end values.
             const float a0 = automationGainAt(mix.automation, blockStartFrame);
             const float a1 = automationGainAt(mix.automation, blockEndFrame);
+            const float p0 = panAutoOn
+                ? std::clamp(automationGainAt(mix.panAuto, blockStartFrame), -1.0f, 1.0f)
+                : mix.pan;
+            const float p1 = panAutoOn
+                ? std::clamp(automationGainAt(mix.panAuto, blockEndFrame), -1.0f, 1.0f)
+                : mix.pan;
+            const float r0 = revAutoOn
+                ? std::clamp(automationGainAt(mix.revAuto, blockStartFrame), 0.0f, 1.0f)
+                : rev;
+            const float r1 = revAutoOn
+                ? std::clamp(automationGainAt(mix.revAuto, blockEndFrame), 0.0f, 1.0f)
+                : rev;
+            const float d0 = dlyAutoOn
+                ? std::clamp(automationGainAt(mix.dlyAuto, blockStartFrame), 0.0f, 1.0f)
+                : dly;
+            const float d1 = dlyAutoOn
+                ? std::clamp(automationGainAt(mix.dlyAuto, blockEndFrame), 0.0f, 1.0f)
+                : dly;
             const float invFrames = 1.0f / static_cast<float>(frames);
             for (uint32_t k = 0; k < frames; ++k) {
-                const float ag = a0 + (a1 - a0) * (static_cast<float>(k) * invFrames);
+                const float u = static_cast<float>(k) * invFrames;
+                const float ag = a0 + (a1 - a0) * u;
                 const size_t i = static_cast<size_t>(k) * 2;
-                const float l = trackScratch[i] * gL * ag;
-                const float r = trackScratch[i + 1] * gR * ag;
+                float l;
+                float r;
+                if (panAutoOn) {
+                    const float angle = ((p0 + (p1 - p0) * u) + 1.0f) * kQuarterPi;
+                    const float pg = mix.gain * ag * kCentreGain;
+                    l = trackScratch[i] * pg * std::cos(angle);
+                    r = trackScratch[i + 1] * pg * std::sin(angle);
+                } else {
+                    l = trackScratch[i] * gL * ag;
+                    r = trackScratch[i + 1] * gR * ag;
+                }
                 dst[i] += l;
                 dst[i + 1] += r;
-                if (rev > 0.0f) {
-                    reverbIn[i] += l * rev;
-                    reverbIn[i + 1] += r * rev;
+                const float rv = r0 + (r1 - r0) * u;
+                const float dv = d0 + (d1 - d0) * u;
+                if (rv > 0.0f) {
+                    reverbIn[i] += l * rv;
+                    reverbIn[i + 1] += r * rv;
                 }
-                if (dly > 0.0f) {
-                    delayIn[i] += l * dly;
-                    delayIn[i + 1] += r * dly;
+                if (dv > 0.0f) {
+                    delayIn[i] += l * dv;
+                    delayIn[i + 1] += r * dv;
                 }
                 trackPeakValue =
                     std::max(trackPeakValue, std::max(std::fabs(l), std::fabs(r)));

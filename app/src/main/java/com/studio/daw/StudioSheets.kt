@@ -347,11 +347,15 @@ fun TrackOptionsSheet(
             Spacer(Modifier.height(6.dp))
             SheetActionRow(
                 icon = StudioIconKind.Mixer,
-                title = "Volume automation",
-                subtitle = if (track.automation.isEmpty()) {
-                    "Draw a fader ride over time"
-                } else {
-                    track.automation.size.toString() + " points · tap to edit"
+                title = "Automation",
+                subtitle = run {
+                    val count = track.automation.size + track.panAutomation.size +
+                        track.reverbAutomation.size + track.delayAutomation.size
+                    if (count == 0) {
+                        "Draw volume, pan or send moves over time"
+                    } else {
+                        count.toString() + " points · volume, pan or sends"
+                    }
                 },
                 iconColor = StudioTextPrimary,
                 onClick = onAutomation,
