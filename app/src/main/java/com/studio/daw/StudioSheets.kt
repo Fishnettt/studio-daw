@@ -209,6 +209,7 @@ fun TrackOptionsSheet(
     freezing: Boolean,
     onFreeze: () -> Unit,
     onUnfreeze: () -> Unit,
+    onAutomation: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -343,6 +344,18 @@ fun TrackOptionsSheet(
                     enabled = !freezing && track.clips.isNotEmpty(),
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            SheetActionRow(
+                icon = StudioIconKind.Mixer,
+                title = "Volume automation",
+                subtitle = if (track.automation.isEmpty()) {
+                    "Draw a fader ride over time"
+                } else {
+                    track.automation.size.toString() + " points · tap to edit"
+                },
+                iconColor = StudioTextPrimary,
+                onClick = onAutomation,
+            )
             Spacer(Modifier.height(6.dp))
             SheetActionRow(
                 icon = StudioIconKind.Trash,

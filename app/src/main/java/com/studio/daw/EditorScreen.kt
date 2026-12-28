@@ -75,6 +75,7 @@ import com.studio.audio.AudioEngine
 import com.studio.data.ProjectStore
 import com.studio.data.ProjectVersion
 import com.studio.data.WavFiles
+import com.studio.data.model.AutomationPoint
 import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
@@ -83,7 +84,9 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.automationEndMs
 import com.studio.data.model.beatToMidi
+import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
@@ -188,6 +191,7 @@ fun EditorScreen(
     var helpOpen by remember { mutableStateOf(false) }
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
+    var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var freezingTrackId by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
@@ -379,6 +383,25 @@ fun EditorScreen(
     }
 
     // --- Track edits ---
+
+    fun setAutomation(index: Int, raw: List<AutomationPoint>) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        val points = raw.normalizedAutomation()
+        if (points == track.automation) return
+        commit(
+            current.copy(
+                tracks = current.tracks.map {
+                    if (it.id == track.id) it.copy(automation = points) else it
+                },
+            ),
+        )
+        status = if (points.isEmpty()) {
+            "Automation cleared on " + track.name + "."
+        } else {
+            "Automation: " + points.size + " points on " + track.name + "."
+        }
+    }
 
     fun renameTrack(index: Int, newName: String) {
         val current = project ?: return
@@ -2297,6 +2320,10 @@ fun EditorScreen(
                             trackSheetIndex = null
                         },
                         onDuplicate = { duplicateTrack(sheetIndex) },
+                        onAutomation = {
+                            automationTrackIndex = sheetIndex
+                            trackSheetIndex = null
+                        },
                         onMoveUp = { moveTrack(sheetIndex, -1) },
                         onMoveDown = { moveTrack(sheetIndex, 1) },
                         freezing = freezingTrackId == track.id,
@@ -2307,6 +2334,30 @@ fun EditorScreen(
                         },
                         onDelete = { deleteTrack(sheetIndex) },
                         onDismiss = { trackSheetIndex = null },
+                    )
+                }
+            }
+
+            val autoIndex = automationTrackIndex
+            if (autoIndex != null) {
+                val autoTrack = current.tracks.getOrNull(autoIndex)
+                if (autoTrack == null) {
+                    automationTrackIndex = null
+                } else {
+                    val autoDuration = maxOf(
+                        projectTransportMs(current),
+                        autoTrack.automation.maxOfOrNull { it.timeMs } ?: 0L,
+                        4000L,
+                    )
+                    AutomationDialog(
+                        trackName = autoTrack.name,
+                        trackColor = TrackColors[autoTrack.colorIndex.coerceIn(0, TrackColors.lastIndex)],
+                        points = autoTrack.automation,
+                        durationMs = autoDuration,
+                        playheadMs = playheadMs,
+                        locked = recording || exporting,
+                        onChange = { points -> setAutomation(autoIndex, points) },
+                        onDismiss = { automationTrackIndex = null },
                     )
                 }
             }
@@ -2705,6 +2756,10 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(clip.safeFadeInMs()).append(',').append(clip.safeFadeOutMs())
             append(',').append(clip.gainDb).append(',').append(clip.speed)
         }
+        append("|auto")
+        track.automation.forEach { point ->
+            append(',').append(point.timeMs).append(':').append(point.gain)
+        }
     }
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
@@ -2811,14 +2866,26 @@ private fun buildBeatStemDescriptor(project: Project): String = buildString {
 /** Duration of the transported project: clips plus a beat-only loop pad. */
 private fun projectTransportMs(project: Project): Long {
     val clipsMs = project.totalDurationMs()
-    if (!project.beat.enabled) return clipsMs
+    val autoMs = project.automationEndMs()
+    val base = maxOf(clipsMs, autoMs)
+    if (!project.beat.enabled) return base
     val patternMs = beatPatternMs(project.bpm, project.beat.bars)
     val cycleMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
-    return maxOf(clipsMs, maxOf(if (clipsMs > 0L) patternMs else patternMs * 4L, cycleMs))
+    return maxOf(base, maxOf(if (clipsMs > 0L) patternMs else patternMs * 4L, cycleMs))
+}
+
+private fun appendAutomationLines(sb: StringBuilder, trackIndex: Int, track: Track) {
+    for (point in track.automation.normalizedAutomation()) {
+        sb.append("AUTO\t").append(trackIndex).append('\t').append(point.timeMs).append('\t')
+        sb.append(point.gain).append('\n')
+    }
 }
 
 private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
-    project.tracks.forEach { track -> appendTrackLine(this, track) }
+    project.tracks.forEachIndexed { index, track ->
+        appendTrackLine(this, track)
+        appendAutomationLines(this, index, track)
+    }
     append("MASTER\t").append(project.masterVolume).append('\t')
     append(if (project.limiterEnabled) '1' else '0').append('\n')
     appendBeatLines(this, project)
@@ -2846,6 +2913,7 @@ private fun buildFreezeDescriptor(project: Project, store: ProjectStore, track: 
 /** Pre-master stem: one track's chain (gain, pan, EQ, sends) without mute/solo or limiter. */
 private fun buildStemDescriptor(project: Project, store: ProjectStore, track: Track): String = buildString {
     appendTrackLine(this, track.copy(muted = false, solo = false))
+    appendAutomationLines(this, 0, track)
     append("MASTER\t").append(project.masterVolume).append("\t0\n")
     appendTrackClips(this, project, store, 0, track)
 }

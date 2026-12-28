@@ -2,11 +2,15 @@ package com.studio.data
 
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.studio.data.model.AutomationPoint
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Clip
 import com.studio.data.model.Project
 import com.studio.data.model.Track
+import com.studio.data.model.automationEndMs
+import com.studio.data.model.automationGainAt
 import com.studio.data.model.maxFadeMs
+import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
@@ -243,6 +247,51 @@ class ProjectModelTest {
             ),
         )
         assertEquals(p, adapter.fromJson(adapter.toJson(p)))
+    }
+
+    @Test
+    fun automationEnvelopeInterpolatesAndHolds() {
+        val lane = listOf(AutomationPoint(1000, 0.2f), AutomationPoint(3000, 1.0f))
+        assertEquals(0.2f, lane.automationGainAt(0), 1e-4f)
+        assertEquals(0.6f, lane.automationGainAt(2000), 1e-4f)
+        assertEquals(1.0f, lane.automationGainAt(5000), 1e-4f)
+        assertEquals(1f, emptyList<AutomationPoint>().automationGainAt(1234), 0f)
+    }
+
+    @Test
+    fun automationNormalizationSortsDedupesAndClamps() {
+        val raw = listOf(
+            AutomationPoint(2000, 3f),
+            AutomationPoint(-5, 1f),
+            AutomationPoint(1000, 0.5f),
+            AutomationPoint(2000, 0.8f),
+        )
+        assertEquals(
+            listOf(AutomationPoint(1000, 0.5f), AutomationPoint(2000, 0.8f)),
+            raw.normalizedAutomation(),
+        )
+        assertEquals(listOf(AutomationPoint(0, 1.5f)), listOf(AutomationPoint(0, 5f)).normalizedAutomation())
+    }
+
+    @Test
+    fun automationSurvivesJsonAndExtendsProject() {
+        val p = Project(
+            id = "p",
+            name = "Auto",
+            createdAt = 0L,
+            modifiedAt = 0L,
+            tracks = listOf(
+                Track(
+                    id = "t",
+                    name = "T",
+                    colorIndex = 0,
+                    automation = listOf(AutomationPoint(2500, 0.4f), AutomationPoint(0, 1.2f)),
+                ),
+            ),
+        )
+        assertEquals(2500L, p.automationEndMs())
+        assertEquals(p, adapter.fromJson(adapter.toJson(p)))
+        assertEquals(0L, Project(id = "q", name = "Q", createdAt = 0L, modifiedAt = 0L).automationEndMs())
     }
 
     @Test

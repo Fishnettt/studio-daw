@@ -252,6 +252,17 @@ data class Track(
     /** Project-relative path of the frozen mixdown WAV, when frozen. */
     val frozenFile: String? = null,
     val clips: List<Clip> = emptyList(),
+    /** Fader-ride volume automation over time; empty = fixed fader. */
+    val automation: List<AutomationPoint> = emptyList(),
+)
+
+/** One breakpoint on a track's volume automation lane. */
+@JsonClass(generateAdapter = false)
+data class AutomationPoint(
+    /** Time from the project start in milliseconds. */
+    val timeMs: Long,
+    /** Linear gain multiplier at this point (0 = silence, 1 = fader level, up to 1.5). */
+    val gain: Float,
 )
 
 @JsonClass(generateAdapter = false)
@@ -297,3 +308,44 @@ fun Clip.safeSourceOffsetMs(): Long = sourceOffsetMs.coerceIn(0L, (sourceLengthM
 /** End of the last clip on the timeline; 0 for an empty project. */
 fun Project.totalDurationMs(): Long =
     tracks.flatMap { it.clips }.maxOfOrNull { it.startMs + it.durationMs } ?: 0L
+
+
+/** Sorted, de-duplicated automation lane; at equal times the later entry wins. */
+fun List<AutomationPoint>.normalizedAutomation(): List<AutomationPoint> {
+    val out = ArrayList<AutomationPoint>(size)
+    for (point in filter { it.timeMs >= 0L }.sortedBy { it.timeMs }) {
+        val clamped = AutomationPoint(point.timeMs, point.gain.coerceIn(0f, 1.5f))
+        if (out.isNotEmpty() && out.last().timeMs == clamped.timeMs) {
+            out[out.lastIndex] = clamped
+        } else {
+            out.add(clamped)
+        }
+    }
+    return out
+}
+
+/**
+ * Envelope gain at [timeMs]: linear between points, held flat before the first
+ * and after the last point, unity when the lane is empty. Assumes sorted input.
+ */
+fun List<AutomationPoint>.automationGainAt(timeMs: Long): Float {
+    if (isEmpty()) return 1f
+    if (timeMs <= first().timeMs) return first().gain
+    if (timeMs >= last().timeMs) return last().gain
+    var lo = 0
+    var hi = size - 1
+    while (hi - lo > 1) {
+        val mid = (lo + hi) / 2
+        if (this[mid].timeMs <= timeMs) lo = mid else hi = mid
+    }
+    val a = this[lo]
+    val b = this[hi]
+    val span = b.timeMs - a.timeMs
+    if (span <= 0L) return b.gain
+    val t = (timeMs - a.timeMs).toFloat() / span.toFloat()
+    return a.gain + (b.gain - a.gain) * t
+}
+
+/** Last automation point time across all tracks, or 0 when none. */
+fun Project.automationEndMs(): Long =
+    tracks.maxOfOrNull { track -> track.automation.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L
