@@ -87,6 +87,10 @@ public:
     bool setTrackSolo(int index, bool solo);
     bool setTrackEq(int index, float lowDb, float midDb, float highDb);
     bool setMasterGain(float gain);
+    bool setBeatGain(float gain);
+    bool setBeatPan(float pan);
+    bool setBeatEq(float lowDb, float midDb, float highDb);
+    bool setBeatSends(float reverb, float delay);
     bool setTrackSends(int index, float reverb, float delay);
     bool setTrackComp(int index, bool enabled, float thresholdDb, float ratio);
     bool setTrackDeEss(int index, float amount);
@@ -107,6 +111,7 @@ public:
     // Post-fader peak levels (0..1) for the mixer meters. Decayed in the
     // render thread; control-path reads are lock-free.
     float trackPeak(int index) const noexcept;
+    float beatPeak() const noexcept;
     float masterPeak() const noexcept;
 
     // Offline mixdown (P3): renders the descriptor timeline (same mixer, EQ,
@@ -210,5 +215,6 @@ private:
     // Peak meters (P4): written by the render thread, read by the UI.
     static constexpr int kMeterTracks = 16;
     std::atomic<float> mTrackPeak[kMeterTracks]{};
+    std::atomic<float> mBeatPeak{0.0f};
     std::atomic<float> mMasterPeak{0.0f};
 };

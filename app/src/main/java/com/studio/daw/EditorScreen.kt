@@ -380,6 +380,14 @@ fun EditorScreen(
         commit(current.copy(metronomeEnabled = enabled))
     }
 
+    fun pushBeatMixLive(beat: BeatPattern) {
+        if (!engineReady) return
+        AudioEngine.setBeatGain(beat.gain)
+        AudioEngine.setBeatPan(beat.pan)
+        AudioEngine.setBeatEq(beat.eqLowDb, beat.eqMidDb, beat.eqHighDb)
+        AudioEngine.setBeatSends(beat.reverbSend, beat.delaySend)
+    }
+
     fun setBeat(newBeat: BeatPattern, message: String? = null) {
         val current = project ?: return
         if (recording) {
@@ -387,8 +395,22 @@ fun EditorScreen(
             return
         }
         if (newBeat == current.beat) return
+        pushBeatMixLive(newBeat)
         commit(current.copy(beat = newBeat))
         if (message != null) status = message
+    }
+
+    /** Live mixer-strip edit of the beat bus (saved with the project, no undo step per tick). */
+    fun changeBeatMix(transform: (BeatPattern) -> BeatPattern) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the beat."
+            return
+        }
+        val next = transform(current.beat)
+        if (next == current.beat) return
+        pushBeatMixLive(next)
+        project = store.saveProject(current.copy(beat = next))
     }
 
     fun setCountInBars(bars: Int) {
@@ -2127,6 +2149,24 @@ fun EditorScreen(
                 if (section == 2) {
                     MixerPanel(
                         tracks = current.tracks,
+                        beat = current.beat,
+                        onBeatGainChange = { value ->
+                            changeBeatMix { it.copy(gain = value.coerceIn(0f, 1.2f)) }
+                        },
+                        onBeatPanChange = { value ->
+                            changeBeatMix { it.copy(pan = value.coerceIn(-1f, 1f)) }
+                        },
+                        onBeatEqChange = { low, mid, high ->
+                            changeBeatMix { it.copy(eqLowDb = low, eqMidDb = mid, eqHighDb = high) }
+                        },
+                        onBeatSendsChange = { reverb, delay ->
+                            changeBeatMix {
+                                it.copy(
+                                    reverbSend = reverb.coerceIn(0f, 1f),
+                                    delaySend = delay.coerceIn(0f, 1f),
+                                )
+                            }
+                        },
                         masterVolume = current.masterVolume,
                         masterAutoActive = current.masterAutomation.isNotEmpty(),
                         onOpenMasterAutomation = { masterAutoOpen = true },
@@ -3133,7 +3173,6 @@ private fun projectStructureKey(project: Project): String = buildString {
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
-        .append(',').append(project.beat.gain)
         .append(',').append(project.beat.duckAmount)
         .append(',').append(project.beat.duckReleaseMs)
     for (snd in 0 until BEAT_SOUNDS) {
@@ -3204,7 +3243,13 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append(beat.gain.coerceIn(0f, 1.2f)).append('\t')
     sb.append(if (beat.enabled) '1' else '0').append('\t').append(chainLen)
     sb.append('\t').append(beat.duckAmount.coerceIn(0f, 1f))
-    sb.append('\t').append(beat.duckReleaseMs.coerceIn(40, 400)).append('\n')
+    sb.append('\t').append(beat.duckReleaseMs.coerceIn(40, 400))
+    sb.append('\t').append(beat.pan.coerceIn(-1f, 1f))
+    sb.append('\t').append(beat.eqLowDb.coerceIn(-12f, 12f))
+    sb.append('\t').append(beat.eqMidDb.coerceIn(-12f, 12f))
+    sb.append('\t').append(beat.eqHighDb.coerceIn(-12f, 12f))
+    sb.append('\t').append(beat.reverbSend.coerceIn(0f, 1f))
+    sb.append('\t').append(beat.delaySend.coerceIn(0f, 1f)).append('\n')
     for (slot in 0 until chainLen) {
         sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
     }

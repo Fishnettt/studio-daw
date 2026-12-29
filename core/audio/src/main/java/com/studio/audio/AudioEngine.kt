@@ -74,6 +74,12 @@ object AudioEngine {
     /** Linear master gain (0..1 on the UI fader), applied after the track sum. */
     external fun setMasterGain(gain: Float): Boolean
 
+    /** Beat bus strip (live while dragging): gain 0..1.5, pan -1..1, 3-band EQ dB, sends. */
+    external fun setBeatGain(gain: Float): Boolean
+    external fun setBeatPan(pan: Float): Boolean
+    external fun setBeatEq(lowDb: Float, midDb: Float, highDb: Float): Boolean
+    external fun setBeatSends(reverb: Float, delay: Float): Boolean
+
     external fun setTrackSends(index: Int, reverb: Float, delay: Float): Boolean
 
     external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
@@ -94,6 +100,9 @@ object AudioEngine {
 
     /** Post-fader track peak level 0..1 for mixer meters (index 0..7). */
     external fun getTrackPeak(index: Int): Float
+
+    /** Post-fader peak level 0..1 for the beat bus meter. */
+    external fun getBeatPeak(): Float
 
     /** Post-master peak level 0..1 for the master meter. */
     external fun getMasterPeak(): Float

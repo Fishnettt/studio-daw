@@ -75,6 +75,10 @@ enum class CommandType : uint8_t {
     SetTrackComp,  // index = track, value = threshold dB, value2 = ratio, value3 = enabled
     SetTrackDeEss, // index = track, value = de-esser amount (0..1)
     PreviewHit,    // index = drum sound (0..7), value = velocity (0..1)
+    SetBeatGain,   // value = beat bus gain (0..1.5)
+    SetBeatPan,    // value = beat bus pan (-1..1)
+    SetBeatEq,     // value/value2/value3 = low/mid/high dB
+    SetBeatSends,  // value = reverb send, value2 = delay send (0..1)
 };
 
 struct StudioCommand {

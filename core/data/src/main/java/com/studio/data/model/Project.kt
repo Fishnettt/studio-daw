@@ -59,6 +59,15 @@ data class BeatPattern(
     val soundLevels: List<Float> = List(BEAT_SOUNDS) { 1f },
     /** Per-drum mute (8 entries, one per sound). */
     val soundMuted: List<Boolean> = List(BEAT_SOUNDS) { false },
+    /** Beat bus pan on the mixer strip (-1 left .. 1 right). */
+    val pan: Float = 0f,
+    /** Beat bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    /** Beat bus post-fader sends into the shared reverb / delay returns (0..1). */
+    val reverbSend: Float = 0f,
+    val delaySend: Float = 0f,
     /** Sidechain-style pump: tracks duck on every kick (0 = off .. 1 = full mute). */
     val duckAmount: Float = 0f,
     /** Ducking recovery time in milliseconds (40..400). */

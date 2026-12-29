@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
+import com.studio.data.model.BeatPattern
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.data.model.TrackPreset
@@ -105,6 +106,11 @@ fun MixerPanel(
     onDelaySendChange: (Int, Float) -> Unit,
     onDeEssChange: (Int, Float) -> Unit = { _, _ -> },
     onPresetApply: (Int, TrackPreset) -> Unit = { _, _ -> },
+    beat: BeatPattern = BeatPattern(),
+    onBeatGainChange: (Float) -> Unit = {},
+    onBeatPanChange: (Float) -> Unit = {},
+    onBeatEqChange: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onBeatSendsChange: (Float, Float) -> Unit = { _, _ -> },
     simpleMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -113,6 +119,7 @@ fun MixerPanel(
     var compIndex by remember { mutableStateOf<Int?>(null) }
     var presetIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
+    var beatPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
     var cpuLoad by remember { mutableFloatStateOf(0f) }
     var grDb by remember { mutableFloatStateOf(0f) }
@@ -120,6 +127,7 @@ fun MixerPanel(
     LaunchedEffect(Unit) {
         while (true) {
             masterPeak = AudioEngine.getMasterPeak()
+            beatPeak = AudioEngine.getBeatPeak()
             trackPeaks = List(MAX_TRACKS) { i -> AudioEngine.getTrackPeak(i) }
             cpuLoad = AudioEngine.getCpuLoad()
             grDb = AudioEngine.getMasterGainReductionDb()
@@ -158,7 +166,7 @@ fun MixerPanel(
         }
         Hairline()
 
-        if (tracks.isEmpty()) {
+        if (tracks.isEmpty() && !beat.enabled) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -202,6 +210,17 @@ fun MixerPanel(
                     onFinished = onMasterVolumeFinished,
                     onLimiterToggle = onLimiterToggle,
                 )
+                if (beat.enabled) {
+                    BeatStrip(
+                        beat = beat,
+                        peak = beatPeak,
+                        simpleMode = simpleMode,
+                        onVolumeChange = onBeatGainChange,
+                        onPanChange = onBeatPanChange,
+                        onEqChange = onBeatEqChange,
+                        onSendsChange = onBeatSendsChange,
+                    )
+                }
                 tracks.forEachIndexed { index, track ->
                     ChannelStrip(
                         index = index,
@@ -436,6 +455,148 @@ private fun MasterStrip(
 }
 
 @Composable
+private fun BeatStrip(
+    beat: BeatPattern,
+    peak: Float,
+    simpleMode: Boolean,
+    onVolumeChange: (Float) -> Unit,
+    onPanChange: (Float) -> Unit,
+    onEqChange: (Float, Float, Float) -> Unit,
+    onSendsChange: (Float, Float) -> Unit,
+) {
+    var eqOpen by remember { mutableStateOf(false) }
+    var sendOpen by remember { mutableStateOf(false) }
+    val color = Accent
+    val eqActive = abs(beat.eqLowDb) >= 0.05f || abs(beat.eqMidDb) >= 0.05f ||
+        abs(beat.eqHighDb) >= 0.05f
+    val sendsActive = beat.reverbSend >= 0.01f || beat.delaySend >= 0.01f
+    val stripTrack = Track(
+        id = "beat-bus",
+        name = "Beat",
+        colorIndex = 0,
+        eqLowDb = beat.eqLowDb,
+        eqMidDb = beat.eqMidDb,
+        eqHighDb = beat.eqHighDb,
+        reverbSend = beat.reverbSend,
+        delaySend = beat.delaySend,
+    )
+    val gain = beat.gain.coerceIn(0f, 1.2f)
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .fillMaxHeight()
+            .clip(StripShape)
+            .background(StudioPanel)
+            .border(1.dp, StudioBorder, StripShape)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(color),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "BEAT",
+            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.sp),
+            color = StudioTextPrimary,
+            maxLines = 1,
+        )
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
+            LabeledKnob(
+                label = "Pan",
+                valueText = panText(beat.pan),
+                value = ((beat.pan.coerceIn(-1f, 1f) + 1f) / 2f),
+                onChange = { onPanChange(it * 2f - 1f) },
+                contentDescription = "Pan " + panText(beat.pan) + " for beat bus",
+                color = color,
+                bipolar = true,
+                size = 42.dp,
+                onFinished = {},
+            )
+        } else {
+            Spacer(Modifier.height(64.dp))
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            StudioFader(
+                value = gain / 1.2f,
+                color = color,
+                onChange = { onVolumeChange(it * 1.2f) },
+                onFinished = {},
+                contentDescription = "Volume " + (gain * 100f).roundToInt() + " percent for beat bus",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            Spacer(Modifier.width(4.dp))
+            VerticalMeter(
+                peak = peak,
+                modifier = Modifier
+                    .width(8.dp)
+                    .fillMaxHeight(),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = (gain * 100f).roundToInt().toString() + "%",
+            style = StudioReadoutSmall.copy(fontSize = 10.sp),
+            color = StudioTextPrimary,
+            maxLines = 1,
+        )
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
+            BarButton(
+                text = "EQ",
+                onClick = { eqOpen = true },
+                active = eqActive,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Equalizer for beat bus" + if (eqActive) ", active" else "",
+            )
+            Spacer(Modifier.height(4.dp))
+            BarButton(
+                text = "SEND",
+                onClick = { sendOpen = true },
+                active = sendsActive,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Reverb and delay sends for beat bus" +
+                    if (sendsActive) ", active" else "",
+            )
+        }
+    }
+    if (eqOpen) {
+        EqDialog(
+            index = 0,
+            track = stripTrack,
+            numberLabel = "BEAT",
+            onChange = onEqChange,
+            onFinished = {},
+            onReset = { onEqChange(0f, 0f, 0f) },
+            onDismiss = { eqOpen = false },
+        )
+    }
+    if (sendOpen) {
+        SendDialog(
+            index = 0,
+            track = stripTrack,
+            numberLabel = "BEAT",
+            onReverbChange = { value -> onSendsChange(value, beat.delaySend) },
+            onDelayChange = { value -> onSendsChange(beat.reverbSend, value) },
+            onDismiss = { sendOpen = false },
+        )
+    }
+}
+
+@Composable
 private fun ChannelStrip(
     index: Int,
     track: Track,
@@ -609,6 +770,7 @@ private fun ChannelStrip(
 private fun SendDialog(
     index: Int,
     track: Track,
+    numberLabel: String = (index + 1).toString().padStart(2, '0'),
     onReverbChange: (Float) -> Unit,
     onDelayChange: (Float) -> Unit,
     onDismiss: () -> Unit,
@@ -629,7 +791,7 @@ private fun SendDialog(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    text = "$numberLabel · $name",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -709,7 +871,7 @@ private fun CompDialog(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${(index + 1).toString().padStart(2, '0')} · $name",
+                    text = "$numberLabel · $name",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -936,6 +1098,7 @@ private fun panText(pan: Float): String {
 private fun EqDialog(
     index: Int,
     track: Track,
+    numberLabel: String = (index + 1).toString().padStart(2, '0'),
     onChange: (Float, Float, Float) -> Unit,
     onFinished: () -> Unit,
     onReset: () -> Unit,

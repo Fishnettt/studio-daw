@@ -270,6 +270,15 @@ struct Timeline {
         int steps = 16;
         double swing = 0.0;
         float gain = 0.8f;
+        // Beat bus strip: pan, 3-band EQ and shared reverb/delay sends.
+        float pan = 0.0f;
+        float eqLowDb = 0.0f;
+        float eqMidDb = 0.0f;
+        float eqHighDb = 0.0f;
+        bool eqActive = false;
+        Biquad eq[3];
+        float reverbSend = 0.0f;
+        float delaySend = 0.0f;
         int64_t stepFrames = 0;
         // [pattern 0 = A, 1 = B][sound][step] velocities; 0 = off.
         float velocity[2][drums::kSoundCount][32]{};
@@ -308,6 +317,13 @@ void configureTrackEq(Timeline::TrackMix& mix) {
     configureBiquad(mix.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, mix.eqHighDb, kTimelineRate);
     mix.eqActive = std::fabs(mix.eqLowDb) >= 0.05f || std::fabs(mix.eqMidDb) >= 0.05f ||
                    std::fabs(mix.eqHighDb) >= 0.05f;
+}
+void configureBeatEq(Timeline::Beat& beat) {
+    configureBiquad(beat.eq[0], FilterKind::LowShelf, kEqLowHz, 0.7f, beat.eqLowDb, kTimelineRate);
+    configureBiquad(beat.eq[1], FilterKind::Peak, kEqMidHz, 0.9f, beat.eqMidDb, kTimelineRate);
+    configureBiquad(beat.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, beat.eqHighDb, kTimelineRate);
+    beat.eqActive = std::fabs(beat.eqLowDb) >= 0.05f || std::fabs(beat.eqMidDb) >= 0.05f ||
+                    std::fabs(beat.eqHighDb) >= 0.05f;
 }
 } // namespace
 
@@ -571,6 +587,27 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 beat.duckReleaseFrames = static_cast<int64_t>(
                     std::llround(static_cast<double>(releaseMs) * 0.001 *
                                  static_cast<double>(kTimelineRate)));
+            }
+            beat.pan = 0.0f;
+            beat.eqLowDb = 0.0f;
+            beat.eqMidDb = 0.0f;
+            beat.eqHighDb = 0.0f;
+            beat.reverbSend = 0.0f;
+            beat.delaySend = 0.0f;
+            beat.eqActive = false;
+            if (tokens.size() >= 16) {
+                beat.pan = std::clamp(std::strtof(tokens[10].c_str(), nullptr), -1.0f, 1.0f);
+                beat.eqLowDb = std::clamp(std::strtof(tokens[11].c_str(), nullptr),
+                                          -kEqMaxDb, kEqMaxDb);
+                beat.eqMidDb = std::clamp(std::strtof(tokens[12].c_str(), nullptr),
+                                          -kEqMaxDb, kEqMaxDb);
+                beat.eqHighDb = std::clamp(std::strtof(tokens[13].c_str(), nullptr),
+                                           -kEqMaxDb, kEqMaxDb);
+                beat.reverbSend = std::clamp(std::strtof(tokens[14].c_str(), nullptr),
+                                             0.0f, 1.0f);
+                beat.delaySend = std::clamp(std::strtof(tokens[15].c_str(), nullptr),
+                                            0.0f, 1.0f);
+                configureBeatEq(beat);
             }
             // A 16th note is 15/bpm seconds at 4/4 (60/bpm / 4).
             beat.stepFrames = static_cast<int64_t>(
@@ -861,6 +898,26 @@ bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
 }
 
+bool AudioEngine::setBeatGain(float gain) {
+    return pushCommand(CommandType::SetBeatGain, 0, std::clamp(gain, 0.0f, 1.5f));
+}
+
+bool AudioEngine::setBeatPan(float pan) {
+    return pushCommand(CommandType::SetBeatPan, 0, std::clamp(pan, -1.0f, 1.0f));
+}
+
+bool AudioEngine::setBeatEq(float lowDb, float midDb, float highDb) {
+    return pushCommand(CommandType::SetBeatEq, 0,
+                       std::clamp(lowDb, -kEqMaxDb, kEqMaxDb), 0,
+                       std::clamp(midDb, -kEqMaxDb, kEqMaxDb),
+                       std::clamp(highDb, -kEqMaxDb, kEqMaxDb));
+}
+
+bool AudioEngine::setBeatSends(float reverb, float delay) {
+    return pushCommand(CommandType::SetBeatSends, 0, std::clamp(reverb, 0.0f, 1.0f), 0,
+                       std::clamp(delay, 0.0f, 1.0f));
+}
+
 bool AudioEngine::setTrackSends(int index, float reverb, float delay) {
     return pushCommand(CommandType::SetTrackSends, index, std::clamp(reverb, 0.0f, 1.0f), 0,
                        std::clamp(delay, 0.0f, 1.0f));
@@ -910,6 +967,10 @@ float AudioEngine::trackPeak(int index) const noexcept {
         return 0.0f;
     }
     return mTrackPeak[index].load(std::memory_order_relaxed);
+}
+
+float AudioEngine::beatPeak() const noexcept {
+    return mBeatPeak.load(std::memory_order_relaxed);
 }
 
 float AudioEngine::masterPeak() const noexcept {
@@ -989,6 +1050,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
             mTrackPeak[t].store(prev * kMeterDecay, std::memory_order_relaxed);
         }
+        const float prevBeat = mBeatPeak.load(std::memory_order_relaxed);
+        mBeatPeak.store(prevBeat * kMeterDecay, std::memory_order_relaxed);
         const float prevMaster = mMasterPeak.load(std::memory_order_relaxed);
         mMasterPeak.store(prevMaster * kMeterDecay, std::memory_order_relaxed);
     }
@@ -1224,6 +1287,116 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
     }
 
+    // Beat strip: render the sequencer into its own buffer, apply the beat bus
+    // EQ and pan, and feed post-fader sends into the shared FX buses before
+    // those returns are rendered. The dry beat is added after the ducking pass
+    // so the sidechain pump ducks tracks and returns but never the beat itself.
+    float* beatBuf = clipScratch;
+    bool beatRendered = false;
+    {
+        const Timeline::Beat& beat = timeline->beat;
+        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
+        const int chainLen = std::clamp(beat.chainLength, 1, 8);
+        const int64_t cycleFrames = patternFrames * chainLen;
+        if (beat.enabled && patternFrames > 0 && cycleFrames > 0) {
+            std::fill_n(beatBuf, samples, 0.0f);
+            int maxHit = 0;
+            for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
+            }
+            if (maxHit > 0) {
+                // The chain loops as A/B slots; each slot is one pattern.
+                int64_t firstCycle =
+                    ((blockStartFrame - maxHit) / cycleFrames) * cycleFrames;
+                if (firstCycle < 0) {
+                    firstCycle = 0;
+                }
+                for (int64_t cStart = firstCycle; cStart < blockEndFrame;
+                     cStart += cycleFrames) {
+                    for (int slot = 0; slot < chainLen; ++slot) {
+                        const int64_t pStart =
+                            cStart + static_cast<int64_t>(slot) * patternFrames;
+                        if (pStart >= blockEndFrame ||
+                            pStart + patternFrames + maxHit <= blockStartFrame) {
+                            continue;
+                        }
+                        const int pat = std::clamp(beat.chain[slot], 0, 1);
+                        for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                            const std::vector<float>& hit = beat.hit[snd];
+                            if (hit.empty()) {
+                                continue;
+                            }
+                            if (beat.soundMuted[snd] || beat.soundGain[snd] <= 0.0f) {
+                                continue;
+                            }
+                            const float drumGain = beat.gain * beat.soundGain[snd];
+                            const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
+                            const float gl = drumGain * std::cos(angle) * kCentreGain;
+                            const float gr = drumGain * std::sin(angle) * kCentreGain;
+                            for (int st = 0; st < beat.steps; ++st) {
+                                const float vel = beat.velocity[pat][snd][st];
+                                if (vel <= 0.0f) {
+                                    continue;
+                                }
+                                int64_t hitStart =
+                                    pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                                if ((st & 1) != 0) {
+                                    hitStart += static_cast<int64_t>(std::llround(
+                                        beat.swing * static_cast<double>(beat.stepFrames)));
+                                }
+                                const int64_t hitEnd =
+                                    hitStart + static_cast<int64_t>(hit.size());
+                                if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
+                                    continue;
+                                }
+                                const int64_t from = std::max(hitStart, blockStartFrame);
+                                const int64_t to = std::min(hitEnd, blockEndFrame);
+                                for (int64_t tf = from; tf < to; ++tf) {
+                                    const float v =
+                                        hit[static_cast<size_t>(tf - hitStart)] * vel;
+                                    const size_t di =
+                                        static_cast<size_t>(tf - blockStartFrame) * 2;
+                                    beatBuf[di] += v * gl;
+                                    beatBuf[di + 1] += v * gr;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (beat.eqActive) {
+                for (size_t i = 0; i < samples; i += 2) {
+                    beatBuf[i] = beat.eq[2].process(
+                        beat.eq[1].process(beat.eq[0].process(beatBuf[i], 0), 0), 0);
+                    beatBuf[i + 1] = beat.eq[2].process(
+                        beat.eq[1].process(beat.eq[0].process(beatBuf[i + 1], 1), 1), 1);
+                }
+            }
+            const float beatPan = std::clamp(beat.pan, -1.0f, 1.0f);
+            if (std::fabs(beatPan) > 0.0005f) {
+                const float angle = (beatPan + 1.0f) * kQuarterPi;
+                const float panL = std::cos(angle) * kCentreGain;
+                const float panR = std::sin(angle) * kCentreGain;
+                for (size_t i = 0; i < samples; i += 2) {
+                    beatBuf[i] *= panL;
+                    beatBuf[i + 1] *= panR;
+                }
+            }
+            const float brev = std::clamp(beat.reverbSend, 0.0f, 1.0f);
+            const float bdly = std::clamp(beat.delaySend, 0.0f, 1.0f);
+            if (brev > 0.0f || bdly > 0.0f) {
+                for (size_t i = 0; i < samples; ++i) {
+                    if (brev > 0.0f) {
+                        reverbIn[i] += beatBuf[i] * brev;
+                    }
+                    if (bdly > 0.0f) {
+                        delayIn[i] += beatBuf[i] * bdly;
+                    }
+                }
+            }
+            beatRendered = true;
+        }
+    }
     // Shared FX returns are summed into the master bus after the track faders.
     if (fx) {
         fx->reverb.process(reverbIn, dst, frames);
@@ -1281,79 +1454,18 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
         }
     }
-    // Beat sequencer: synthesized hits land on the master bus, pre-fader of
-    // nothing and pre-master, so master volume, limiter, meters and export all
-    // treat the beat like any other sound source.
-    {
-        const Timeline::Beat& beat = timeline->beat;
-        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
-        const int chainLen = std::clamp(beat.chainLength, 1, 8);
-        const int64_t cycleFrames = patternFrames * chainLen;
-        if (beat.enabled && patternFrames > 0 && cycleFrames > 0) {
-            int maxHit = 0;
-            for (int snd = 0; snd < drums::kSoundCount; ++snd) {
-                maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
+    if (beatRendered) {
+        for (size_t i = 0; i < samples; ++i) {
+            dst[i] += beatBuf[i];
+        }
+        if (writeMeters) {
+            float beatPeakValue = 0.0f;
+            for (size_t i = 0; i < samples; ++i) {
+                beatPeakValue = std::max(beatPeakValue, std::fabs(beatBuf[i]));
             }
-            if (maxHit > 0) {
-                // The chain loops as A/B slots; each slot is one pattern.
-                int64_t firstCycle =
-                    ((blockStartFrame - maxHit) / cycleFrames) * cycleFrames;
-                if (firstCycle < 0) {
-                    firstCycle = 0;
-                }
-                for (int64_t cStart = firstCycle; cStart < blockEndFrame;
-                     cStart += cycleFrames) {
-                    for (int slot = 0; slot < chainLen; ++slot) {
-                        const int64_t pStart =
-                            cStart + static_cast<int64_t>(slot) * patternFrames;
-                        if (pStart >= blockEndFrame ||
-                            pStart + patternFrames + maxHit <= blockStartFrame) {
-                            continue;
-                        }
-                        const int pat = std::clamp(beat.chain[slot], 0, 1);
-                        for (int snd = 0; snd < drums::kSoundCount; ++snd) {
-                            const std::vector<float>& hit = beat.hit[snd];
-                            if (hit.empty()) {
-                                continue;
-                            }
-                            if (beat.soundMuted[snd] || beat.soundGain[snd] <= 0.0f) {
-                                continue;
-                            }
-                            const float drumGain = beat.gain * beat.soundGain[snd];
-                            const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
-                            const float gl = drumGain * std::cos(angle) * kCentreGain;
-                            const float gr = drumGain * std::sin(angle) * kCentreGain;
-                            for (int st = 0; st < beat.steps; ++st) {
-                                const float vel = beat.velocity[pat][snd][st];
-                                if (vel <= 0.0f) {
-                                    continue;
-                                }
-                                int64_t hitStart =
-                                    pStart + static_cast<int64_t>(st) * beat.stepFrames;
-                                if ((st & 1) != 0) {
-                                    hitStart += static_cast<int64_t>(std::llround(
-                                        beat.swing * static_cast<double>(beat.stepFrames)));
-                                }
-                                const int64_t hitEnd =
-                                    hitStart + static_cast<int64_t>(hit.size());
-                                if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
-                                    continue;
-                                }
-                                const int64_t from = std::max(hitStart, blockStartFrame);
-                                const int64_t to = std::min(hitEnd, blockEndFrame);
-                                for (int64_t tf = from; tf < to; ++tf) {
-                                    const float v =
-                                        hit[static_cast<size_t>(tf - hitStart)] * vel;
-                                    const size_t di =
-                                        static_cast<size_t>(tf - blockStartFrame) * 2;
-                                    dst[di] += v * gl;
-                                    dst[di + 1] += v * gr;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            const float prev = mBeatPeak.load(std::memory_order_relaxed);
+            mBeatPeak.store(std::max(prev, std::min(1.0f, beatPeakValue)),
+                            std::memory_order_relaxed);
         }
     }
     if (timeline->masterAuto.empty()) {
@@ -1436,6 +1548,7 @@ void AudioEngine::renderLoop() {
         for (int i = 0; i < kMaxTracks; ++i) {
             mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
         }
+        mBeatPeak.store(0.0f, std::memory_order_relaxed);
         mMasterPeak.store(0.0f, std::memory_order_relaxed);
         mMasterGrDb.store(0.0f, std::memory_order_relaxed);
         mCpuLoad.store(0.0f, std::memory_order_relaxed);
@@ -1590,6 +1703,37 @@ void AudioEngine::renderLoop() {
                         tl->tracks[command.index].reverbSend =
                             std::clamp(command.value, 0.0f, 1.0f);
                         tl->tracks[command.index].delaySend =
+                            std::clamp(command.value2, 0.0f, 1.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetBeatGain: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->beat.gain = std::clamp(command.value, 0.0f, 1.5f);
+                    }
+                    break;
+                }
+                case CommandType::SetBeatPan: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->beat.pan = std::clamp(command.value, -1.0f, 1.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetBeatEq: {
+                    if (mRenderTimeline) {
+                        Timeline::Beat& beat = mRenderTimeline->beat;
+                        beat.eqLowDb = std::clamp(command.value, -kEqMaxDb, kEqMaxDb);
+                        beat.eqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
+                        beat.eqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
+                        configureBeatEq(beat);
+                    }
+                    break;
+                }
+                case CommandType::SetBeatSends: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->beat.reverbSend =
+                            std::clamp(command.value, 0.0f, 1.0f);
+                        mRenderTimeline->beat.delaySend =
                             std::clamp(command.value2, 0.0f, 1.0f);
                     }
                     break;

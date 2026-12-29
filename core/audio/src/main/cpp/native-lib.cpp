@@ -281,6 +281,38 @@ Java_com_studio_audio_AudioEngine_setMetronome(JNIEnv* /*env*/, jobject /*thiz*/
                : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBeatGain(JNIEnv* /*env*/, jobject /*thiz*/, jfloat gain) {
+    return engine().setBeatGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBeatPan(JNIEnv* /*env*/, jobject /*thiz*/, jfloat pan) {
+    return engine().setBeatPan(static_cast<float>(pan)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBeatEq(JNIEnv* /*env*/, jobject /*thiz*/, jfloat lowDb,
+                                            jfloat midDb, jfloat highDb) {
+    return engine().setBeatEq(static_cast<float>(lowDb), static_cast<float>(midDb),
+                              static_cast<float>(highDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBeatSends(JNIEnv* /*env*/, jobject /*thiz*/, jfloat reverb,
+                                               jfloat delay) {
+    return engine().setBeatSends(static_cast<float>(reverb), static_cast<float>(delay))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getBeatPeak(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(engine().beatPeak());
+}
+
 JNIEXPORT jfloat JNICALL
 Java_com_studio_audio_AudioEngine_getTrackPeak(JNIEnv* /*env*/, jobject /*thiz*/, jint index) {
     return static_cast<jfloat>(engine().trackPeak(static_cast<int>(index)));
