@@ -361,9 +361,12 @@ internal fun MasteringDialog(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "Est. " + fmtTenths(p.predictedLufs) + " LUFS · peak " +
-                            fmtTenths(p.predictedPeakDb) + " dBTP" +
-                            if (p.limiterEngages) " (limiter catches peaks)" else "",
+                        text = "Est. " + fmtTenths(p.predictedLufs) + " LUFS · " +
+                            if (p.limiterEngages) {
+                                "peaks held near " + fmtTenths(p.predictedPeakDb) + " dBFS by limiter"
+                            } else {
+                                "peak " + fmtTenths(p.predictedPeakDb) + " dBTP"
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioTextSecondary,
                     )
