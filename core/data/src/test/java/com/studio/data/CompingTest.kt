@@ -124,9 +124,10 @@ class CompingTest {
         val segs = listOf(
             com.studio.data.model.CompSegment(0, 2000, takeA.id),
             com.studio.data.model.CompSegment(2000, 2500, takeB.id),
+            com.studio.data.model.CompSegment(2500, 4000, takeA.id),
         )
         val comped = applyComp(punched, punched.takes, segs)
-        assertEquals(2, comped.clips.size)
+        assertEquals(3, comped.clips.size)
         val first = comped.clips[0]
         assertEquals("clips/a.wav", first.file)
         assertEquals(0L, first.startMs)
@@ -138,6 +139,11 @@ class CompingTest {
         assertEquals(500L, second.durationMs)
         // B starts at timeline 1000 with source offset 80 -> at 2000 add 1000ms
         assertEquals(1080L, second.sourceOffsetMs)
+        val third = comped.clips[2]
+        assertEquals("clips/a.wav", third.file)
+        assertEquals(2500L, third.startMs)
+        assertEquals(1500L, third.durationMs)
+        assertEquals(2500L, third.sourceOffsetMs)
         assertEquals(2, comped.takes.size)
         // clip outside the comp range stays untouched
         val extra = clip("extra", "clips/c.wav", 5000, 1000)
