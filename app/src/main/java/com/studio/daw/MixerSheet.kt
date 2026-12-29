@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.Bus
+import com.studio.data.model.MAX_BUSES
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.data.model.MAX_PRESET_NAME
@@ -68,7 +70,8 @@ import com.studio.design.StudioPanelSunken
 import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioSurface
-import com.studio.design.StudioTextMuted
+import com.studio.design.TrackColors
+import com.studio.design.StudioStudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import java.util.Locale
@@ -116,6 +119,16 @@ fun MixerPanel(
     userPresets: List<TrackPreset> = emptyList(),
     onSaveUserPreset: (Int, String) -> Boolean = { _, _ -> false },
     onDeleteUserPreset: (String) -> Unit = {},
+    buses: List<Bus> = emptyList(),
+    onAddBus: () -> Unit = {},
+    onBusVolumeChange: (Int, Float) -> Unit = { _, _ -> },
+    onBusPanChange: (Int, Float) -> Unit = { _, _ -> },
+    onBusToggleMute: (Int) -> Unit = {},
+    onBusToggleSolo: (Int) -> Unit = {},
+    onBusEqChange: (Int, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onBusRename: (Int, String) -> Unit = { _, _ -> },
+    onBusDelete: (Int) -> Unit = {},
+    locked: Boolean = false,
     beat: BeatPattern = BeatPattern(),
     onBeatGainChange: (Float) -> Unit = {},
     onBeatPanChange: (Float) -> Unit = {},
@@ -128,9 +141,12 @@ fun MixerPanel(
     var sendIndex by remember { mutableStateOf<Int?>(null) }
     var compIndex by remember { mutableStateOf<Int?>(null) }
     var presetIndex by remember { mutableStateOf<Int?>(null) }
+    var busEqIndex by remember { mutableStateOf<Int?>(null) }
+    var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var beatPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
+    var busPeaks by remember { mutableStateOf(List(MAX_BUSES) { 0f }) }
     var cpuLoad by remember { mutableFloatStateOf(0f) }
     var grDb by remember { mutableFloatStateOf(0f) }
 
@@ -139,6 +155,7 @@ fun MixerPanel(
             masterPeak = AudioEngine.getMasterPeak()
             beatPeak = AudioEngine.getBeatPeak()
             trackPeaks = List(MAX_TRACKS) { i -> AudioEngine.getTrackPeak(i) }
+            busPeaks = List(MAX_BUSES) { i -> AudioEngine.getBusPeak(i) }
             cpuLoad = AudioEngine.getCpuLoad()
             grDb = AudioEngine.getMasterGainReductionDb()
             delay(50L)
@@ -232,6 +249,24 @@ fun MixerPanel(
                         onSendsChange = onBeatSendsChange,
                     )
                 }
+                buses.forEachIndexed { index, bus ->
+                    BusStrip(
+                        index = index,
+                        bus = bus,
+                        routedCount = tracks.count { it.busId == bus.id },
+                        peak = busPeaks.getOrElse(index) { 0f },
+                        simpleMode = simpleMode,
+                        onVolumeChange = { onBusVolumeChange(index, it) },
+                        onPanChange = { onBusPanChange(index, it) },
+                        onToggleMute = { onBusToggleMute(index) },
+                        onToggleSolo = { onBusToggleSolo(index) },
+                        onOpenEq = { busEqIndex = index },
+                        onOpenOptions = { busOptionsIndex = index },
+                    )
+                }
+                if (buses.size < MAX_BUSES) {
+                    AddBusTile(onClick = onAddBus)
+                }
                 tracks.forEachIndexed { index, track ->
                     ChannelStrip(
                         index = index,
@@ -310,6 +345,44 @@ fun MixerPanel(
             onDismiss = { compIndex = null },
         )
     }
+    val busEqAt = busEqIndex
+    val busEqBus = busEqAt?.let { buses.getOrNull(it) }
+    if (busEqAt != null && busEqBus != null) {
+        val synthetic = Track(
+            id = busEqBus.id,
+            name = busEqBus.name,
+            colorIndex = (3 + busEqAt) % TrackColors.size,
+            eqLowDb = busEqBus.eqLowDb,
+            eqMidDb = busEqBus.eqMidDb,
+            eqHighDb = busEqBus.eqHighDb,
+        )
+        EqDialog(
+            index = busEqAt,
+            track = synthetic,
+            numberLabel = "BUS",
+            onChange = { low, mid, high -> onBusEqChange(busEqAt, low, mid, high) },
+            onFinished = {},
+            onReset = { onBusEqChange(busEqAt, 0f, 0f, 0f) },
+            onDismiss = { busEqIndex = null },
+        )
+    }
+    val busOptionsAt = busOptionsIndex
+    val busOptionsBus = busOptionsAt?.let { buses.getOrNull(it) }
+    if (busOptionsAt != null && busOptionsBus != null) {
+        BusOptionsDialog(
+            index = busOptionsAt,
+            bus = busOptionsBus,
+            routedNames = tracks.filter { it.busId == busOptionsBus.id }
+                .mapIndexed { i, t -> t.name.ifBlank { "Track " + (tracks.indexOf(t) + 1) } },
+            locked = locked,
+            onRename = { name -> onBusRename(busOptionsAt, name) },
+            onDelete = {
+                onBusDelete(busOptionsAt)
+                busOptionsIndex = null
+            },
+            onDismiss = { busOptionsIndex = null },
+        )
+    }
     val presettingIndex = presetIndex
     val presettingTrack = presettingIndex?.let { tracks.getOrNull(it) }
     if (presettingIndex != null && presettingTrack != null) {
@@ -329,6 +402,206 @@ fun MixerPanel(
 }
 
 private val StripShape = RoundedCornerShape(5.dp)
+
+@Composable
+private fun AddBusTile(onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .fillMaxHeight()
+            .clip(StripShape)
+            .background(StudioSurface)
+            .border(1.dp, StudioHairline, StripShape)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        BarButton(
+            text = "+ BUS",
+            onClick = onClick,
+            accent = false,
+            height = 32.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Add a bus, up to " + MAX_BUSES,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Group tracks\ninto a submix",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+            color = StudioTextMuted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 3,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "up to " + MAX_BUSES,
+            style = StudioReadoutSmall.copy(fontSize = 8.sp),
+            color = StudioTextMuted,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun BusStrip(
+    index: Int,
+    bus: Bus,
+    routedCount: Int,
+    peak: Float,
+    simpleMode: Boolean,
+    onVolumeChange: (Float) -> Unit,
+    onPanChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSolo: () -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenOptions: () -> Unit,
+) {
+    val color = trackColor((3 + index) % TrackColors.size)
+    val eqActive = abs(bus.eqLowDb) >= 0.05f || abs(bus.eqMidDb) >= 0.05f ||
+        abs(bus.eqHighDb) >= 0.05f
+    val name = bus.name.ifBlank { "Bus " + (index + 1) }
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .fillMaxHeight()
+            .clip(StripShape)
+            .background(StudioPanel)
+            .border(1.dp, StudioBorder, StripShape)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(color.copy(alpha = if (bus.muted) 0.35f else 1f)),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(3.dp))
+                .clickable(onClick = onOpenOptions)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Bus options for $name"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "B" + (index + 1),
+                style = StudioReadoutSmall.copy(fontSize = 9.sp),
+                color = StudioTextMuted,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (bus.muted) StudioTextSecondary else StudioTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = routedCount.toString() + if (routedCount == 1) " TRK" else " TRKS",
+            style = StudioReadoutSmall.copy(fontSize = 8.sp),
+            color = StudioTextMuted,
+            maxLines = 1,
+        )
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
+            LabeledKnob(
+                label = "Pan",
+                valueText = panText(bus.pan),
+                value = ((bus.pan.coerceIn(-1f, 1f) + 1f) / 2f),
+                onChange = { onPanChange(it * 2f - 1f) },
+                contentDescription = "Pan " + panText(bus.pan) + " for bus " + name,
+                color = color,
+                bipolar = true,
+                size = 42.dp,
+                onFinished = {},
+            )
+        } else {
+            Spacer(Modifier.height(70.dp))
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            StudioFader(
+                value = bus.volume,
+                color = color,
+                onChange = onVolumeChange,
+                onFinished = {},
+                contentDescription = "Volume " + (bus.volume * 100f).roundToInt() +
+                    " percent for bus " + name,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+            Spacer(Modifier.width(4.dp))
+            VerticalMeter(
+                peak = peak,
+                modifier = Modifier
+                    .width(8.dp)
+                    .fillMaxHeight(),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = (bus.volume * 100f).roundToInt().toString() + "%",
+            style = StudioReadoutSmall.copy(fontSize = 10.sp),
+            color = StudioTextPrimary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            TrackToggle(
+                label = "M",
+                active = bus.muted,
+                activeColor = color,
+                onClick = onToggleMute,
+                height = 32.dp,
+                modifier = Modifier.weight(1f),
+            )
+            TrackToggle(
+                label = "S",
+                active = bus.solo,
+                activeColor = color,
+                onClick = onToggleSolo,
+                height = 32.dp,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (!simpleMode) {
+            Spacer(Modifier.height(4.dp))
+            BarButton(
+                text = "EQ",
+                onClick = onOpenEq,
+                active = eqActive,
+                height = 28.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Equalizer for bus $name" + if (eqActive) ", active" else "",
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        BarButton(
+            text = "OPTIONS",
+            onClick = onOpenOptions,
+            accent = false,
+            height = 28.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Rename or delete bus $name",
+        )
+    }
+}
 
 @Composable
 private fun MasterStrip(

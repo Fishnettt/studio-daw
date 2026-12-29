@@ -35,6 +35,7 @@ constexpr size_t kWriterChunkSamples = 1024;
 
 // Timeline mixing constants.
 constexpr int kMaxTracks = 16;
+constexpr int kMaxBuses = 4;
 constexpr double kTimelineRate = 48000.0;
 constexpr double kMsToTimelineFrames = kTimelineRate / 1000.0;
 
@@ -222,6 +223,8 @@ struct Timeline {
         float pan = 0.0f;
         bool muted = false;
         bool solo = false;
+        // Submix bus routing: 1..busCount index into buses, 0 = straight to master.
+        int bus = 0;
         float eqLowDb = 0.0f;
         float eqMidDb = 0.0f;
         float eqHighDb = 0.0f;
@@ -245,6 +248,19 @@ struct Timeline {
         std::vector<std::pair<int64_t, float>> panAuto;
         std::vector<std::pair<int64_t, float>> revAuto;
         std::vector<std::pair<int64_t, float>> dlyAuto;
+    };
+    // Submix bus: tracks routed to it sum here, then pass its EQ, fader,
+    // pan and meter before reaching the master bus. No sends/compressor.
+    struct BusMix {
+        float gain = 1.0f;
+        float pan = 0.0f;
+        bool muted = false;
+        bool solo = false;
+        float eqLowDb = 0.0f;
+        float eqMidDb = 0.0f;
+        float eqHighDb = 0.0f;
+        bool eqActive = false;
+        Biquad eq[3];
     };
     struct Clip {
         int trackIndex = 0;
@@ -298,6 +314,8 @@ struct Timeline {
     };
     Beat beat;
     TrackMix tracks[kMaxTracks];
+    BusMix buses[kMaxBuses];
+    int busCount = 0;
     // Optional per-track frozen mixdowns (FREEZE line): played instead of the
     // track's clips and live chain (EQ, compressor, fader, sends).
     std::unique_ptr<WavReader> frozen[kMaxTracks];
@@ -320,6 +338,13 @@ void configureTrackEq(Timeline::TrackMix& mix) {
     configureBiquad(mix.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, mix.eqHighDb, kTimelineRate);
     mix.eqActive = std::fabs(mix.eqLowDb) >= 0.05f || std::fabs(mix.eqMidDb) >= 0.05f ||
                    std::fabs(mix.eqHighDb) >= 0.05f;
+}
+void configureBusEq(Timeline::BusMix& bus) {
+    configureBiquad(bus.eq[0], FilterKind::LowShelf, kEqLowHz, 0.7f, bus.eqLowDb, kTimelineRate);
+    configureBiquad(bus.eq[1], FilterKind::Peak, kEqMidHz, 0.9f, bus.eqMidDb, kTimelineRate);
+    configureBiquad(bus.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, bus.eqHighDb, kTimelineRate);
+    bus.eqActive = std::fabs(bus.eqLowDb) >= 0.05f || std::fabs(bus.eqMidDb) >= 0.05f ||
+                   std::fabs(bus.eqHighDb) >= 0.05f;
 }
 void configureBeatEq(Timeline::Beat& beat) {
     configureBiquad(beat.eq[0], FilterKind::LowShelf, kEqLowHz, 0.7f, beat.eqLowDb, kTimelineRate);
@@ -383,7 +408,25 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 mix.deEssAmount = std::clamp(std::strtof(tokens[13].c_str(), nullptr), 0.0f, 1.0f);
                 mix.deEssActive = mix.deEssAmount > 0.0005f;
             }
+            if (tokens.size() >= 15) {
+                // Submix bus routing: token 15 is a 1-based bus index (0 = master).
+                mix.bus = std::clamp(
+                    static_cast<int>(std::strtol(tokens[14].c_str(), nullptr, 10)), 0, kMaxBuses);
+            }
             configureTrackEq(mix);
+        } else if (tokens[0] == "BUS") {
+            // BUS, gain, pan, muted, solo, eqLow, eqMid, eqHigh.
+            if (tokens.size() >= 8 && timeline->busCount < kMaxBuses) {
+                Timeline::BusMix& bus = timeline->buses[timeline->busCount++];
+                bus.gain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
+                bus.pan = std::clamp(std::strtof(tokens[2].c_str(), nullptr), -1.0f, 1.0f);
+                bus.muted = std::strtol(tokens[3].c_str(), nullptr, 10) != 0;
+                bus.solo = std::strtol(tokens[4].c_str(), nullptr, 10) != 0;
+                bus.eqLowDb = std::clamp(std::strtof(tokens[5].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                bus.eqMidDb = std::clamp(std::strtof(tokens[6].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                bus.eqHighDb = std::clamp(std::strtof(tokens[7].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                configureBusEq(bus);
+            }
         } else if (tokens[0] == "MASTER") {
             if (tokens.size() >= 2) {
                 timeline->masterGain = std::clamp(std::strtof(tokens[1].c_str(), nullptr), 0.0f, 2.0f);
@@ -951,6 +994,29 @@ bool AudioEngine::setLimiterEnabled(bool enabled) {
     return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
 }
 
+bool AudioEngine::setBusGain(int index, float gain) {
+    return pushCommand(CommandType::SetBusGain, index, gain);
+}
+
+bool AudioEngine::setBusPan(int index, float pan) {
+    return pushCommand(CommandType::SetBusPan, index, pan);
+}
+
+bool AudioEngine::setBusMuted(int index, bool muted) {
+    return pushCommand(CommandType::SetBusMuted, index, muted ? 1.0f : 0.0f);
+}
+
+bool AudioEngine::setBusSolo(int index, bool solo) {
+    return pushCommand(CommandType::SetBusSolo, index, solo ? 1.0f : 0.0f);
+}
+
+bool AudioEngine::setBusEq(int index, float lowDb, float midDb, float highDb) {
+    return pushCommand(CommandType::SetBusEq, index,
+                       std::clamp(lowDb, -kEqMaxDb, kEqMaxDb), 0,
+                       std::clamp(midDb, -kEqMaxDb, kEqMaxDb),
+                       std::clamp(highDb, -kEqMaxDb, kEqMaxDb));
+}
+
 bool AudioEngine::previewHit(int sound, float velocity) {
     if (!mRunning.load(std::memory_order_acquire)) {
         return false;
@@ -984,6 +1050,13 @@ float AudioEngine::trackPeak(int index) const noexcept {
 
 float AudioEngine::beatPeak() const noexcept {
     return mBeatPeak.load(std::memory_order_relaxed);
+}
+
+float AudioEngine::busPeak(int index) const noexcept {
+    if (index < 0 || index >= kMaxBuses) {
+        return 0.0f;
+    }
+    return mBusPeak[index].load(std::memory_order_relaxed);
 }
 
 float AudioEngine::masterPeak() const noexcept {
@@ -1049,7 +1122,8 @@ void AudioEngine::publishPosition(int64_t frame) noexcept {
 }
 
 void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
-                           float* reverbIn, float* delayIn, MixState* fx, Timeline* timeline,
+                           float* reverbIn, float* delayIn, float* busScratch,
+                           MixState* fx, Timeline* timeline,
                            int64_t blockStartFrame, uint32_t frames, bool writeMeters) {
     if (!timeline || frames == 0) {
         return;
@@ -1058,6 +1132,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     constexpr float kMeterDecay = 0.88f;
     std::fill_n(reverbIn, samples, 0.0f);
     std::fill_n(delayIn, samples, 0.0f);
+    std::fill_n(busScratch, static_cast<size_t>(kMaxBuses) * samples, 0.0f);
     if (writeMeters) {
         for (int t = 0; t < kMaxTracks; ++t) {
             const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
@@ -1065,6 +1140,10 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
         const float prevBeat = mBeatPeak.load(std::memory_order_relaxed);
         mBeatPeak.store(prevBeat * kMeterDecay, std::memory_order_relaxed);
+        for (int b = 0; b < kMaxBuses; ++b) {
+            const float prev = mBusPeak[b].load(std::memory_order_relaxed);
+            mBusPeak[b].store(prev * kMeterDecay, std::memory_order_relaxed);
+        }
         const float prevMaster = mMasterPeak.load(std::memory_order_relaxed);
         mMasterPeak.store(prevMaster * kMeterDecay, std::memory_order_relaxed);
     }
@@ -1072,14 +1151,42 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     for (int i = 0; i < timeline->trackCount; ++i) {
         anySolo = anySolo || timeline->tracks[i].solo;
     }
+    bool anyBusSolo = false;
+    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+        anyBusSolo = anyBusSolo || timeline->buses[b].solo;
+    }
     float gainL[kMaxTracks]{};
     float gainR[kMaxTracks]{};
     bool audibleTrack[kMaxTracks]{};
+    int trackBus[kMaxTracks];
+    for (int i = 0; i < kMaxTracks; ++i) {
+        trackBus[i] = -1;
+    }
     constexpr float kCentreGain = 1.41421356f; // sqrt(2): constant power, unity at centre
     constexpr float kQuarterPi = 0.78539816f;
     for (int i = 0; i < timeline->trackCount; ++i) {
         const Timeline::TrackMix& mix = timeline->tracks[i];
-        const bool audible = !mix.muted && (!anySolo || mix.solo);
+        const int busIdx = (mix.bus >= 1 && mix.bus <= timeline->busCount && mix.bus <= kMaxBuses)
+            ? mix.bus - 1
+            : -1;
+        trackBus[i] = busIdx;
+        bool audible = !mix.muted;
+        if (busIdx >= 0) {
+            const Timeline::BusMix& bus = timeline->buses[busIdx];
+            if (bus.muted) {
+                audible = false;
+            }
+            // Bus solo isolates its tracks from other buses; a soloed track
+            // stays audible even while another bus is soloed.
+            if (anyBusSolo && !bus.solo && !mix.solo) {
+                audible = false;
+            }
+            if (anySolo && !mix.solo && !bus.solo) {
+                audible = false;
+            }
+        } else if (anySolo && !mix.solo) {
+            audible = false;
+        }
         audibleTrack[i] = audible;
         if (!audible) {
             continue;
@@ -1112,10 +1219,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     trackScratch[i + 1] *= ag;
                 }
             }
+            float* busOut = trackBus[t] >= 0
+                ? busScratch + static_cast<size_t>(trackBus[t]) * samples
+                : dst;
             float frozenPeak = 0.0f;
             for (size_t i = 0; i < samples; ++i) {
                 const float v = trackScratch[i];
-                dst[i] += v;
+                busOut[i] += v;
                 frozenPeak = std::max(frozenPeak, std::fabs(v));
             }
             if (writeMeters) {
@@ -1216,6 +1326,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const float gR = gainR[t];
         const float rev = mix.reverbSend;
         const float dly = mix.delaySend;
+        float* busOut = trackBus[t] >= 0
+            ? busScratch + static_cast<size_t>(trackBus[t]) * samples
+            : dst;
         const bool volAutoOn = !mix.automation.empty();
         const bool panAutoOn = !mix.panAuto.empty();
         const bool revAutoOn = !mix.revAuto.empty();
@@ -1225,8 +1338,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             for (size_t i = 0; i < samples; i += 2) {
                 const float l = trackScratch[i] * gL;
                 const float r = trackScratch[i + 1] * gR;
-                dst[i] += l;
-                dst[i + 1] += r;
+                busOut[i] += l;
+                busOut[i + 1] += r;
                 if (rev > 0.0f) {
                     reverbIn[i] += l * rev;
                     reverbIn[i + 1] += r * rev;
@@ -1277,8 +1390,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     l = trackScratch[i] * gL * ag;
                     r = trackScratch[i + 1] * gR * ag;
                 }
-                dst[i] += l;
-                dst[i + 1] += r;
+                busOut[i] += l;
+                busOut[i + 1] += r;
                 const float rv = r0 + (r1 - r0) * u;
                 const float dv = d0 + (d1 - d0) * u;
                 if (rv > 0.0f) {
@@ -1297,6 +1410,39 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             const float prev = mTrackPeak[t].load(std::memory_order_relaxed);
             mTrackPeak[t].store(std::max(prev, std::min(1.0f, trackPeakValue)),
                                 std::memory_order_relaxed);
+        }
+    }
+
+    // Submix buses: sum routed tracks, apply bus EQ, fader, pan and meter, then
+    // add to the master bus before FX returns and sidechain ducking.
+    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+        Timeline::BusMix& bus = timeline->buses[b];
+        float* buf = busScratch + static_cast<size_t>(b) * samples;
+        if (bus.eqActive) {
+            for (size_t i = 0; i < samples; i += 2) {
+                buf[i] = bus.eq[2].process(
+                    bus.eq[1].process(bus.eq[0].process(buf[i], 0), 0), 0);
+                buf[i + 1] = bus.eq[2].process(
+                    bus.eq[1].process(bus.eq[0].process(buf[i + 1], 1), 1), 1);
+            }
+        }
+        const float gain = std::clamp(bus.gain, 0.0f, 2.0f);
+        const float pan = std::clamp(bus.pan, -1.0f, 1.0f);
+        const float angle = (pan + 1.0f) * kQuarterPi;
+        const float gl = gain * std::cos(angle) * kCentreGain;
+        const float gr = gain * std::sin(angle) * kCentreGain;
+        float busPeakValue = 0.0f;
+        for (size_t i = 0; i < samples; i += 2) {
+            const float l = buf[i] * gl;
+            const float r = buf[i + 1] * gr;
+            dst[i] += l;
+            dst[i + 1] += r;
+            busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
+        }
+        if (writeMeters) {
+            const float prev = mBusPeak[b].load(std::memory_order_relaxed);
+            mBusPeak[b].store(std::max(prev, std::min(1.0f, busPeakValue)),
+                              std::memory_order_relaxed);
         }
     }
 
@@ -1534,6 +1680,8 @@ void AudioEngine::renderLoop() {
     std::vector<float> clipScratch(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     std::vector<float> reverbIn(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     std::vector<float> delayIn(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    std::vector<float> busScratch(
+        static_cast<size_t>(kMaxBuses) * static_cast<size_t>(kBlockFrames) * 2, 0.0f);
     auto fx = std::make_unique<MixState>();
     float cpuSmoothed = 0.0f;
     uint32_t targetFill = kInitialTargetFill;
@@ -1563,6 +1711,9 @@ void AudioEngine::renderLoop() {
             mTrackPeak[i].store(0.0f, std::memory_order_relaxed);
         }
         mBeatPeak.store(0.0f, std::memory_order_relaxed);
+        for (int b = 0; b < kMaxBuses; ++b) {
+            mBusPeak[b].store(0.0f, std::memory_order_relaxed);
+        }
         mMasterPeak.store(0.0f, std::memory_order_relaxed);
         mMasterGrDb.store(0.0f, std::memory_order_relaxed);
         mCpuLoad.store(0.0f, std::memory_order_relaxed);
@@ -1671,6 +1822,47 @@ void AudioEngine::renderLoop() {
                     mix.eqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
                     mix.eqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
                     configureTrackEq(mix);
+                    break;
+                }
+                case CommandType::SetBusGain:
+                case CommandType::SetBusPan:
+                case CommandType::SetBusMuted:
+                case CommandType::SetBusSolo: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    Timeline::BusMix& bus = mRenderTimeline->buses[command.index];
+                    switch (command.type) {
+                        case CommandType::SetBusGain:
+                            bus.gain = std::clamp(command.value, 0.0f, 2.0f);
+                            break;
+                        case CommandType::SetBusPan:
+                            bus.pan = std::clamp(command.value, -1.0f, 1.0f);
+                            break;
+                        case CommandType::SetBusMuted:
+                            bus.muted = command.value > 0.5f;
+                            break;
+                        case CommandType::SetBusSolo:
+                            bus.solo = command.value > 0.5f;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                }
+                case CommandType::SetBusEq: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    Timeline::BusMix& bus = mRenderTimeline->buses[command.index];
+                    bus.eqLowDb = std::clamp(command.value, -kEqMaxDb, kEqMaxDb);
+                    bus.eqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
+                    bus.eqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
+                    configureBusEq(bus);
                     break;
                 }
                 case CommandType::SetMasterGain: {
@@ -1954,7 +2146,7 @@ void AudioEngine::renderLoop() {
         const auto renderStart = std::chrono::steady_clock::now();
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
         mixBlock(block.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
-                 delayIn.data(), fx.get(), timeline, renderFrame, frames, true);
+                 delayIn.data(), busScratch.data(), fx.get(), timeline, renderFrame, frames, true);
         if (metronomeEnabled) {
             addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats);
         }
@@ -2033,6 +2225,8 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
     std::vector<float> clipScratch(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> reverbIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     std::vector<float> delayIn(static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
+    std::vector<float> busScratch(
+        static_cast<size_t>(kMaxBuses) * static_cast<size_t>(kExportBlockFrames) * 2, 0.0f);
     auto fx = std::make_unique<MixState>();
     int64_t total = timeline->endFrame;
     const int64_t minFrames = static_cast<int64_t>(
@@ -2047,7 +2241,7 @@ long long AudioEngine::exportWav(const std::string& descriptor, const std::strin
         const size_t samples = static_cast<size_t>(frames) * 2;
         std::fill_n(mix.data(), samples, 0.0f);
         mixBlock(mix.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
-                 delayIn.data(), fx.get(), timeline.get(), pos, frames, false);
+                 delayIn.data(), busScratch.data(), fx.get(), timeline.get(), pos, frames, false);
         if (!writer.writeFloat(mix.data(), samples)) {
             writer.finalize();
             __android_log_print(ANDROID_LOG_ERROR, kTag, "export: write failed");

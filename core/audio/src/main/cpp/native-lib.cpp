@@ -214,6 +214,41 @@ Java_com_studio_audio_AudioEngine_setTrackEq(JNIEnv* /*env*/, jobject /*thiz*/, 
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusGain(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                             jfloat gain) {
+    return engine().setBusGain(static_cast<int>(index), static_cast<float>(gain)) ? JNI_TRUE
+                                                                                  : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusPan(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                            jfloat pan) {
+    return engine().setBusPan(static_cast<int>(index), static_cast<float>(pan)) ? JNI_TRUE
+                                                                                : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusMuted(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                              jboolean muted) {
+    return engine().setBusMuted(static_cast<int>(index), muted == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusSolo(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                             jboolean solo) {
+    return engine().setBusSolo(static_cast<int>(index), solo == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusEq(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                           jfloat lowDb, jfloat midDb, jfloat highDb) {
+    return engine().setBusEq(static_cast<int>(index), static_cast<float>(lowDb),
+                             static_cast<float>(midDb), static_cast<float>(highDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*/, jfloat gain) {
     return engine().setMasterGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
 }
@@ -341,6 +376,11 @@ Java_com_studio_audio_AudioEngine_setBeatSends(JNIEnv* /*env*/, jobject /*thiz*/
 JNIEXPORT jfloat JNICALL
 Java_com_studio_audio_AudioEngine_getBeatPeak(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jfloat>(engine().beatPeak());
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_studio_audio_AudioEngine_getBusPeak(JNIEnv* /*env*/, jobject /*thiz*/, jint index) {
+    return static_cast<jfloat>(engine().busPeak(static_cast<int>(index)));
 }
 
 JNIEXPORT jfloat JNICALL

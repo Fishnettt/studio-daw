@@ -97,6 +97,11 @@ public:
     bool setTrackComp(int index, bool enabled, float thresholdDb, float ratio);
     bool setTrackDeEss(int index, float amount);
     bool setLimiterEnabled(bool enabled);
+    bool setBusGain(int index, float gain);
+    bool setBusPan(int index, float pan);
+    bool setBusMuted(int index, bool muted);
+    bool setBusSolo(int index, bool solo);
+    bool setBusEq(int index, float lowDb, float midDb, float highDb);
 
     // Auditions one synthesized drum hit on the output stream (works while the
     // transport is stopped; the Beat tab uses it when a pad is edited).
@@ -114,6 +119,7 @@ public:
     // render thread; control-path reads are lock-free.
     float trackPeak(int index) const noexcept;
     float beatPeak() const noexcept;
+    float busPeak(int index) const noexcept;
     float masterPeak() const noexcept;
 
     // Offline mixdown (P3): renders the descriptor timeline (same mixer, EQ,
@@ -218,5 +224,7 @@ private:
     static constexpr int kMeterTracks = 16;
     std::atomic<float> mTrackPeak[kMeterTracks]{};
     std::atomic<float> mBeatPeak{0.0f};
+    static constexpr int kMeterBuses = 4;
+    std::atomic<float> mBusPeak[kMeterBuses]{};
     std::atomic<float> mMasterPeak{0.0f};
 };

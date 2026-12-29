@@ -25,6 +25,8 @@ data class Project(
     val masterAutomation: List<AutomationPoint> = emptyList(),
     /** Mastering trim in dB (-12..+12), applied before the limiter and independent of fader automation. */
     val masteringGainDb: Float = 0f,
+    /** Submix buses (up to MAX_BUSES); tracks route into them via Track.busId. */
+    val buses: List<Bus> = emptyList(),
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,
@@ -271,6 +273,8 @@ data class Track(
     val automation: List<AutomationPoint> = emptyList(),
     /** Pre-compressor de-esser amount (0 = bypass, 1 = full sibilance taming). */
     val deEssAmount: Float = 0f,
+    /** Submix bus id this track feeds (null = straight to Master). */
+    val busId: String? = null,
     /** Pan automation (-1..1); empty = the Pan knob value. */
     val panAutomation: List<AutomationPoint> = emptyList(),
     /** Reverb-send automation (0..1); empty = the Send knob value. */

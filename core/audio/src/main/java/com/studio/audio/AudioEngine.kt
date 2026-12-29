@@ -88,6 +88,11 @@ object AudioEngine {
     external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
     external fun setTrackDeEss(index: Int, amount: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
+    external fun setBusGain(index: Int, gain: Float): Boolean
+    external fun setBusPan(index: Int, pan: Float): Boolean
+    external fun setBusMuted(index: Int, muted: Boolean): Boolean
+    external fun setBusSolo(index: Int, solo: Boolean): Boolean
+    external fun setBusEq(index: Int, lowDb: Float, midDb: Float, highDb: Float): Boolean
 
     /** Auditions one synthesized drum hit (0..7) at [velocity] (0..1); works while stopped. */
     external fun previewHit(sound: Int, velocity: Float): Boolean
@@ -106,6 +111,7 @@ object AudioEngine {
 
     /** Post-fader peak level 0..1 for the beat bus meter. */
     external fun getBeatPeak(): Float
+    external fun getBusPeak(index: Int): Float
 
     /** Post-master peak level 0..1 for the master meter. */
     external fun getMasterPeak(): Float

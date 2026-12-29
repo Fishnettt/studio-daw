@@ -68,6 +68,11 @@ enum class CommandType : uint8_t {
     SetTrackEq,    // index = track, value/value2/value3 = low/mid/high dB
     SetMasterGain, // value = linear master gain
     SetMasterTrim, // value = linear mastering trim (0.25..4)
+    SetBusGain,    // index = bus, value = linear gain
+    SetBusPan,     // index = bus, value = -1..1
+    SetBusMuted,   // index = bus, value > 0.5 = muted
+    SetBusSolo,    // index = bus, value > 0.5 = solo
+    SetBusEq,      // index = bus, value/value2/value3 = low/mid/high dB
     SetMetronome,  // index = enabled, value = bpm, value2 = beats per bar
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
     StartCountIn,  // index = bars, value = bpm, value2 = beats per bar

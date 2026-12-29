@@ -83,6 +83,16 @@ import com.studio.data.model.applyComp
 import com.studio.data.model.withPunchTake
 import com.studio.data.model.MASTERING_MIN_DB
 import com.studio.data.model.MASTERING_MAX_DB
+import com.studio.data.model.Bus
+import com.studio.data.model.MAX_BUSES
+import com.studio.data.model.addBus
+import com.studio.data.model.busIndexFor
+import com.studio.data.model.cleanBusName
+import com.studio.data.model.defaultBusName
+import com.studio.data.model.removeBusAt
+import com.studio.data.model.renameBus
+import com.studio.data.model.updateBus
+import com.studio.data.model.withTrackBus
 import com.studio.data.model.MAX_USER_PRESETS
 import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
@@ -310,6 +320,114 @@ fun EditorScreen(
         AudioEngine.setTrackSends(index, track.reverbSend, track.delaySend)
         AudioEngine.setTrackDeEss(index, track.deEssAmount)
         status = (track.name.ifBlank { "Track ${index + 1}" }) + ": " + preset.name + " preset applied."
+    }
+
+    fun addBus() {
+        val current = project ?: return
+        if (current.buses.size >= MAX_BUSES) {
+            status = "Bus limit (" + MAX_BUSES + ") reached — delete a bus first."
+            return
+        }
+        val bus = Bus(id = UUID.randomUUID().toString(), name = defaultBusName(current.buses))
+        commit(current.addBus(bus))
+        status = bus.name + " added — assign tracks in Track options → Bus routing."
+    }
+
+    fun newBusForTrack(index: Int) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        if (current.buses.size >= MAX_BUSES) {
+            status = "Bus limit (" + MAX_BUSES + ") reached — delete a bus first."
+            return
+        }
+        val bus = Bus(id = UUID.randomUUID().toString(), name = defaultBusName(current.buses))
+        val next = current.addBus(bus).withTrackBus(index, bus.id)
+        commit(next)
+        val name = track.name.ifBlank { "Track " + (index + 1) }
+        status = bus.name + " added · " + name + " routed to it."
+    }
+
+    fun assignTrackBus(index: Int, busId: String?) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(index) ?: return
+        if (track.busId == busId) return
+        val target = busId?.let { id -> current.buses.firstOrNull { it.id == id } ?: return }
+        if (busId != null && current.buses.none { it.id == busId }) return
+        commit(current.withTrackBus(index, busId))
+        val name = track.name.ifBlank { "Track " + (index + 1) }
+        status = if (target != null) {
+            name + " routed to " + target.name + "."
+        } else {
+            name + " routed to Master."
+        }
+    }
+
+    fun renameBus(index: Int, rawName: String) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val clean = cleanBusName(rawName)
+        if (clean.isEmpty() || clean == bus.name) return
+        commit(current.renameBus(index, clean))
+        status = "Bus renamed: " + clean + "."
+    }
+
+    fun deleteBus(index: Int) {
+        if (recording || exporting) {
+            status = "Stop recording or exporting before deleting a bus."
+            return
+        }
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val routed = current.tracks.count { it.busId == bus.id }
+        commit(current.removeBusAt(index))
+        status = bus.name + " deleted — " + routed + " track" + (if (routed == 1) "" else "s") +
+            " back on Master. Undo brings it back."
+    }
+
+    fun changeBusVolume(index: Int, value: Float) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val v = value.coerceIn(0f, 1f)
+        project = store.saveProject(current.updateBus(bus.id) { it.copy(volume = v) })
+        AudioEngine.setBusGain(index, v)
+    }
+
+    fun changeBusPan(index: Int, value: Float) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val p = value.coerceIn(-1f, 1f)
+        project = store.saveProject(current.updateBus(bus.id) { it.copy(pan = p) })
+        AudioEngine.setBusPan(index, p)
+    }
+
+    fun toggleBusMute(index: Int) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val next = !bus.muted
+        commit(current.updateBus(bus.id) { it.copy(muted = next) })
+        AudioEngine.setBusMuted(index, next)
+        status = bus.name + if (next) " muted." else " unmuted."
+    }
+
+    fun toggleBusSolo(index: Int) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val next = !bus.solo
+        commit(current.updateBus(bus.id) { it.copy(solo = next) })
+        AudioEngine.setBusSolo(index, next)
+        status = bus.name + if (next) " soloed — other buses are silent." else " solo off."
+    }
+
+    fun changeBusEq(index: Int, low: Float, mid: Float, high: Float) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val l = low.coerceIn(-12f, 12f)
+        val m = mid.coerceIn(-12f, 12f)
+        val h = high.coerceIn(-12f, 12f)
+        project = store.saveProject(
+            current.updateBus(bus.id) { it.copy(eqLowDb = l, eqMidDb = m, eqHighDb = h) },
+        )
+        AudioEngine.setBusEq(index, l, m, h)
     }
 
     fun saveUserPreset(index: Int, rawName: String): Boolean {
@@ -2283,6 +2401,16 @@ fun EditorScreen(
                         userPresets = userPresets,
                         onSaveUserPreset = { index, name -> saveUserPreset(index, name) },
                         onDeleteUserPreset = { name -> deleteUserPreset(name) },
+                        buses = current.buses,
+                        onAddBus = { addBus() },
+                        onBusVolumeChange = { index, value -> changeBusVolume(index, value) },
+                        onBusPanChange = { index, value -> changeBusPan(index, value) },
+                        onBusToggleMute = { index -> toggleBusMute(index) },
+                        onBusToggleSolo = { index -> toggleBusSolo(index) },
+                        onBusEqChange = { index, low, mid, high -> changeBusEq(index, low, mid, high) },
+                        onBusRename = { index, name -> renameBus(index, name) },
+                        onBusDelete = { index -> deleteBus(index) },
+                        locked = recording || exporting,
                         simpleMode = !proMode,
                         modifier = Modifier
                             .weight(1f)
@@ -2755,6 +2883,9 @@ fun EditorScreen(
                             trackSheetIndex = null
                         },
                         onDelete = { deleteTrack(sheetIndex) },
+                        buses = current.buses,
+                        onAssignBus = { busId -> assignTrackBus(sheetIndex, busId) },
+                        onNewBus = { newBusForTrack(sheetIndex) },
                         onDismiss = { trackSheetIndex = null },
                     )
                 }
@@ -3278,6 +3409,7 @@ private fun projectStructureKey(project: Project): String = buildString {
     project.tracks.forEach { track ->
         append('|').append(track.id).append(':').append(if (track.frozen) '1' else '0')
             .append(track.frozenFile ?: "").append(',').append(track.deEssAmount)
+            .append(",bus,").append(project.busIndexFor(track))
         track.clips.forEach { clip ->
             append(';').append(clip.id).append(',').append(clip.startMs).append(',')
             append(clip.durationMs).append(',').append(clip.safeSourceOffsetMs())
@@ -3303,6 +3435,8 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(point.timeMs).append(':').append(point.gain)
         }
     }
+    append("|busids:")
+    project.buses.take(MAX_BUSES).forEach { bus -> append(bus.id).append(',') }
     append("|mtrim:").append(project.masteringGainDb)
     append("|mauto")
     project.masterAutomation.forEach { point ->
@@ -3340,7 +3474,19 @@ private fun safeExportName(project: Project): String = project.name.trim().lower
     .ifEmpty { "studio" }
     .take(32)
 
-private fun appendTrackLine(sb: StringBuilder, track: Track) {
+private fun appendBusLines(sb: StringBuilder, project: Project) {
+    project.buses.take(MAX_BUSES).forEach { bus ->
+        sb.append("BUS\t").append(bus.volume.coerceIn(0f, 1f)).append('\t')
+        sb.append(bus.pan.coerceIn(-1f, 1f)).append('\t')
+        sb.append(if (bus.muted) '1' else '0').append('\t')
+        sb.append(if (bus.solo) '1' else '0').append('\t')
+        sb.append(bus.eqLowDb.coerceIn(-12f, 12f)).append('\t')
+        sb.append(bus.eqMidDb.coerceIn(-12f, 12f)).append('\t')
+        sb.append(bus.eqHighDb.coerceIn(-12f, 12f)).append('\n')
+    }
+}
+
+private fun appendTrackLine(sb: StringBuilder, track: Track, busIndex: Int = 0) {
     sb.append("TRACK\t").append(track.volume).append('\t').append(track.pan).append('\t')
     sb.append(if (track.muted) '1' else '0').append('\t')
     sb.append(if (track.solo) '1' else '0').append('\t')
@@ -3349,7 +3495,8 @@ private fun appendTrackLine(sb: StringBuilder, track: Track) {
     sb.append(track.reverbSend).append('\t').append(track.delaySend).append('\t')
     sb.append(if (track.compEnabled) '1' else '0').append('\t')
     sb.append(track.compThresholdDb).append('\t').append(track.compRatio).append('\t')
-    sb.append(track.deEssAmount.coerceIn(0f, 1f)).append('\n')
+    sb.append(track.deEssAmount.coerceIn(0f, 1f)).append('\t')
+    sb.append(busIndex.coerceIn(0, MAX_BUSES)).append('\n')
 }
 
 private fun appendTrackClips(
@@ -3448,8 +3595,9 @@ private fun appendAutomationLines(sb: StringBuilder, trackIndex: Int, track: Tra
 }
 
 private fun buildTimelineDescriptor(project: Project, store: ProjectStore): String = buildString {
+    appendBusLines(this, project)
     project.tracks.forEachIndexed { index, track ->
-        appendTrackLine(this, track)
+        appendTrackLine(this, track, project.busIndexFor(track) + 1)
         appendAutomationLines(this, index, track)
     }
     append("MASTER\t").append(project.masterVolume).append('\t')

@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.data.ProjectVersion
+import com.studio.data.model.Bus
+import com.studio.data.model.MAX_BUSES
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
 import com.studio.design.Accent
@@ -211,6 +213,9 @@ fun TrackOptionsSheet(
     onUnfreeze: () -> Unit,
     onComp: () -> Unit,
     onAutomation: () -> Unit,
+    buses: List<Bus> = emptyList(),
+    onAssignBus: (String?) -> Unit = {},
+    onNewBus: () -> Unit = {},
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -372,7 +377,52 @@ fun TrackOptionsSheet(
                 iconColor = StudioTextPrimary,
                 onClick = onAutomation,
             )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Bus routing",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Routed tracks share their bus's fader, pan and EQ before Master.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextMuted,
+            )
             Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BarButton(
+                    text = "Master",
+                    onClick = { onAssignBus(null) },
+                    active = buses.none { it.id == track.busId },
+                    height = 30.dp,
+                    contentDescription = "Route track to Master",
+                )
+                buses.forEach { bus ->
+                    BarButton(
+                        text = bus.name,
+                        onClick = { onAssignBus(bus.id) },
+                        active = track.busId == bus.id,
+                        height = 30.dp,
+                        contentDescription = "Route track to " + bus.name,
+                    )
+                }
+                if (buses.size < MAX_BUSES) {
+                    BarButton(
+                        text = "+ New bus",
+                        onClick = onNewBus,
+                        accent = false,
+                        height = 30.dp,
+                        contentDescription = "Create a new bus and route this track to it",
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             SheetActionRow(
                 icon = StudioIconKind.Trash,
                 title = "Delete track",
