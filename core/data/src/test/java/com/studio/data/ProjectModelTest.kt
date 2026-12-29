@@ -329,7 +329,8 @@ class ProjectModelTest {
         )
         assertEquals(4000L, p.automationEndMs())
         assertEquals(p, adapter.fromJson(adapter.toJson(p)))
-        assertEquals(0.65f, p.masterAutomation.automationValueAt(2000, 0.7f), 1e-4f)
+        val sorted = p.masterAutomation.normalizedAutomation(0f, 1f)
+        assertEquals(0.65f, sorted.automationValueAt(2000, 0.7f), 1e-4f)
         val raw = listOf(AutomationPoint(500, 5f), AutomationPoint(100, -2f))
         assertEquals(
             listOf(AutomationPoint(100, 0f), AutomationPoint(500, 1f)),
