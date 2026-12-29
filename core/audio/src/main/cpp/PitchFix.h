@@ -16,7 +16,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -106,6 +105,7 @@ inline bool tuneWavFile(const std::string& inPath,
 
     // --- Pass 2: pitch detection + note snapping per 20 ms frame.
     std::vector<float> rawCents(static_cast<size_t>(nFrames), 0.0f);
+    std::vector<float> period48(static_cast<size_t>(nFrames), 0.0f);
     std::vector<uint8_t> voiced(static_cast<size_t>(nFrames), 0);
     int voicedCount = 0;
     int shiftedCount = 0;
@@ -185,6 +185,7 @@ inline bool tuneWavFile(const std::string& inPath,
         cents = std::clamp(cents, -200.0, 200.0);
         voiced[static_cast<size_t>(f)] = 1;
         rawCents[static_cast<size_t>(f)] = static_cast<float>(cents);
+        period48[static_cast<size_t>(f)] = static_cast<float>(48000.0 / f0);
         ++voicedCount;
         if (std::fabs(cents) >= 1.0) {
             ++shiftedCount;
@@ -218,6 +219,21 @@ inline bool tuneWavFile(const std::string& inPath,
             centsCurve[static_cast<size_t>(i)] * (1.0 - frac) +
             centsCurve[static_cast<size_t>(i + 1)] * frac);
     };
+    // Detected source period (in 48 kHz frames) at a grain centre; 0 = unvoiced.
+    auto periodAtFrame = [&](double frame48) {
+        const double centre16 = frame48 / 3.0;
+        const double fi = (centre16 - kWin * 0.5) / static_cast<double>(kHop);
+        if (fi <= 0.0) {
+            return static_cast<double>(period48[0]);
+        }
+        if (fi >= static_cast<double>(nFrames - 1)) {
+            return static_cast<double>(period48.back());
+        }
+        const int i = static_cast<int>(fi);
+        const double frac = fi - static_cast<double>(i);
+        return static_cast<double>(period48[static_cast<size_t>(i)]) * (1.0 - frac) +
+               static_cast<double>(period48[static_cast<size_t>(i + 1)]) * frac;
+    };
 
     // --- Pass 3: streaming dual-grain Hann pitch shifter at 48 kHz.
     WavWriter writer;
@@ -236,13 +252,35 @@ inline bool tuneWavFile(const std::string& inPath,
     int64_t outPos = 0;
     int64_t g = 0;
     bool wroteOk = true;
+    // PSOLA-style phase tracking: each grain's source centre is the previous
+    // centre advanced by hop * previous ratio (so consecutive grains stay
+    // phase-coherent) wrapped by an integer number of detected pitch periods
+    // so it stays anchored near the grain's output time (no timing drift).
+    double prevSrcCentre = 0.0;
+    double prevRatio = 1.0;
+    bool hasPrevGrain = false;
     while (outPos < totalOut && wroteOk) {
         const double centre = static_cast<double>(g) * kOutHop + kOutHop;
         const double cents = static_cast<double>(shiftAtFrame(centre));
         const double ratio = std::pow(2.0, cents / 1200.0);
-        if (g < 3) std::printf("PITCHFIX DBG g=%lld centre=%.1f cents=%.3f ratio=%.5f nFrames=%d\n", (long long)g, centre, cents, ratio, nFrames);
-        const double first = centre - kOutHop * ratio;
-        const double last = centre + kOutHop * ratio;
+        double srcCentre;
+        if (!hasPrevGrain) {
+            srcCentre = centre;
+        } else {
+            const double desired = prevSrcCentre + kOutHop * prevRatio;
+            const double period = periodAtFrame(centre);
+            if (period > 2.0) {
+                const double wraps = std::round((desired - centre) / period);
+                srcCentre = desired - wraps * period;
+            } else {
+                srcCentre = centre;
+            }
+        }
+        prevSrcCentre = srcCentre;
+        prevRatio = ratio;
+        hasPrevGrain = true;
+        const double first = srcCentre - kOutHop * ratio;
+        const double last = srcCentre + kOutHop * ratio;
         int64_t readStart = static_cast<int64_t>(std::floor(first)) - 1;
         if (readStart < 0) {
             readStart = 0;
@@ -258,7 +296,7 @@ inline bool tuneWavFile(const std::string& inPath,
         }
         if (readCount > 1) {
             for (int u = 0; u < kGrain; ++u) {
-                const double p = centre + (static_cast<double>(u) - kOutHop) * ratio;
+                const double p = srcCentre + (static_cast<double>(u) - kOutHop) * ratio;
                 if (p < static_cast<double>(readStart) || p > static_cast<double>(readEnd - 1)) {
                     continue;
                 }
