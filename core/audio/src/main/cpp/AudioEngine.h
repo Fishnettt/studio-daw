@@ -87,6 +87,8 @@ public:
     bool setTrackSolo(int index, bool solo);
     bool setTrackEq(int index, float lowDb, float midDb, float highDb);
     bool setMasterGain(float gain);
+    /** Sets the mastering trim in dB (-12..+12), applied before the limiter. */
+    bool setMasterTrimDb(float trimDb);
     bool setBeatGain(float gain);
     bool setBeatPan(float pan);
     bool setBeatEq(float lowDb, float midDb, float highDb);

@@ -80,6 +80,8 @@ import com.studio.data.model.Clip
 import com.studio.data.model.CompSegment
 import com.studio.data.model.applyComp
 import com.studio.data.model.withPunchTake
+import com.studio.data.model.MASTERING_MIN_DB
+import com.studio.data.model.MASTERING_MAX_DB
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
@@ -200,6 +202,7 @@ fun EditorScreen(
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var masterAutoOpen by remember { mutableStateOf(false) }
+    var masteringOpen by remember { mutableStateOf(false) }
     var compTrackIndex by remember { mutableStateOf<Int?>(null) }
     var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
@@ -318,6 +321,27 @@ fun EditorScreen(
     fun changeDelaySend(index: Int, value: Float) {
         val track = project?.tracks?.getOrNull(index) ?: return
         changeSends(index, track.reverbSend, value)
+    }
+
+    fun applyMastering(trimDb: Float, targetLufs: Float) {
+        val current = project ?: return
+        val trim = trimDb.coerceIn(MASTERING_MIN_DB, MASTERING_MAX_DB)
+        commit(current.copy(masteringGainDb = trim, limiterEnabled = true))
+        AudioEngine.setMasterTrimDb(trim)
+        AudioEngine.setLimiterEnabled(true)
+        AudioEngine.setMasterGain(current.masterVolume)
+        val sign = if (trim >= 0f) "+" else ""
+        status = "Mastered: trim " + sign + String.format(java.util.Locale.US, "%.1f", trim) +
+            " dB · target " + targetLufs.toInt() + " LUFS · limiter on."
+    }
+
+    fun clearMasteringTrim() {
+        val current = project ?: return
+        if (current.masteringGainDb == 0f) return
+        commit(current.copy(masteringGainDb = 0f))
+        AudioEngine.setMasterTrimDb(0f)
+        AudioEngine.setMasterGain(current.masterVolume)
+        status = "Mastering trim cleared — mix is back at 0 dB trim."
     }
 
     fun toggleLimiter() {
@@ -2202,6 +2226,7 @@ fun EditorScreen(
                         masterVolume = current.masterVolume,
                         masterAutoActive = current.masterAutomation.isNotEmpty(),
                         onOpenMasterAutomation = { masterAutoOpen = true },
+                        onOpenMastering = { masteringOpen = true },
                         onMasterVolumeChange = { value -> changeMasterVolume(value) },
                         onMasterVolumeFinished = {},
                         onVolumeChange = { index, value -> changeVolume(index, value) },
@@ -2784,6 +2809,26 @@ fun EditorScreen(
                 )
             }
 
+            if (masteringOpen) {
+                MasteringDialog(
+                    project = current,
+                    masterVolume = current.masterVolume,
+                    currentTrimDb = current.masteringGainDb,
+                    limiterEnabled = current.limiterEnabled,
+                    descriptor = buildTimelineDescriptor(current, store),
+                    locked = recording || exporting,
+                    onApply = { trimDb, targetLufs ->
+                        applyMastering(trimDb, targetLufs)
+                        masteringOpen = false
+                    },
+                    onClearTrim = {
+                        clearMasteringTrim()
+                        masteringOpen = false
+                    },
+                    onDismiss = { masteringOpen = false },
+                )
+            }
+
             val tunableRef = tuneClipRef
             if (tunableRef != null) {
                 val tunableTrack = current.tracks.getOrNull(tunableRef.trackIndex)
@@ -3221,6 +3266,7 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(point.timeMs).append(':').append(point.gain)
         }
     }
+    append("|mtrim:").append(project.masteringGainDb)
     append("|mauto")
     project.masterAutomation.forEach { point ->
         append(',').append(point.timeMs).append(':').append(point.gain)
@@ -3370,7 +3416,8 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
         appendAutomationLines(this, index, track)
     }
     append("MASTER\t").append(project.masterVolume).append('\t')
-    append(if (project.limiterEnabled) '1' else '0').append('\n')
+    append(if (project.limiterEnabled) '1' else '0').append('\t')
+    append(project.masteringGainDb.coerceIn(MASTERING_MIN_DB, MASTERING_MAX_DB)).append('\n')
     for (point in project.masterAutomation.normalizedAutomation(0f, 1f)) {
         append("MASTER_AUTO\t").append(point.timeMs).append('\t').append(point.gain).append('\n')
     }

@@ -1,6 +1,7 @@
 // Host-side regression tests for the WAV reader/writer used by the native
 // engine. Built and run on Linux CI (no Android or Oboe dependency).
 #include "DrumSynth.h"
+#include "Loudness.h"
 #include "MixFx.h"
 #include "PitchFix.h"
 #include "WavReader.h"
@@ -449,6 +450,81 @@ int main() {
         CHECK(!studio::tuneWavFile("/tmp/studio_missing_input.wav", tuneOut, 1.0f, 0, 0, &tres));
         std::remove(tuneIn.c_str());
         std::remove(tuneOut.c_str());
+    }
+
+    {
+        // Loudness / mastering measurement (ITU-R BS.1770-4 integrated LUFS + peaks).
+        auto writeTone = [](const std::string& path, float freq, float amp, double seconds,
+                            bool leftOnly, double tailSilence) {
+            WavWriter w;
+            if (!w.open(path, 48000, 2, 24)) return false;
+            const int frames = static_cast<int>(seconds * 48000.0 + 0.5);
+            const int tail = static_cast<int>(tailSilence * 48000.0 + 0.5);
+            std::vector<float> buf(static_cast<size_t>(frames + tail) * 2, 0.0f);
+            for (int i = 0; i < frames; ++i) {
+                const float v = amp * std::sin(6.28318530718f * freq * static_cast<float>(i) / 48000.0f);
+                buf[2 * i] = v;
+                if (!leftOnly) buf[2 * i + 1] = v;
+            }
+            return w.writeFloat(buf.data(), buf.size()) && w.finalize();
+        };
+        const std::string tone = "/tmp/studio_loud_tone.wav";
+        const std::string toneQ = "/tmp/studio_loud_quiet.wav";
+        const std::string toneTail = "/tmp/studio_loud_tail.wav";
+        const std::string toneLeft = "/tmp/studio_loud_left.wav";
+        const std::string tonePure = "/tmp/studio_loud_pure.wav";
+        const std::string toneShort = "/tmp/studio_loud_short.wav";
+        const std::string silent = "/tmp/studio_loud_silent.wav";
+        studio::LoudnessResult lr;
+        // 997 Hz stereo sine, amplitude 0.1 (-20 dBFS peak) = -20.0 LUFS.
+        CHECK(writeTone(tone, 997.0f, 0.1f, 3.0, false, 0.0));
+        CHECK(studio::measureWavLoudness(tone, &lr));
+        CHECK(lr.ok);
+        CHECK(std::fabs(lr.integratedLufs + 20.0) < 0.2);
+        CHECK(std::fabs(lr.samplePeakDb + 20.0) < 0.15);
+        CHECK(lr.truePeakDb >= lr.samplePeakDb - 0.03);
+        CHECK(lr.truePeakDb <= -19.5);
+        CHECK(std::fabs(lr.durationMs - 3000.0) < 2.0);
+
+        // 10 dB quieter reads 10 dB lower.
+        CHECK(writeTone(toneQ, 997.0f, 0.0316228f, 3.0, false, 0.0));
+        CHECK(studio::measureWavLoudness(toneQ, &lr));
+        CHECK(lr.ok);
+        CHECK(std::fabs(lr.integratedLufs + 30.0) < 0.25);
+
+        // Gating ignores a silent tail: 2 s tone + 6 s silence stays close to
+        // the pure 2 s tone instead of dropping by ~6 dB as ungated RMS would.
+        CHECK(writeTone(tonePure, 997.0f, 0.1f, 2.0, false, 0.0));
+        studio::LoudnessResult pureRes;
+        CHECK(studio::measureWavLoudness(tonePure, &pureRes));
+        CHECK(pureRes.ok);
+        CHECK(writeTone(toneTail, 997.0f, 0.1f, 2.0, false, 6.0));
+        CHECK(studio::measureWavLoudness(toneTail, &lr));
+        CHECK(lr.ok);
+        CHECK(std::fabs(lr.integratedLufs - pureRes.integratedLufs) < 0.5);
+        CHECK(std::fabs(lr.integratedLufs + 20.0) < 0.6);
+        CHECK(std::fabs(lr.durationMs - 8000.0) < 2.0);
+
+        // One channel only: 3.01 dB lower than the identical stereo tone.
+        CHECK(writeTone(toneLeft, 997.0f, 0.1f, 3.0, true, 0.0));
+        CHECK(studio::measureWavLoudness(toneLeft, &lr));
+        CHECK(lr.ok);
+        CHECK(std::fabs(lr.integratedLufs + 23.0) < 0.2);
+
+        // Shorter than one 400 ms block: falls back to ungated whole-file loudness.
+        CHECK(writeTone(toneShort, 997.0f, 0.1f, 0.2, false, 0.0));
+        CHECK(studio::measureWavLoudness(toneShort, &lr));
+        CHECK(lr.ok);
+        CHECK(std::fabs(lr.integratedLufs + 20.0) < 0.5);
+
+        // Silence is finite and very low, never NaN.
+        CHECK(writeTone(silent, 997.0f, 0.0f, 1.0, false, 0.0));
+        CHECK(studio::measureWavLoudness(silent, &lr));
+        CHECK(lr.ok);
+        CHECK(lr.integratedLufs <= -69.0);
+        CHECK(lr.truePeakDb <= -100.0);
+        CHECK(!studio::measureWavLoudness("/tmp/studio_missing_tone.wav", &lr));
+        for (const auto& p : {tone, toneQ, tonePure, toneTail, toneLeft, toneShort, silent}) std::remove(p.c_str());
     }
 
     std::remove(stereoPath.c_str());

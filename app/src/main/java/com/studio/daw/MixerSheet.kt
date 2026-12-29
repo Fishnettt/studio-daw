@@ -87,6 +87,7 @@ fun MixerPanel(
     masterVolume: Float,
     masterAutoActive: Boolean = false,
     onOpenMasterAutomation: () -> Unit = {},
+    onOpenMastering: () -> Unit = {},
     onMasterVolumeChange: (Float) -> Unit,
     onMasterVolumeFinished: () -> Unit,
     onVolumeChange: (Int, Float) -> Unit,
@@ -203,6 +204,7 @@ fun MixerPanel(
                     volume = masterVolume,
                     autoActive = masterAutoActive,
                     onOpenAutomation = onOpenMasterAutomation,
+                    onOpenMastering = onOpenMastering,
                     peak = masterPeak,
                     limiterEnabled = limiterEnabled,
                     grDb = grDb,
@@ -321,6 +323,7 @@ private fun MasterStrip(
     volume: Float,
     autoActive: Boolean,
     onOpenAutomation: () -> Unit,
+    onOpenMastering: () -> Unit,
     peak: Float,
     limiterEnabled: Boolean,
     grDb: Float,
@@ -401,22 +404,14 @@ private fun MasterStrip(
             maxLines = 1,
         )
         Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(3.dp))
-                .background(StudioPanelRaised)
-                .border(1.dp, StudioBorder, RoundedCornerShape(3.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "OUT",
-                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.sp),
-                color = StudioTextSecondary,
-                maxLines = 1,
-            )
-        }
+        BarButton(
+            text = "MASTER",
+            onClick = onOpenMastering,
+            active = false,
+            height = 32.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Open mastering and loudness",
+        )
         Spacer(Modifier.height(4.dp))
         BarButton(
             text = "LIMIT",

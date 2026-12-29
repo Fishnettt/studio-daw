@@ -23,6 +23,8 @@ data class Project(
     val masterVolume: Float = 1.0f,
     /** Master fader automation (0..1); empty = the masterVolume fader value. */
     val masterAutomation: List<AutomationPoint> = emptyList(),
+    /** Mastering trim in dB (-12..+12), applied before the limiter and independent of fader automation. */
+    val masteringGainDb: Float = 0f,
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,

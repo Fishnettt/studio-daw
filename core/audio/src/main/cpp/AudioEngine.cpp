@@ -305,6 +305,9 @@ struct Timeline {
     std::vector<Clip> clips;
     int64_t endFrame = 0;
     float masterGain = 1.0f;
+    // Mastering trim (MASTER line token 4, dB): applied with master gain before
+    // the limiter, independent of the master fader automation lane.
+    float masterTrim = 1.0f;
     // Master fader automation (MASTER_AUTO lines): sorted (frame, gain) points.
     std::vector<std::pair<int64_t, float>> masterAuto;
     bool limiterEnabled = true;
@@ -387,6 +390,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
             if (tokens.size() >= 3) {
                 timeline->limiterEnabled = tokens[2] != "0";
+            }
+            if (tokens.size() >= 4) {
+                const float trimDb = std::clamp(
+                    std::strtof(tokens[3].c_str(), nullptr), -12.0f, 12.0f);
+                timeline->masterTrim = std::pow(10.0f, trimDb / 20.0f);
             }
         } else if (tokens[0] == "MASTER_AUTO") {
             // MASTER_AUTO, timeMs, gain: one master fader breakpoint.
@@ -896,6 +904,11 @@ bool AudioEngine::setTrackEq(int index, float lowDb, float midDb, float highDb) 
 
 bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
+}
+
+bool AudioEngine::setMasterTrimDb(float trimDb) {
+    const float clamped = std::clamp(trimDb, -12.0f, 12.0f);
+    return pushCommand(CommandType::SetMasterTrim, 0, std::pow(10.0f, clamped / 20.0f));
 }
 
 bool AudioEngine::setBeatGain(float gain) {
@@ -1468,18 +1481,19 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                             std::memory_order_relaxed);
         }
     }
+    const float trim = timeline->masterTrim;
     if (timeline->masterAuto.empty()) {
-        const float master = timeline->masterGain;
+        const float master = timeline->masterGain * trim;
         for (size_t i = 0; i < samples; ++i) {
             dst[i] *= master;
         }
     } else {
         // Master fader ride: linearly ramped across the block like track lanes.
         const float m0 = std::clamp(
-            automationGainAt(timeline->masterAuto, blockStartFrame), 0.0f, 2.0f);
+            automationGainAt(timeline->masterAuto, blockStartFrame), 0.0f, 2.0f) * trim;
         const float m1 = std::clamp(
             automationGainAt(timeline->masterAuto, blockStartFrame + static_cast<int64_t>(frames)),
-            0.0f, 2.0f);
+            0.0f, 2.0f) * trim;
         if (m0 == m1) {
             for (size_t i = 0; i < samples; ++i) {
                 dst[i] *= m0;
@@ -1662,6 +1676,12 @@ void AudioEngine::renderLoop() {
                 case CommandType::SetMasterGain: {
                     if (mRenderTimeline) {
                         mRenderTimeline->masterGain = std::clamp(command.value, 0.0f, 2.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetMasterTrim: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->masterTrim = std::clamp(command.value, 0.25118864f, 3.9810717f);
                     }
                     break;
                 }

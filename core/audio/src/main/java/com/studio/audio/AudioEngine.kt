@@ -74,6 +74,9 @@ object AudioEngine {
     /** Linear master gain (0..1 on the UI fader), applied after the track sum. */
     external fun setMasterGain(gain: Float): Boolean
 
+    /** Mastering trim in dB (-12..+12), applied with master gain before the limiter. */
+    external fun setMasterTrimDb(trimDb: Float): Boolean
+
     /** Beat bus strip (live while dragging): gain 0..1.5, pan -1..1, 3-band EQ dB, sends. */
     external fun setBeatGain(gain: Float): Boolean
     external fun setBeatPan(pan: Float): Boolean
@@ -135,6 +138,13 @@ object AudioEngine {
         rootPc: Int,
         scaleId: Int,
     ): FloatArray?
+
+    /**
+     * Measures a 48 kHz (or any rate) stereo WAV offline: ITU-R BS.1770-4
+     * integrated loudness, 4x-interpolated true peak, sample peak and duration.
+     * Returns [integratedLufs, truePeakDb, samplePeakDb, durationMs] or null.
+     */
+    external fun measureLoudness(wavPath: String): FloatArray?
 
     /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
     external fun getPositionMs(): Long

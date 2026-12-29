@@ -3,6 +3,7 @@
 #include <string>
 
 #include "AudioEngine.h"
+#include "Loudness.h"
 #include "PitchFix.h"
 
 namespace {
@@ -217,6 +218,11 @@ Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*
     return engine().setMasterGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setMasterTrimDb(JNIEnv* /*env*/, jobject /*thiz*/, jfloat trimDb) {
+    return engine().setMasterTrimDb(static_cast<float>(trimDb)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_studio_audio_AudioEngine_tuneWav(JNIEnv* env, jobject /*thiz*/, jstring inPath,
                                           jstring outPath, jfloat strength, jint rootPc,
@@ -243,6 +249,30 @@ Java_com_studio_audio_AudioEngine_tuneWav(JNIEnv* env, jobject /*thiz*/, jstring
         result.avgAbsCents,
     };
     env->SetFloatArrayRegion(array, 0, 5, values);
+    return array;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_studio_audio_AudioEngine_measureLoudness(JNIEnv* env, jobject /*thiz*/, jstring wavPath) {
+    std::string path;
+    if (!jstringToStd(env, wavPath, path)) {
+        return nullptr;
+    }
+    studio::LoudnessResult result;
+    if (!studio::measureWavLoudness(path, &result) || !result.ok) {
+        return nullptr;
+    }
+    jfloatArray array = env->NewFloatArray(4);
+    if (array == nullptr) {
+        return nullptr;
+    }
+    const jfloat values[4] = {
+        static_cast<jfloat>(result.integratedLufs),
+        static_cast<jfloat>(result.truePeakDb),
+        static_cast<jfloat>(result.samplePeakDb),
+        static_cast<jfloat>(result.durationMs),
+    };
+    env->SetFloatArrayRegion(array, 0, 4, values);
     return array;
 }
 

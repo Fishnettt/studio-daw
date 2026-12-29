@@ -62,6 +62,7 @@ class ProjectModelTest {
         assertEquals(1f, clip.speed)
         assertEquals(0, project.countInBars)
         assertEquals(0, project.recordOffsetMs)
+        assertEquals(0f, project.masteringGainDb)
         assertTrue(project.limiterEnabled)
         assertEquals(0f, project.tracks[0].reverbSend)
         assertEquals(0f, project.tracks[0].delaySend)
@@ -221,6 +222,7 @@ class ProjectModelTest {
             modifiedAt = 20,
             bpm = 96,
             masterVolume = 0.75f,
+            masteringGainDb = 4.5f,
             snapEnabled = false,
             metronomeEnabled = true,
             tracks = listOf(
