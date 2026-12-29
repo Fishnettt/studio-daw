@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -239,6 +240,7 @@ inline bool tuneWavFile(const std::string& inPath,
         const double centre = static_cast<double>(g) * kOutHop + kOutHop;
         const double cents = static_cast<double>(shiftAtFrame(centre));
         const double ratio = std::pow(2.0, cents / 1200.0);
+        if (g < 3) std::printf("PITCHFIX DBG g=%lld centre=%.1f cents=%.3f ratio=%.5f nFrames=%d\n", (long long)g, centre, cents, ratio, nFrames);
         const double first = centre - kOutHop * ratio;
         const double last = centre + kOutHop * ratio;
         int64_t readStart = static_cast<int64_t>(std::floor(first)) - 1;
