@@ -393,6 +393,26 @@ int main() {
         CHECK(tres.voicedFrames > 20);
         CHECK(tres.shiftedFrames > 10);
         CHECK(tres.avgAbsCents > 10.0f && tres.avgAbsCents < 25.0f);
+        auto measureRange = [&](uint32_t from, uint32_t to) {
+            WavReader r;
+            if (!r.open(tuneOut)) return 0.0;
+            std::vector<float> b(24000 * 2, 0.0f);
+            r.mixInto(0, 24000, b.data(), 0, 1.0f, 1.0f);
+            int cross = 0; double fpos = 0.0, lpos = 0.0; float peak = 0.0f;
+            for (uint32_t i = from; i + 1 < to; ++i) {
+                const float fa = b[2 * i]; const float fb = b[2 * (i + 1)];
+                peak = std::max(peak, std::fabs(fa));
+                if (fa <= 0.0f && fb > 0.0f) { const double pos = i + (-fa) / (fb - fa); if (cross == 0) fpos = pos; lpos = pos; ++cross; }
+            }
+            r.close();
+            std::printf("RANGE %u..%u cross=%d peak=%.3f freq=", from, to, cross, peak);
+            if (cross < 2) { std::printf("none\n"); return 0.0; }
+            const double f = (cross - 1) * 48000.0 / (lpos - fpos);
+            std::printf("%.2f\n", f);
+            return f;
+        };
+        measureRange(100, 900);
+        measureRange(4000, 20000);
         const double tuned445 = measureFreq(tuneOut);
         std::printf("TUNE DBG 445->%.2f avgCents=%.1f voiced=%d shifted=%d frames=%lld\n", tuned445, tres.avgAbsCents, tres.voicedFrames, tres.shiftedFrames, (long long)tres.frames);
         CHECK(std::fabs(tuned445 - 440.0) < 2.5);
