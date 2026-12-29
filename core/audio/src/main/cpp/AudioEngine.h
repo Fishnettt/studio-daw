@@ -165,7 +165,7 @@ private:
     // it; reverbIn/delayIn collect post-fader sends for the shared FX buses.
     // writeMeters updates the peak meters (render thread only; export passes false).
     void mixBlock(float* dst, float* trackScratch, float* clipScratch, float* reverbIn,
-                  float* delayIn, MixState* fx, Timeline* timeline,
+                  float* delayIn, float* busScratch, MixState* fx, Timeline* timeline,
                   int64_t blockStartFrame, uint32_t frames, bool writeMeters);
     void publishPosition(int64_t frame) noexcept;
     bool pushCommand(CommandType type, int32_t index = 0, float value = 0.0f,

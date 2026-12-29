@@ -71,7 +71,7 @@ import com.studio.design.StudioReadoutSmall
 import com.studio.design.StudioSectionLabel
 import com.studio.design.StudioSurface
 import com.studio.design.TrackColors
-import com.studio.design.StudioStudioTextMuted
+import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import java.util.Locale
