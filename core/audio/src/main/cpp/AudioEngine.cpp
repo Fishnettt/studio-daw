@@ -296,6 +296,8 @@ struct Timeline {
     std::vector<Clip> clips;
     int64_t endFrame = 0;
     float masterGain = 1.0f;
+    // Master fader automation (MASTER_AUTO lines): sorted (frame, gain) points.
+    std::vector<std::pair<int64_t, float>> masterAuto;
     bool limiterEnabled = true;
 };
 
@@ -369,6 +371,14 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
             if (tokens.size() >= 3) {
                 timeline->limiterEnabled = tokens[2] != "0";
+            }
+        } else if (tokens[0] == "MASTER_AUTO") {
+            // MASTER_AUTO, timeMs, gain: one master fader breakpoint.
+            if (tokens.size() >= 3) {
+                const double timeMs = std::strtod(tokens[1].c_str(), nullptr);
+                const float gain = std::clamp(std::strtof(tokens[2].c_str(), nullptr), 0.0f, 2.0f);
+                timeline->masterAuto.emplace_back(
+                    static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)), gain);
             }
         } else if (tokens[0] == "AUTO") {
             // AUTO, trackIndex, timeMs, gain: one volume-automation breakpoint.
@@ -631,6 +641,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             timeline->endFrame = lane.back().first;
         }
     };
+    sortLane(timeline->masterAuto);
     for (int t = 0; t < timeline->trackCount; ++t) {
         sortLane(timeline->tracks[t].automation);
         sortLane(timeline->tracks[t].panAuto);
@@ -1345,9 +1356,31 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
         }
     }
-    const float master = timeline->masterGain;
-    for (size_t i = 0; i < samples; ++i) {
-        dst[i] *= master;
+    if (timeline->masterAuto.empty()) {
+        const float master = timeline->masterGain;
+        for (size_t i = 0; i < samples; ++i) {
+            dst[i] *= master;
+        }
+    } else {
+        // Master fader ride: linearly ramped across the block like track lanes.
+        const float m0 = std::clamp(
+            automationGainAt(timeline->masterAuto, blockStartFrame), 0.0f, 2.0f);
+        const float m1 = std::clamp(
+            automationGainAt(timeline->masterAuto, blockStartFrame + static_cast<int64_t>(frames)),
+            0.0f, 2.0f);
+        if (m0 == m1) {
+            for (size_t i = 0; i < samples; ++i) {
+                dst[i] *= m0;
+            }
+        } else {
+            const float invFrames = frames > 1 ? 1.0f / static_cast<float>(frames - 1) : 0.0f;
+            for (uint32_t k = 0; k < frames; ++k) {
+                const float g = m0 + (m1 - m0) * (static_cast<float>(k) * invFrames);
+                const size_t i = static_cast<size_t>(k) * 2;
+                dst[i] *= g;
+                dst[i + 1] *= g;
+            }
+        }
     }
     const float reductionDb = fx ? fx->limiter.process(dst, frames, timeline->limiterEnabled)
                                  : 0.0f;

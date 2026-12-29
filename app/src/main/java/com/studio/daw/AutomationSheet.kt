@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -30,7 +31,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.data.model.AutomationPoint
-import com.studio.data.model.Track
 import com.studio.data.model.automationValueAt
 import com.studio.data.model.normalizedAutomation
 import com.studio.design.Accent
@@ -83,7 +83,7 @@ private class AutoDrag(
     val current: List<AutomationPoint>,
 )
 
-private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
+private fun autoSpec(lane: AutoLane, emptyValue: Float, volumeHint: String): AutoSpec = when (lane) {
     AutoLane.Volume -> AutoSpec(
         min = 0f,
         max = 1.5f,
@@ -91,14 +91,14 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         empty = 1f,
         lines = listOf(0f, 0.5f, 1f, 1.5f),
         axisLabel = "1.5x top · 1.0x line · 0 bottom",
-        hint = "Rides the track fader post-FX, including its sends. Holds the first and last point; empty lane = unity.",
+        hint = volumeHint,
         readout = { percentOf(it).toString() + "% of fader" },
     )
     AutoLane.Pan -> AutoSpec(
         min = -1f,
         max = 1f,
         step = 0.02f,
-        empty = track.pan.coerceIn(-1f, 1f),
+        empty = emptyValue.coerceIn(-1f, 1f),
         lines = listOf(-1f, 0f, 1f),
         axisLabel = "R top · C middle · L bottom",
         hint = "Moves the track left/right with constant-power panning. Empty lane = the Pan knob value.",
@@ -108,7 +108,7 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         min = 0f,
         max = 1f,
         step = 0.01f,
-        empty = track.reverbSend.coerceIn(0f, 1f),
+        empty = emptyValue.coerceIn(0f, 1f),
         lines = listOf(0f, 0.5f, 1f),
         axisLabel = "100% top · 50% line · 0 bottom",
         hint = "Rides the post-fader reverb send. Empty lane = the Send knob value.",
@@ -118,7 +118,7 @@ private fun autoSpec(lane: AutoLane, track: Track): AutoSpec = when (lane) {
         min = 0f,
         max = 1f,
         step = 0.01f,
-        empty = track.delaySend.coerceIn(0f, 1f),
+        empty = emptyValue.coerceIn(0f, 1f),
         lines = listOf(0f, 0.5f, 1f),
         axisLabel = "100% top · 50% line · 0 bottom",
         hint = "Rides the post-fader delay send. Empty lane = the Send knob value.",
@@ -135,13 +135,6 @@ private fun panLabel(value: Float): String {
         value < 0f -> "L $pct"
         else -> "R $pct"
     }
-}
-
-private fun lanePoints(track: Track, lane: AutoLane): List<AutomationPoint> = when (lane) {
-    AutoLane.Volume -> track.automation
-    AutoLane.Pan -> track.panAutomation
-    AutoLane.Reverb -> track.reverbAutomation
-    AutoLane.Delay -> track.delayAutomation
 }
 
 private fun autoX(timeMs: Long, width: Float, durationMs: Long): Float =
@@ -187,7 +180,12 @@ private fun autoHitIndex(
  */
 @Composable
 internal fun AutomationDialog(
-    track: Track,
+    name: String,
+    color: Color,
+    lanes: List<AutoLane>,
+    pointsFor: (AutoLane) -> List<AutomationPoint>,
+    emptyValueFor: (AutoLane) -> Float,
+    volumeHint: String = "Rides the track fader post-FX, including its sends. Holds the first and last point; empty lane = unity.",
     durationMs: Long,
     playheadMs: Long,
     locked: Boolean,
@@ -195,14 +193,14 @@ internal fun AutomationDialog(
     onDismiss: () -> Unit,
 ) {
     val safeDuration = durationMs.coerceAtLeast(1000L)
-    var lane by remember { mutableStateOf(AutoLane.Volume) }
+    var lane by remember { mutableStateOf(lanes.first()) }
     var selected by remember { mutableStateOf<Int?>(null) }
     var drag by remember { mutableStateOf<AutoDrag?>(null) }
-    val spec = autoSpec(lane, track)
-    val points = lanePoints(track, lane)
+    val spec = autoSpec(lane, emptyValueFor(lane), volumeHint)
+    val points = pointsFor(lane)
     val shown = drag?.current ?: points
     val selectedPoint = selected?.let { shown.getOrNull(it) }
-    val trackColor = TrackColors[track.colorIndex.coerceIn(0, TrackColors.lastIndex)]
+    val trackColor = color
 
     fun switchLane(next: AutoLane) {
         if (next == lane) return
@@ -225,7 +223,7 @@ internal fun AutomationDialog(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = track.name.ifBlank { "Track" },
+                    text = name,
                     style = MaterialTheme.typography.titleMedium,
                     color = trackColor,
                     maxLines = 1,
@@ -239,7 +237,7 @@ internal fun AutomationDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AutoLane.values().forEach { item ->
+                    lanes.forEach { item ->
                         BarButton(
                             text = item.short,
                             onClick = { switchLane(item) },
@@ -260,7 +258,7 @@ internal fun AutomationDialog(
                         .background(StudioPanelSunken)
                         .border(1.dp, StudioBorder)
                         .semantics {
-                            contentDescription = lane.title + " automation graph for " + track.name
+                            contentDescription = lane.title + " automation graph for " + name
                         }
                         .pointerInput(lane, points, safeDuration, locked) {
                             if (locked) return@pointerInput

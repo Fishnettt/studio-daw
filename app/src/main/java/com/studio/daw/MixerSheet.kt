@@ -84,6 +84,8 @@ import kotlin.math.sqrt
 fun MixerPanel(
     tracks: List<Track>,
     masterVolume: Float,
+    masterAutoActive: Boolean = false,
+    onOpenMasterAutomation: () -> Unit = {},
     onMasterVolumeChange: (Float) -> Unit,
     onMasterVolumeFinished: () -> Unit,
     onVolumeChange: (Int, Float) -> Unit,
@@ -191,6 +193,8 @@ fun MixerPanel(
             ) {
                 MasterStrip(
                     volume = masterVolume,
+                    autoActive = masterAutoActive,
+                    onOpenAutomation = onOpenMasterAutomation,
                     peak = masterPeak,
                     limiterEnabled = limiterEnabled,
                     grDb = grDb,
@@ -296,6 +300,8 @@ private val StripShape = RoundedCornerShape(5.dp)
 @Composable
 private fun MasterStrip(
     volume: Float,
+    autoActive: Boolean,
+    onOpenAutomation: () -> Unit,
     peak: Float,
     limiterEnabled: Boolean,
     grDb: Float,
@@ -403,6 +409,20 @@ private fun MasterStrip(
                 "Master limiter on. Tap to turn off"
             } else {
                 "Master limiter off. Tap to turn on"
+            },
+        )
+        Spacer(Modifier.height(3.dp))
+        BarButton(
+            text = "AUTO",
+            onClick = onOpenAutomation,
+            active = autoActive,
+            accent = autoActive,
+            height = 26.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = if (autoActive) {
+                "Master automation on. Open master automation editor"
+            } else {
+                "Open master automation editor"
             },
         )
         Spacer(Modifier.height(3.dp))

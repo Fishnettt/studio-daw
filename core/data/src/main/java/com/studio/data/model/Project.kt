@@ -21,6 +21,8 @@ data class Project(
     val bpm: Int = 120,
     /** Linear master gain, 0..1 on the mixer master fader. */
     val masterVolume: Float = 1.0f,
+    /** Master fader automation (0..1); empty = the masterVolume fader value. */
+    val masterAutomation: List<AutomationPoint> = emptyList(),
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,
@@ -366,9 +368,9 @@ fun List<AutomationPoint>.automationValueAt(timeMs: Long, defaultValue: Float): 
     return a.gain + (b.gain - a.gain) * t
 }
 
-/** Last automation point time across all tracks and lanes, or 0 when none. */
-fun Project.automationEndMs(): Long =
-    tracks.maxOfOrNull { track ->
+/** Last automation point time across the master lane, tracks and all lanes, or 0 when none. */
+fun Project.automationEndMs(): Long {
+    val trackMax = tracks.maxOfOrNull { track ->
         listOf(
             track.automation,
             track.panAutomation,
@@ -376,3 +378,6 @@ fun Project.automationEndMs(): Long =
             track.delayAutomation,
         ).maxOfOrNull { lane -> lane.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L
     } ?: 0L
+    val masterMax = masterAutomation.maxOfOrNull { it.timeMs } ?: 0L
+    return maxOf(trackMax, masterMax)
+}

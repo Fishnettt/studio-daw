@@ -65,6 +65,7 @@ class ProjectModelTest {
         assertTrue(project.limiterEnabled)
         assertEquals(0f, project.tracks[0].reverbSend)
         assertEquals(0f, project.tracks[0].delaySend)
+        assertTrue(project.masterAutomation.isEmpty())
         assertFalse(project.tracks[0].compEnabled)
         assertEquals(-18f, project.tracks[0].compThresholdDb)
         assertEquals(4f, project.tracks[0].compRatio)
@@ -314,6 +315,26 @@ class ProjectModelTest {
         assertEquals(2500L, p.automationEndMs())
         assertEquals(p, adapter.fromJson(adapter.toJson(p)))
         assertEquals(0L, Project(id = "q", name = "Q", createdAt = 0L, modifiedAt = 0L).automationEndMs())
+    }
+
+    @Test
+    fun masterAutomationSurvivesJsonAndExtendsProject() {
+        val p = Project(
+            id = "p",
+            name = "MasterAuto",
+            createdAt = 0L,
+            modifiedAt = 0L,
+            masterVolume = 0.7f,
+            masterAutomation = listOf(AutomationPoint(4000, 0.3f), AutomationPoint(0, 1f)),
+        )
+        assertEquals(4000L, p.automationEndMs())
+        assertEquals(p, adapter.fromJson(adapter.toJson(p)))
+        assertEquals(0.65f, p.masterAutomation.automationValueAt(2000, 0.7f), 1e-4f)
+        val raw = listOf(AutomationPoint(500, 5f), AutomationPoint(100, -2f))
+        assertEquals(
+            listOf(AutomationPoint(100, 0f), AutomationPoint(500, 1f)),
+            raw.normalizedAutomation(0f, 1f),
+        )
     }
 
     @Test

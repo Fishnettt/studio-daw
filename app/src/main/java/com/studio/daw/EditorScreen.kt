@@ -196,6 +196,7 @@ fun EditorScreen(
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
+    var masterAutoOpen by remember { mutableStateOf(false) }
     var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
@@ -439,6 +440,18 @@ fun EditorScreen(
             lane.title + " automation cleared on " + track.name + "."
         } else {
             "Automation: " + points.size + " points · " + lane.title.lowercase() + " · " + track.name + "."
+        }
+    }
+
+    fun setMasterAutomation(raw: List<AutomationPoint>) {
+        val current = project ?: return
+        val points = raw.normalizedAutomation(0f, 1f)
+        if (points == current.masterAutomation) return
+        commit(current.copy(masterAutomation = points))
+        status = if (points.isEmpty()) {
+            "Master automation cleared."
+        } else {
+            "Automation: " + points.size + " points · master."
         }
     }
 
@@ -2115,6 +2128,8 @@ fun EditorScreen(
                     MixerPanel(
                         tracks = current.tracks,
                         masterVolume = current.masterVolume,
+                        masterAutoActive = current.masterAutomation.isNotEmpty(),
+                        onOpenMasterAutomation = { masterAutoOpen = true },
                         onMasterVolumeChange = { value -> changeMasterVolume(value) },
                         onMasterVolumeFinished = {},
                         onVolumeChange = { index, value -> changeVolume(index, value) },
@@ -2622,7 +2637,28 @@ fun EditorScreen(
                         4000L,
                     )
                     AutomationDialog(
-                        track = autoTrack,
+                        name = autoTrack.name.ifBlank { "Track " + (autoIndex + 1) },
+                        color = TrackColors[autoTrack.colorIndex.coerceIn(0, TrackColors.lastIndex)],
+                        lanes = AutoLane.values().toList(),
+                        pointsFor = { lane ->
+                            when (lane) {
+                                AutoLane.Volume -> autoTrack.automation
+                                AutoLane.Pan -> autoTrack.panAutomation
+                                AutoLane.Reverb -> autoTrack.reverbAutomation
+                                AutoLane.Delay -> autoTrack.delayAutomation
+                            }
+                        },
+                        emptyValueFor = { lane ->
+                            when (lane) {
+                                AutoLane.Volume -> 1f
+                                AutoLane.Pan -> autoTrack.pan
+                                AutoLane.Reverb -> autoTrack.reverbSend
+                                AutoLane.Delay -> autoTrack.delaySend
+                            }.coerceIn(
+                                if (lane == AutoLane.Pan) -1f else 0f,
+                                if (lane == AutoLane.Volume) 1.5f else 1f,
+                            )
+                        },
                         durationMs = autoDuration,
                         playheadMs = playheadMs,
                         locked = recording || exporting,
@@ -2630,6 +2666,27 @@ fun EditorScreen(
                         onDismiss = { automationTrackIndex = null },
                     )
                 }
+            }
+
+            if (masterAutoOpen) {
+                val masterDuration = maxOf(
+                    projectTransportMs(current),
+                    current.masterAutomation.maxOfOrNull { it.timeMs } ?: 0L,
+                    4000L,
+                )
+                AutomationDialog(
+                    name = "Master",
+                    color = StudioTextPrimary,
+                    lanes = listOf(AutoLane.Volume),
+                    pointsFor = { current.masterAutomation },
+                    emptyValueFor = { current.masterVolume.coerceIn(0f, 1f) },
+                    volumeHint = "Rides the master fader before the limiter. Holds the first and last point; empty lane = the master fader.",
+                    durationMs = masterDuration,
+                    playheadMs = playheadMs,
+                    locked = recording || exporting,
+                    onChange = { _, points -> setMasterAutomation(points) },
+                    onDismiss = { masterAutoOpen = false },
+                )
             }
 
             val tunableRef = tuneClipRef
@@ -3069,6 +3126,10 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(point.timeMs).append(':').append(point.gain)
         }
     }
+    append("|mauto")
+    project.masterAutomation.forEach { point ->
+        append(',').append(point.timeMs).append(':').append(point.gain)
+    }
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
@@ -3210,6 +3271,9 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     }
     append("MASTER\t").append(project.masterVolume).append('\t')
     append(if (project.limiterEnabled) '1' else '0').append('\n')
+    for (point in project.masterAutomation.normalizedAutomation(0f, 1f)) {
+        append("MASTER_AUTO\t").append(point.timeMs).append('\t').append(point.gain).append('\n')
+    }
     appendBeatLines(this, project)
     project.tracks.forEachIndexed { index, track ->
         appendTrackClips(this, project, store, index, track)
