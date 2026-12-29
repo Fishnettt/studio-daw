@@ -73,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.studio.audio.AudioEngine
 import com.studio.data.ProjectStore
+import com.studio.data.UserPresetStore
 import com.studio.data.ProjectVersion
 import com.studio.data.WavFiles
 import com.studio.data.model.AutomationPoint
@@ -82,6 +83,9 @@ import com.studio.data.model.applyComp
 import com.studio.data.model.withPunchTake
 import com.studio.data.model.MASTERING_MIN_DB
 import com.studio.data.model.MASTERING_MAX_DB
+import com.studio.data.model.MAX_USER_PRESETS
+import com.studio.data.model.cleanPresetName
+import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
@@ -162,6 +166,7 @@ private fun isBluetoothOutput(context: Context): Boolean {
 fun EditorScreen(
     projectId: String,
     store: ProjectStore,
+    presetStore: UserPresetStore,
     initialStatus: String? = null,
     onBack: () -> Unit,
 ) {
@@ -189,6 +194,7 @@ fun EditorScreen(
     var timelineWidthPx by remember { mutableStateOf(0) }
     var selectedClip by remember(projectId) { mutableStateOf<ClipRef?>(null) }
     var status by remember(projectId) { mutableStateOf(initialStatus) }
+    var userPresets by remember(projectId) { mutableStateOf(presetStore.list()) }
     var menuOpen by remember { mutableStateOf(false) }
     var newTrackOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -304,6 +310,34 @@ fun EditorScreen(
         AudioEngine.setTrackSends(index, track.reverbSend, track.delaySend)
         AudioEngine.setTrackDeEss(index, track.deEssAmount)
         status = (track.name.ifBlank { "Track ${index + 1}" }) + ": " + preset.name + " preset applied."
+    }
+
+    fun saveUserPreset(index: Int, rawName: String): Boolean {
+        val current = project ?: return false
+        val track = current.tracks.getOrNull(index) ?: return false
+        val clean = cleanPresetName(rawName)
+        if (clean.isEmpty()) return false
+        val name = track.name.ifBlank { "Track " + (index + 1) }
+        if (track.frozen) {
+            status = name + " is frozen. Open Track options to unfreeze it before saving its strip."
+            return false
+        }
+        val existing = userPresets.any { it.name.equals(clean, ignoreCase = true) }
+        if (!existing && userPresets.size >= MAX_USER_PRESETS) {
+            status = "Preset limit (" + MAX_USER_PRESETS + ") reached — delete one first."
+            return false
+        }
+        userPresets = presetStore.save(track.toPreset(clean))
+        val stored = userPresets.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.name ?: clean
+        status = (if (existing) "Preset updated: " else "Preset saved: ") + stored + " · " + name + "."
+        return true
+    }
+
+    fun deleteUserPreset(name: String) {
+        val clean = cleanPresetName(name)
+        if (clean.isEmpty()) return
+        userPresets = presetStore.delete(clean)
+        status = "Preset deleted: " + clean + "."
     }
 
     fun changeSends(index: Int, reverb: Float, delay: Float) {
@@ -2246,6 +2280,9 @@ fun EditorScreen(
                         onDelaySendChange = { index, value -> changeDelaySend(index, value) },
                         onDeEssChange = { index, value -> changeDeEss(index, value) },
                         onPresetApply = { index, preset -> applyTrackPreset(index, preset) },
+                        userPresets = userPresets,
+                        onSaveUserPreset = { index, name -> saveUserPreset(index, name) },
+                        onDeleteUserPreset = { name -> deleteUserPreset(name) },
                         simpleMode = !proMode,
                         modifier = Modifier
                             .weight(1f)

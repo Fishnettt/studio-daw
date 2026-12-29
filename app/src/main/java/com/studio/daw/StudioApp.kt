@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.studio.data.ProjectStore
+import com.studio.data.UserPresetStore
 import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.design.StudioSurface
@@ -52,13 +53,12 @@ import kotlinx.coroutines.withContext
 fun StudioApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember {
-        // App-specific external files dir is readable/writable with no runtime
-        // permission on API 26+. Fall back to internal storage if the external
-        // volume is not mounted.
-        val base = context.getExternalFilesDir(null) ?: context.filesDir
-        ProjectStore(File(base, "projects"))
-    }
+    // App-specific external files dir is readable/writable with no runtime
+    // permission on API 26+. Fall back to internal storage if the external
+    // volume is not mounted.
+    val baseDir = remember { context.getExternalFilesDir(null) ?: context.filesDir }
+    val store = remember { ProjectStore(File(baseDir, "projects")) }
+    val presetStore = remember { UserPresetStore(File(baseDir, "user_presets.json")) }
 
     var tab by rememberSaveable { mutableStateOf("home") }
     var openProjectId by rememberSaveable { mutableStateOf("") }
@@ -157,6 +157,7 @@ fun StudioApp() {
         EditorScreen(
             projectId = openProjectId,
             store = store,
+            presetStore = presetStore,
             initialStatus = openTip,
             onBack = { closeProject() },
         )

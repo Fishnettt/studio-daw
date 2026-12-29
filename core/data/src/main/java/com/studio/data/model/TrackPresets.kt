@@ -1,6 +1,10 @@
 package com.studio.data.model
 
+import com.squareup.moshi.JsonClass
+import java.util.Locale
+
 /** A named channel-strip preset: EQ + compressor + sends + de-esser at once. */
+@JsonClass(generateAdapter = false)
 data class TrackPreset(
     val name: String,
     val hint: String,
@@ -77,3 +81,80 @@ fun Track.withPreset(preset: TrackPreset): Track = copy(
     delaySend = preset.delaySend.coerceIn(0f, 1f),
     deEssAmount = preset.deEssAmount.coerceIn(0f, 1f),
 )
+
+const val MAX_USER_PRESETS = 30
+const val MAX_PRESET_NAME = 24
+
+/** Trimmed, length-limited preset name; empty means not usable yet. */
+fun cleanPresetName(raw: String): String = raw.trim().take(MAX_PRESET_NAME)
+
+/** One-line summary of a channel strip for saved preset hints. */
+fun presetHint(
+    eqLowDb: Float,
+    eqMidDb: Float,
+    eqHighDb: Float,
+    compEnabled: Boolean,
+    compThresholdDb: Float,
+    compRatio: Float,
+    reverbSend: Float,
+    delaySend: Float,
+    deEssAmount: Float,
+): String {
+    val parts = ArrayList<String>(5)
+    parts += String.format(Locale.US, "EQ %+.1f / %+.1f / %+.1f dB", eqLowDb, eqMidDb, eqHighDb)
+    parts += if (compEnabled) {
+        String.format(Locale.US, "comp %.1f:1 @ %.0f dB", compRatio, compThresholdDb)
+    } else {
+        "comp off"
+    }
+    if (deEssAmount > 0.005f) parts += "de-ess " + Math.round(deEssAmount * 100f) + "%"
+    if (reverbSend > 0.005f) parts += "room " + Math.round(reverbSend * 100f) + "%"
+    if (delaySend > 0.005f) parts += "echo " + Math.round(delaySend * 100f) + "%"
+    return parts.joinToString(" · ")
+}
+
+/** Captures this track's live channel strip as a reusable user preset. */
+fun Track.toPreset(name: String): TrackPreset {
+    val clean = cleanPresetName(name)
+    val low = eqLowDb.coerceIn(-18f, 18f)
+    val mid = eqMidDb.coerceIn(-18f, 18f)
+    val high = eqHighDb.coerceIn(-18f, 18f)
+    val threshold = compThresholdDb.coerceIn(-60f, 0f)
+    val ratio = compRatio.coerceIn(1f, 20f)
+    val room = reverbSend.coerceIn(0f, 1f)
+    val echo = delaySend.coerceIn(0f, 1f)
+    val deEss = deEssAmount.coerceIn(0f, 1f)
+    return TrackPreset(
+        name = clean,
+        hint = presetHint(low, mid, high, compEnabled, threshold, ratio, room, echo, deEss),
+        eqLowDb = low,
+        eqMidDb = mid,
+        eqHighDb = high,
+        compEnabled = compEnabled,
+        compThresholdDb = threshold,
+        compRatio = ratio,
+        reverbSend = room,
+        delaySend = echo,
+        deEssAmount = deEss,
+    )
+}
+
+/** Adds a saved preset, replacing any existing one with the same name (any case). */
+fun upsertUserPreset(existing: List<TrackPreset>, preset: TrackPreset): List<TrackPreset> {
+    val clean = cleanPresetName(preset.name)
+    if (clean.isEmpty()) return existing
+    val cleaned = preset.copy(name = clean)
+    val at = existing.indexOfFirst { it.name.equals(clean, ignoreCase = true) }
+    return if (at >= 0) {
+        existing.toMutableList().also { it[at] = cleaned.copy(name = existing[at].name) }
+    } else {
+        existing + cleaned
+    }
+}
+
+/** Removes a saved preset by name (case-insensitive). */
+fun deleteUserPreset(existing: List<TrackPreset>, name: String): List<TrackPreset> {
+    val clean = cleanPresetName(name)
+    if (clean.isEmpty()) return existing
+    return existing.filterNot { it.name.equals(clean, ignoreCase = true) }
+}

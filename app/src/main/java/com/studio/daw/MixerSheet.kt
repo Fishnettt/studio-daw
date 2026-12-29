@@ -20,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -51,7 +53,11 @@ import com.studio.audio.AudioEngine
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
+import com.studio.data.model.MAX_PRESET_NAME
+import com.studio.data.model.MAX_USER_PRESETS
 import com.studio.data.model.TrackPreset
+import com.studio.data.model.cleanPresetName
+import com.studio.data.model.toPreset
 import com.studio.data.model.trackPresets
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
@@ -107,6 +113,9 @@ fun MixerPanel(
     onDelaySendChange: (Int, Float) -> Unit,
     onDeEssChange: (Int, Float) -> Unit = { _, _ -> },
     onPresetApply: (Int, TrackPreset) -> Unit = { _, _ -> },
+    userPresets: List<TrackPreset> = emptyList(),
+    onSaveUserPreset: (Int, String) -> Boolean = { _, _ -> false },
+    onDeleteUserPreset: (String) -> Unit = {},
     beat: BeatPattern = BeatPattern(),
     onBeatGainChange: (Float) -> Unit = {},
     onBeatPanChange: (Float) -> Unit = {},
@@ -307,10 +316,13 @@ fun MixerPanel(
         PresetDialog(
             index = presettingIndex,
             track = presettingTrack,
+            userPresets = userPresets,
             onApply = { preset ->
                 onPresetApply(presettingIndex, preset)
                 presetIndex = null
             },
+            onSaveUserPreset = { name -> onSaveUserPreset(presettingIndex, name) },
+            onDeleteUserPreset = onDeleteUserPreset,
             onDismiss = { presetIndex = null },
         )
     }
@@ -1349,10 +1361,20 @@ private fun biquadResponseDb(
 private fun PresetDialog(
     index: Int,
     track: Track,
+    userPresets: List<TrackPreset>,
     onApply: (TrackPreset) -> Unit,
+    onSaveUserPreset: (String) -> Boolean,
+    onDeleteUserPreset: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val name = track.name.ifBlank { "Track ${index + 1}" }
+    var draft by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf<String?>(null) }
+    val cleaned = cleanPresetName(draft)
+    val duplicate = cleaned.isNotEmpty() && userPresets.any { it.name.equals(cleaned, ignoreCase = true) }
+    val atLimit = !duplicate && userPresets.size >= MAX_USER_PRESETS
+    val canSave = cleaned.isNotEmpty() && !track.frozen && !atLimit
+    val previewHint = track.toPreset("").hint
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = StudioPanelRaised,
@@ -1383,7 +1405,181 @@ private fun PresetDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioTextSecondary,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "MY PRESETS",
+                        style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                        color = StudioTextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${userPresets.size} / $MAX_USER_PRESETS",
+                        style = StudioReadoutSmall.copy(fontSize = 8.5.sp),
+                        color = StudioTextMuted,
+                    )
+                }
+                if (userPresets.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "No saved presets yet. Tune this channel strip, then save it below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextMuted,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                }
+                userPresets.forEach { preset ->
+                    if (confirmDelete != null && confirmDelete.equals(preset.name, ignoreCase = true)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Delete " + preset.name + "?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            BarButton(
+                                text = "KEEP",
+                                onClick = { confirmDelete = null },
+                                accent = false,
+                                height = 28.dp,
+                                modifier = Modifier.width(58.dp),
+                                contentDescription = "Keep preset " + preset.name,
+                            )
+                            BarButton(
+                                text = "DELETE",
+                                onClick = {
+                                    onDeleteUserPreset(preset.name)
+                                    confirmDelete = null
+                                },
+                                danger = true,
+                                height = 28.dp,
+                                modifier = Modifier.width(70.dp),
+                                contentDescription = "Confirm deleting preset " + preset.name,
+                            )
+                        }
+                        Hairline()
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { onApply(preset) }
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription = "Apply " + preset.name + " preset to $name"
+                                    }
+                                    .padding(vertical = 7.dp, horizontal = 6.dp),
+                            ) {
+                                Text(
+                                    text = preset.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = StudioTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = preset.hint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BarButton(
+                                text = "DEL",
+                                onClick = { confirmDelete = preset.name },
+                                accent = false,
+                                height = 26.dp,
+                                modifier = Modifier.width(46.dp),
+                                contentDescription = "Delete preset " + preset.name,
+                            )
+                        }
+                        Hairline()
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "SAVE CURRENT STRIP",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "EQ, compressor, sends and de-esser on this channel right now: " + previewHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextMuted,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= MAX_PRESET_NAME) draft = it },
+                    singleLine = true,
+                    label = { Text("Preset name") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Accent,
+                        unfocusedBorderColor = StudioBorder,
+                        focusedTextColor = StudioTextPrimary,
+                        unfocusedTextColor = StudioTextPrimary,
+                        cursorColor = Accent,
+                        focusedLabelColor = Accent,
+                        unfocusedLabelColor = StudioTextSecondary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = when {
+                            track.frozen -> "Frozen track — unfreeze it in Track options to save its strip."
+                            atLimit -> "Limit of $MAX_USER_PRESETS saved presets — delete one first."
+                            duplicate -> "Same name replaces your saved preset."
+                            else -> "Volume and pan are not saved; everything else on the strip is."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (track.frozen || atLimit) Accent else StudioTextMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BarButton(
+                        text = if (duplicate) "OVERWRITE" else "SAVE",
+                        onClick = {
+                            if (onSaveUserPreset(cleaned)) draft = ""
+                        },
+                        enabled = canSave,
+                        active = true,
+                        height = 32.dp,
+                        modifier = Modifier.width(if (duplicate) 98.dp else 76.dp),
+                        contentDescription = if (duplicate) "Overwrite saved preset" else "Save current strip as a preset",
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "BUILT-IN",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(2.dp))
                 trackPresets().forEach { preset ->
                     Column(
                         modifier = Modifier
