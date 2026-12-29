@@ -263,6 +263,8 @@ data class Track(
     /** Project-relative path of the frozen mixdown WAV, when frozen. */
     val frozenFile: String? = null,
     val clips: List<Clip> = emptyList(),
+    /** Alternate takes kept for comping; not played directly (comp clips reference their files). */
+    val takes: List<Take> = emptyList(),
     /** Fader-ride volume automation over time; empty = fixed fader. */
     val automation: List<AutomationPoint> = emptyList(),
     /** Pre-compressor de-esser amount (0 = bypass, 1 = full sibilance taming). */
@@ -282,6 +284,21 @@ data class AutomationPoint(
     val timeMs: Long,
     /** Linear gain multiplier at this point (0 = silence, 1 = fader level, up to 1.5). */
     val gain: Float,
+)
+
+/** One alternate recording kept on a track for comping. */
+@JsonClass(generateAdapter = false)
+data class Take(
+    val id: String,
+    /** Path relative to the project directory, e.g. "clips/<id>.wav". */
+    val file: String,
+    /** Where this take begins on the timeline in milliseconds. */
+    val startMs: Long = 0L,
+    val durationMs: Long,
+    /** Trim: ms into the source WAV where this take starts playing. */
+    val sourceOffsetMs: Long = 0L,
+    /** Full length of the source WAV in ms; 0 for legacy takes. */
+    val sourceDurationMs: Long = 0L,
 )
 
 @JsonClass(generateAdapter = false)

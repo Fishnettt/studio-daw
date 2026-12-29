@@ -209,6 +209,7 @@ fun TrackOptionsSheet(
     freezing: Boolean,
     onFreeze: () -> Unit,
     onUnfreeze: () -> Unit,
+    onComp: () -> Unit,
     onAutomation: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -342,6 +343,17 @@ fun TrackOptionsSheet(
                     iconColor = StudioTextPrimary,
                     onClick = onFreeze,
                     enabled = !freezing && track.clips.isNotEmpty(),
+                )
+            }
+            if (track.takes.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                SheetActionRow(
+                    icon = StudioIconKind.Copy,
+                    title = "Comp takes",
+                    subtitle = track.takes.size.toString() +
+                        " takes · pick the best parts across them",
+                    iconColor = StudioTextPrimary,
+                    onClick = onComp,
                 )
             }
             Spacer(Modifier.height(6.dp))

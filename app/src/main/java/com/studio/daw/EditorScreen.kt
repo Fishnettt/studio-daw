@@ -77,6 +77,9 @@ import com.studio.data.ProjectVersion
 import com.studio.data.WavFiles
 import com.studio.data.model.AutomationPoint
 import com.studio.data.model.Clip
+import com.studio.data.model.CompSegment
+import com.studio.data.model.applyComp
+import com.studio.data.model.withPunchTake
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
@@ -197,6 +200,7 @@ fun EditorScreen(
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var masterAutoOpen by remember { mutableStateOf(false) }
+    var compTrackIndex by remember { mutableStateOf<Int?>(null) }
     var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
@@ -1043,6 +1047,26 @@ fun EditorScreen(
 
     // --- Transport / recording ---
 
+    fun applyCompParts(index: Int, segments: List<CompSegment>) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before comping."
+            return
+        }
+        val track = current.tracks.getOrNull(index) ?: return
+        if (track.takes.isEmpty() || segments.isEmpty()) return
+        val updatedTrack = applyComp(track, track.takes, segments)
+        val updated = store.updateTrack(current.id, track.id) { updatedTrack }
+        if (updated == null) {
+            status = "Could not save the comp."
+            return
+        }
+        pushHistory(current)
+        project = updated
+        selectedClip = null
+        status = "Comp applied · " + segments.size.toString() + " parts · takes kept."
+    }
+
     fun seekTo(ms: Long) {
         val target = ms.coerceAtLeast(0L)
         playheadMs = target
@@ -1098,7 +1122,9 @@ fun EditorScreen(
         }
         if (punchIndex >= 0) {
             val target = current.tracks[punchIndex]
-            val updated = store.updateTrack(current.id, target.id) { it.copy(clips = it.clips + clip) }
+            val punchedTrack = target.withPunchTake(clip)
+            val madeTakes = punchedTrack.takes.size > target.takes.size
+            val updated = store.updateTrack(current.id, target.id) { punchedTrack }
             if (updated == null) {
                 status = "Could not save the recording."
                 return
@@ -1107,7 +1133,13 @@ fun EditorScreen(
             project = updated
             val idx = updated.tracks.indexOfFirst { it.id == target.id }
             selectedClip = if (idx >= 0) ClipRef(idx, clip.id) else null
-            status = "Punched " + formatTimer(usableMs) + " onto " + target.name + "." + trimNote
+            status = if (madeTakes) {
+                "Punched " + formatTimer(usableMs) + " onto " + target.name + " · " +
+                    punchedTrack.takes.size.toString() +
+                    " takes saved. Track options → Comp takes." + trimNote
+            } else {
+                "Punched " + formatTimer(usableMs) + " onto " + target.name + "." + trimNote
+            }
             return
         }
         if (targetId != null) punchTrackId = null
@@ -2644,6 +2676,10 @@ fun EditorScreen(
                             trackSheetIndex = null
                         },
                         onDuplicate = { duplicateTrack(sheetIndex) },
+                        onComp = {
+                            compTrackIndex = sheetIndex
+                            trackSheetIndex = null
+                        },
                         onAutomation = {
                             automationTrackIndex = sheetIndex
                             trackSheetIndex = null
@@ -2658,6 +2694,25 @@ fun EditorScreen(
                         },
                         onDelete = { deleteTrack(sheetIndex) },
                         onDismiss = { trackSheetIndex = null },
+                    )
+                }
+            }
+
+            val compIndex = compTrackIndex
+            if (compIndex != null) {
+                val compTrack = current.tracks.getOrNull(compIndex)
+                if (compTrack == null || compTrack.takes.isEmpty()) {
+                    compTrackIndex = null
+                } else {
+                    CompDialog(
+                        trackName = compTrack.name.ifBlank { "Track " + (compIndex + 1) },
+                        track = compTrack,
+                        locked = recording || exporting,
+                        onApply = { segments ->
+                            applyCompParts(compIndex, segments)
+                            compTrackIndex = null
+                        },
+                        onDismiss = { compTrackIndex = null },
                     )
                 }
             }
