@@ -1294,7 +1294,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     float* beatBuf = clipScratch;
     bool beatRendered = false;
     {
-        const Timeline::Beat& beat = timeline->beat;
+        Timeline::Beat& beat = timeline->beat;
         const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
         const int chainLen = std::clamp(beat.chainLength, 1, 8);
         const int64_t cycleFrames = patternFrames * chainLen;

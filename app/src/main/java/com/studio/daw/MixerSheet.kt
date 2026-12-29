@@ -849,6 +849,7 @@ private fun SendDialog(
 private fun CompDialog(
     index: Int,
     track: Track,
+    numberLabel: String = (index + 1).toString().padStart(2, '0'),
     onEnabledChange: (Boolean) -> Unit,
     onThresholdChange: (Float) -> Unit,
     onRatioChange: (Float) -> Unit,
