@@ -394,6 +394,7 @@ int main() {
         CHECK(tres.shiftedFrames > 10);
         CHECK(tres.avgAbsCents > 10.0f && tres.avgAbsCents < 25.0f);
         const double tuned445 = measureFreq(tuneOut);
+        std::printf("TUNE DBG 445->%.2f avgCents=%.1f voiced=%d shifted=%d frames=%lld\n", tuned445, tres.avgAbsCents, tres.voicedFrames, tres.shiftedFrames, (long long)tres.frames);
         CHECK(std::fabs(tuned445 - 440.0) < 2.5);
 
         // Already in tune: stays on 440 Hz.
@@ -406,15 +407,18 @@ int main() {
         CHECK(writeSine(tuneIn, 445.0f, 48000));
         CHECK(studio::tuneWavFile(tuneIn, tuneOut, 0.5f, 0, 0, &tres));
         const double half445 = measureFreq(tuneOut);
+        std::printf("TUNE DBG half445->%.2f avgCents=%.1f\n", half445, tres.avgAbsCents);
         CHECK(half445 > 441.0 && half445 < 444.2);
 
         // 425 Hz: chromatic snaps down to G#4 (415.3); C major snaps up to A4 (440).
         CHECK(writeSine(tuneIn, 425.0f, 48000));
         CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
         const double chrom425 = measureFreq(tuneOut);
+        std::printf("TUNE DBG chrom425->%.2f avgCents=%.1f\n", chrom425, tres.avgAbsCents);
         CHECK(std::fabs(chrom425 - 415.3) < 3.5);
         CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 1, &tres));
         const double major425 = measureFreq(tuneOut);
+        std::printf("TUNE DBG major425->%.2f avgCents=%.1f\n", major425, tres.avgAbsCents);
         CHECK(std::fabs(major425 - 440.0) < 4.0);
 
         // Non-48 kHz input keeps duration (0.5 s -> 24000 output frames at 48 kHz).
