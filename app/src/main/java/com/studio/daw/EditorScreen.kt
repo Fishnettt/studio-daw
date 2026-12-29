@@ -196,6 +196,8 @@ fun EditorScreen(
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
+    var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
+    var tuning by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var freezingTrackId by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
@@ -852,6 +854,97 @@ fun EditorScreen(
         selectedClip = ClipRef(ref.trackIndex, right.id)
         replaceTrackClips(ref.trackIndex, clips)
         status = "Clip split at the playhead."
+    }
+
+    fun startTune(ref: ClipRef, key: Int, scaleId: Int, strength: Float) {
+        if (tuning) return
+        if (recording || exporting) {
+            status = "Stop recording before tuning clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before tuning clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val src = store.clipFile(current, clip)
+        if (!src.isFile) {
+            status = "The clip's audio file is missing."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        val newId = UUID.randomUUID().toString()
+        val out = store.newClipFile(current.id, newId)
+        tuning = true
+        status = "Tuning " + track.name + "…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                AudioEngine.tuneWav(src.absolutePath, out.absolutePath, strength, key, scaleId)
+            }
+            tuning = false
+            if (result == null || result.isEmpty() || result[0] < 0.5f) {
+                out.delete()
+                status = "Could not tune that clip — try a clean monophonic vocal or solo take."
+                return@launch
+            }
+            val frames = result[1].toLong()
+            val voiced = result[2].toInt()
+            val shifted = result[3].toInt()
+            val cents = result[4]
+            if (frames <= 0L) {
+                out.delete()
+                status = "Tune produced no audio."
+                return@launch
+            }
+            val latest = project
+            if (latest == null || latest.id != current.id) {
+                out.delete()
+                return@launch
+            }
+            val latestIdx = latest.tracks.indexOfFirst { it.id == track.id }
+            if (latestIdx < 0) {
+                out.delete()
+                return@launch
+            }
+            val latestTrack = latest.tracks[latestIdx]
+            val latestClip = latestTrack.clips.firstOrNull { it.id == clip.id }
+            if (latestClip == null || latestClip.file != clip.file) {
+                out.delete()
+                status = "Clip changed while tuning — try again."
+                return@launch
+            }
+            val newSourceMs = (frames * 1000.0 / 48000.0).roundToLong()
+            val rel = "clips/" + newId + ".wav"
+            pushHistory(latest)
+            val updated = store.updateTrack(latest.id, latestTrack.id) { t ->
+                t.copy(
+                    clips = t.clips.map {
+                        if (it.id == clip.id) {
+                            it.copy(
+                                file = rel,
+                                sourceDurationMs = maxOf(it.sourceOffsetMs + it.durationMs, newSourceMs),
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
+            }
+            if (updated == null) {
+                out.delete()
+                status = "Could not save the tuned clip."
+                return@launch
+            }
+            project = updated
+            if (tuneClipRef?.clipId == clip.id) tuneClipRef = null
+            status = "Tuned · " + voiced + " voiced frames · avg " +
+                String.format(Locale.US, "%.0f", cents) + " cents · " + shifted + " shifted."
+        }
     }
 
     fun loopClip(ref: ClipRef) {
@@ -2368,6 +2461,16 @@ fun EditorScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
+                                    BarButton(
+                                        text = if (tuning) "TUNING…" else "AUTO-TUNE",
+                                        onClick = { tuneClipRef = selectedInfo.first },
+                                        enabled = !recording && !tuning,
+                                        accent = false,
+                                        height = 30.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentDescription = "Auto-tune selected clip",
+                                    )
+                                    Spacer(Modifier.height(4.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -2525,6 +2628,26 @@ fun EditorScreen(
                         locked = recording || exporting,
                         onChange = { lane, points -> setAutomation(autoIndex, lane, points) },
                         onDismiss = { automationTrackIndex = null },
+                    )
+                }
+            }
+
+            val tunableRef = tuneClipRef
+            if (tunableRef != null) {
+                val tunableTrack = current.tracks.getOrNull(tunableRef.trackIndex)
+                val tunableClip = tunableTrack?.clips?.firstOrNull { it.id == tunableRef.clipId }
+                if (tunableTrack == null || tunableClip == null) {
+                    tuneClipRef = null
+                } else {
+                    TuneDialog(
+                        trackName = tunableTrack.name.ifBlank { "Track " + (tunableRef.trackIndex + 1) },
+                        busy = tuning,
+                        onApply = { key, scaleId, strength ->
+                            startTune(tunableRef, key, scaleId, strength)
+                        },
+                        onDismiss = {
+                            if (!tuning) tuneClipRef = null
+                        },
                     )
                 }
             }

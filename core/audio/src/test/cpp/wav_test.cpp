@@ -2,6 +2,7 @@
 // engine. Built and run on Linux CI (no Android or Oboe dependency).
 #include "DrumSynth.h"
 #include "MixFx.h"
+#include "PitchFix.h"
 #include "WavReader.h"
 #include "WavWriter.h"
 
@@ -341,6 +342,113 @@ int main() {
         float repeatDiff = 0.0f;
         for (size_t i = 0; i < again.size(); ++i) repeatDiff = std::max(repeatDiff, std::fabs(again[i] - ducked[i]));
         CHECK(repeatDiff < 1e-6f);
+    }
+
+    {
+        // Auto-tune ("Tune"): snap synthesized sine tones to nearest notes.
+        const std::string tuneIn = "/tmp/studio_tune_in.wav";
+        const std::string tuneOut = "/tmp/studio_tune_out.wav";
+        auto writeSine = [&](const std::string& path, float freq, uint32_t rate) {
+            WavWriter w;
+            if (!w.open(path, rate, 2, 16)) return false;
+            const int frames = static_cast<int>(rate / 2);
+            std::vector<float> buf(static_cast<size_t>(frames) * 2);
+            for (int i = 0; i < frames; ++i) {
+                const float v = 0.35f * std::sin(6.2831853f * freq * static_cast<float>(i) /
+                                                 static_cast<float>(rate));
+                buf[2 * i] = v;
+                buf[2 * i + 1] = v;
+            }
+            return w.writeFloat(buf.data(), buf.size()) && w.finalize();
+        };
+        auto measureFreq = [&](const std::string& path) {
+            WavReader r;
+            if (!r.open(path)) return 0.0;
+            const uint32_t frames = 24000;
+            std::vector<float> buf(static_cast<size_t>(frames) * 2, 0.0f);
+            r.mixInto(0, frames, buf.data(), 0, 1.0f, 1.0f);
+            int crossings = 0;
+            double firstPos = 0.0;
+            double lastPos = 0.0;
+            for (uint32_t i = 4000; i + 1 < 20000; ++i) {
+                const float a = buf[2 * i];
+                const float b = buf[2 * (i + 1)];
+                if (a <= 0.0f && b > 0.0f) {
+                    const double pos = static_cast<double>(i) + (-a) / (b - a);
+                    if (crossings == 0) firstPos = pos;
+                    lastPos = pos;
+                    ++crossings;
+                }
+            }
+            r.close();
+            if (crossings < 2) return 0.0;
+            return static_cast<double>(crossings - 1) * 48000.0 / (lastPos - firstPos);
+        };
+
+        // 445 Hz -> A4 (440 Hz) with chromatic snapping.
+        CHECK(writeSine(tuneIn, 445.0f, 48000));
+        studio::TuneResult tres;
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
+        CHECK(tres.frames == 24000);
+        CHECK(tres.voicedFrames > 20);
+        CHECK(tres.shiftedFrames > 10);
+        CHECK(tres.avgAbsCents > 10.0f && tres.avgAbsCents < 25.0f);
+        const double tuned445 = measureFreq(tuneOut);
+        CHECK(std::fabs(tuned445 - 440.0) < 2.5);
+
+        // Already in tune: stays on 440 Hz.
+        CHECK(writeSine(tuneIn, 440.0f, 48000));
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
+        const double tuned440 = measureFreq(tuneOut);
+        CHECK(std::fabs(tuned440 - 440.0) < 2.0);
+
+        // Half strength: 445 Hz moves about halfway toward 440 Hz.
+        CHECK(writeSine(tuneIn, 445.0f, 48000));
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 0.5f, 0, 0, &tres));
+        const double half445 = measureFreq(tuneOut);
+        CHECK(half445 > 441.0 && half445 < 444.2);
+
+        // 425 Hz: chromatic snaps down to G#4 (415.3); C major snaps up to A4 (440).
+        CHECK(writeSine(tuneIn, 425.0f, 48000));
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
+        const double chrom425 = measureFreq(tuneOut);
+        CHECK(std::fabs(chrom425 - 415.3) < 3.5);
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 1, &tres));
+        const double major425 = measureFreq(tuneOut);
+        CHECK(std::fabs(major425 - 440.0) < 4.0);
+
+        // Non-48 kHz input keeps duration (0.5 s -> 24000 output frames at 48 kHz).
+        CHECK(writeSine(tuneIn, 445.0f, 44100));
+        CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
+        CHECK(tres.frames == 24000);
+        WavReader checkRate;
+        CHECK(checkRate.open(tuneOut));
+        CHECK(checkRate.sampleRate() == 48000);
+        CHECK(checkRate.frames() == 24000);
+        checkRate.close();
+
+        // Silence: no voiced frames, silent output of the same length.
+        {
+            WavWriter w;
+            CHECK(w.open(tuneIn, 48000, 2, 16));
+            std::vector<float> zeros(24000 * 2, 0.0f);
+            CHECK(w.writeFloat(zeros.data(), zeros.size()));
+            CHECK(w.finalize());
+            CHECK(studio::tuneWavFile(tuneIn, tuneOut, 1.0f, 0, 0, &tres));
+            CHECK(tres.frames == 24000);
+            CHECK(tres.voicedFrames == 0);
+            WavReader r;
+            CHECK(r.open(tuneOut));
+            std::vector<float> buf(24000 * 2, 0.0f);
+            r.mixInto(0, 24000, buf.data(), 0, 1.0f, 1.0f);
+            float peak = 0.0f;
+            for (float v : buf) peak = std::max(peak, std::fabs(v));
+            CHECK(peak < 1e-4f);
+            r.close();
+        }
+        CHECK(!studio::tuneWavFile("/tmp/studio_missing_input.wav", tuneOut, 1.0f, 0, 0, &tres));
+        std::remove(tuneIn.c_str());
+        std::remove(tuneOut.c_str());
     }
 
     std::remove(stereoPath.c_str());

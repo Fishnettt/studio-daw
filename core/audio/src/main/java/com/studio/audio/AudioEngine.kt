@@ -112,6 +112,21 @@ object AudioEngine {
      */
     external fun exportWavMinDuration(descriptor: String, outPath: String, bitDepth: Int, minDurationMs: Int): Long
 
+    /**
+     * Offline monophonic pitch correction ("Tune"). Writes a 48 kHz 24-bit
+     * stereo WAV to [outPath] with the same duration as [inPath], snapping
+     * voiced frames toward the nearest note of rootPc/scaleId (0 chromatic,
+     * 1 major, 2 natural minor), scaled by strength 0..1.
+     * Returns [ok, frames, voicedFrames, shiftedFrames, avgAbsCents] or null.
+     */
+    external fun tuneWav(
+        inPath: String,
+        outPath: String,
+        strength: Float,
+        rootPc: Int,
+        scaleId: Int,
+    ): FloatArray?
+
     /** Playhead position in ms as heard from the speaker (render position minus buffered frames). */
     external fun getPositionMs(): Long
 

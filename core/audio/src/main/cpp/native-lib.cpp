@@ -3,6 +3,7 @@
 #include <string>
 
 #include "AudioEngine.h"
+#include "PitchFix.h"
 
 namespace {
 AudioEngine& engine() {
@@ -214,6 +215,35 @@ Java_com_studio_audio_AudioEngine_setTrackEq(JNIEnv* /*env*/, jobject /*thiz*/, 
 JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*/, jfloat gain) {
     return engine().setMasterGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_studio_audio_AudioEngine_tuneWav(JNIEnv* env, jobject /*thiz*/, jstring inPath,
+                                          jstring outPath, jfloat strength, jint rootPc,
+                                          jint scaleId) {
+    std::string input;
+    std::string output;
+    if (!jstringToStd(env, inPath, input) || !jstringToStd(env, outPath, output)) {
+        return nullptr;
+    }
+    studio::TuneResult result;
+    if (!studio::tuneWavFile(input, output, static_cast<float>(strength), static_cast<int>(rootPc),
+                             static_cast<int>(scaleId), &result)) {
+        return nullptr;
+    }
+    jfloatArray array = env->NewFloatArray(5);
+    if (array == nullptr) {
+        return nullptr;
+    }
+    const jfloat values[5] = {
+        1.0f,
+        static_cast<jfloat>(result.frames),
+        static_cast<jfloat>(result.voicedFrames),
+        static_cast<jfloat>(result.shiftedFrames),
+        result.avgAbsCents,
+    };
+    env->SetFloatArrayRegion(array, 0, 5, values);
+    return array;
 }
 
 JNIEXPORT jlong JNICALL
