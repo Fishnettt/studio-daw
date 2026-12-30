@@ -1086,7 +1086,7 @@ bool AudioEngine::setLimiterEnabled(bool enabled) {
 bool AudioEngine::setLimiterSettings(float ceilingDb, float releaseMs) {
     const float ceiling = std::clamp(ceilingDb, -6.0f, 0.0f);
     const float release = std::clamp(releaseMs, 20.0f, 500.0f);
-    return pushCommand(CommandType::SetLimiterSettings, 0, ceiling, nullptr, release);
+    return pushCommand(CommandType::SetLimiterSettings, 0, ceiling, 0, release);
 }
 
 bool AudioEngine::setBusGain(int index, float gain) {
