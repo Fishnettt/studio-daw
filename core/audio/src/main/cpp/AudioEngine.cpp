@@ -305,6 +305,11 @@ struct Timeline {
         float soundGain[drums::kSoundCount] = {1.0f, 1.0f, 1.0f, 1.0f,
                                                1.0f, 1.0f, 1.0f, 1.0f};
         bool soundMuted[drums::kSoundCount] = {};
+        // Per-drum pan (-1..1) and post-fader FX sends (0..1), DRUM tokens 5..7.
+        float soundPan[drums::kSoundCount] = {0.0f, 0.0f, 0.06f, 0.22f,
+                                              0.22f, -0.18f, 0.18f, -0.12f};
+        float soundReverb[drums::kSoundCount] = {};
+        float soundDelay[drums::kSoundCount] = {};
         // Sidechain-style pump: tracks duck on every kick (0 = off .. 1 = full mute).
         float duckDepth = 0.0f;
         // Ducking recovery time in frames (40..400 ms).
@@ -748,6 +753,14 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             timeline->beat.soundGain[snd] =
                 std::clamp(std::strtof(tokens[2].c_str(), nullptr), 0.0f, 1.5f);
             timeline->beat.soundMuted[snd] = std::strtol(tokens[3].c_str(), nullptr, 10) != 0;
+            if (tokens.size() >= 7) {
+                timeline->beat.soundPan[snd] =
+                    std::clamp(std::strtof(tokens[4].c_str(), nullptr), -1.0f, 1.0f);
+                timeline->beat.soundReverb[snd] =
+                    std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.0f);
+                timeline->beat.soundDelay[snd] =
+                    std::clamp(std::strtof(tokens[6].c_str(), nullptr), 0.0f, 1.0f);
+            }
         }
     }
     // Sort automation lanes by time and let a trailing automation point extend
@@ -981,6 +994,28 @@ bool AudioEngine::setTrackEq(int index, float lowDb, float midDb, float highDb) 
 
 bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
+}
+
+bool AudioEngine::setDrumLevel(int sound, float level) {
+    if (sound < 0 || sound >= drums::kSoundCount) {
+        return false;
+    }
+    return pushCommand(CommandType::SetDrumLevel, sound, std::clamp(level, 0.0f, 1.5f));
+}
+
+bool AudioEngine::setDrumMuted(int sound, bool muted) {
+    if (sound < 0 || sound >= drums::kSoundCount) {
+        return false;
+    }
+    return pushCommand(CommandType::SetDrumMuted, sound, muted ? 1.0f : 0.0f);
+}
+
+bool AudioEngine::setDrumMix(int sound, float pan, float reverb, float delay) {
+    if (sound < 0 || sound >= drums::kSoundCount) {
+        return false;
+    }
+    return pushCommand(CommandType::SetDrumMix, sound, std::clamp(pan, -1.0f, 1.0f), 0,
+                       std::clamp(reverb, 0.0f, 1.0f), std::clamp(delay, 0.0f, 1.0f));
 }
 
 bool AudioEngine::setMasterEq(float lowDb, float midDb, float highDb) {
@@ -1497,9 +1532,15 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                                 continue;
                             }
                             const float drumGain = beat.gain * beat.soundGain[snd];
-                            const float angle = (drums::soundPan(snd) + 1.0f) * kQuarterPi;
+                            const float drumPan =
+                                std::clamp(beat.soundPan[snd], -1.0f, 1.0f);
+                            const float angle = (drumPan + 1.0f) * kQuarterPi;
                             const float gl = drumGain * std::cos(angle) * kCentreGain;
                             const float gr = drumGain * std::sin(angle) * kCentreGain;
+                            const float dRev =
+                                std::clamp(beat.soundReverb[snd], 0.0f, 1.0f);
+                            const float dDly =
+                                std::clamp(beat.soundDelay[snd], 0.0f, 1.0f);
                             for (int st = 0; st < beat.steps; ++st) {
                                 const float vel = beat.velocity[pat][snd][st];
                                 if (vel <= 0.0f) {
@@ -1523,8 +1564,18 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                                         hit[static_cast<size_t>(tf - hitStart)] * vel;
                                     const size_t di =
                                         static_cast<size_t>(tf - blockStartFrame) * 2;
-                                    beatBuf[di] += v * gl;
-                                    beatBuf[di + 1] += v * gr;
+                                    const float sl = v * gl;
+                                    const float sr = v * gr;
+                                    beatBuf[di] += sl;
+                                    beatBuf[di + 1] += sr;
+                                    if (dRev > 0.0f) {
+                                        reverbIn[di] += sl * dRev;
+                                        reverbIn[di + 1] += sr * dRev;
+                                    }
+                                    if (dDly > 0.0f) {
+                                        delayIn[di] += sl * dDly;
+                                        delayIn[di + 1] += sr * dDly;
+                                    }
                                 }
                             }
                         }
@@ -1957,6 +2008,34 @@ void AudioEngine::renderLoop() {
                     configureBusEq(bus);
                     break;
                 }
+                case CommandType::SetDrumLevel: {
+                    if (mRenderTimeline && command.index >= 0 &&
+                        command.index < drums::kSoundCount) {
+                        mRenderTimeline->beat.soundGain[command.index] =
+                            std::clamp(command.value, 0.0f, 1.5f);
+                    }
+                    break;
+                }
+                case CommandType::SetDrumMuted: {
+                    if (mRenderTimeline && command.index >= 0 &&
+                        command.index < drums::kSoundCount) {
+                        mRenderTimeline->beat.soundMuted[command.index] = command.value > 0.5f;
+                    }
+                    break;
+                }
+                case CommandType::SetDrumMix: {
+                    if (mRenderTimeline && command.index >= 0 &&
+                        command.index < drums::kSoundCount) {
+                        const int s = command.index;
+                        mRenderTimeline->beat.soundPan[s] =
+                            std::clamp(command.value, -1.0f, 1.0f);
+                        mRenderTimeline->beat.soundReverb[s] =
+                            std::clamp(command.value2, 0.0f, 1.0f);
+                        mRenderTimeline->beat.soundDelay[s] =
+                            std::clamp(command.value3, 0.0f, 1.0f);
+                    }
+                    break;
+                }
                 case CommandType::SetMasterGain: {
                     if (mRenderTimeline) {
                         mRenderTimeline->masterGain = std::clamp(command.value, 0.0f, 2.0f);
@@ -2162,7 +2241,8 @@ void AudioEngine::renderLoop() {
                                    std::max(0.5f, tl->beat.gain);
                 constexpr float kPreviewQuarterPi = 0.78539816f;
                 constexpr float kPreviewCentreGain = 1.41421356f;
-                const float angle = (drums::soundPan(previewSound) + 1.0f) * kPreviewQuarterPi;
+                const float angle = (std::clamp(tl->beat.soundPan[previewSound], -1.0f, 1.0f) + 1.0f) *
+                                    kPreviewQuarterPi;
                 const float gl = gain * std::cos(angle) * kPreviewCentreGain;
                 const float gr = gain * std::sin(angle) * kPreviewCentreGain;
                 std::fill_n(block.data(), static_cast<size_t>(n) * 2, 0.0f);

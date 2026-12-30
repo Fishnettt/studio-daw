@@ -249,6 +249,29 @@ Java_com_studio_audio_AudioEngine_setBusEq(JNIEnv* /*env*/, jobject /*thiz*/, ji
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setDrumLevel(JNIEnv* /*env*/, jobject /*thiz*/, jint sound,
+                                               jfloat level) {
+    return engine().setDrumLevel(static_cast<int>(sound), static_cast<float>(level)) ? JNI_TRUE
+                                                                                      : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setDrumMuted(JNIEnv* /*env*/, jobject /*thiz*/, jint sound,
+                                               jboolean muted) {
+    return engine().setDrumMuted(static_cast<int>(sound), muted == JNI_TRUE) ? JNI_TRUE
+                                                                             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setDrumMix(JNIEnv* /*env*/, jobject /*thiz*/, jint sound,
+                                             jfloat pan, jfloat reverb, jfloat delay) {
+    return engine().setDrumMix(static_cast<int>(sound), static_cast<float>(pan),
+                               static_cast<float>(reverb), static_cast<float>(delay))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMasterEq(JNIEnv* /*env*/, jobject /*thiz*/, jfloat lowDb,
                                               jfloat midDb, jfloat highDb) {
     return engine().setMasterEq(static_cast<float>(lowDb), static_cast<float>(midDb),

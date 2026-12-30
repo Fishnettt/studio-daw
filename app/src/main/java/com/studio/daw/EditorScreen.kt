@@ -114,8 +114,16 @@ import com.studio.data.model.beatToMidi
 import com.studio.data.model.importBeatMidi
 import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
+import com.studio.data.model.soundDelaySend
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
+import com.studio.data.model.soundPan
+import com.studio.data.model.soundReverbSend
+import com.studio.data.model.withSoundDelaySend
+import com.studio.data.model.withSoundLevel
+import com.studio.data.model.withSoundMuted
+import com.studio.data.model.withSoundPan
+import com.studio.data.model.withSoundReverbSend
 import com.studio.data.model.velocityAt
 import com.studio.data.model.maxFadeMs
 import com.studio.data.model.safeFadeInMs
@@ -219,6 +227,7 @@ fun EditorScreen(
     var helpOpen by remember { mutableStateOf(false) }
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
+    var drumMixerOpen by remember { mutableStateOf(false) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var masterAutoOpen by remember { mutableStateOf(false) }
     var masteringOpen by remember { mutableStateOf(false) }
@@ -598,6 +607,25 @@ fun EditorScreen(
         AudioEngine.setBeatSends(beat.reverbSend, beat.delaySend)
     }
 
+    fun pushDrumsLive(beat: BeatPattern) {
+        if (!engineReady) return
+        for (snd in 0 until BEAT_SOUNDS) {
+            AudioEngine.setDrumLevel(snd, beat.soundLevel(snd))
+            AudioEngine.setDrumMuted(snd, beat.soundMutedAt(snd))
+            AudioEngine.setDrumMix(
+                snd,
+                beat.soundPan(snd),
+                beat.soundReverbSend(snd),
+                beat.soundDelaySend(snd),
+            )
+        }
+    }
+
+    fun drumsChanged(a: BeatPattern, b: BeatPattern): Boolean =
+        a.soundLevels != b.soundLevels || a.soundMuted != b.soundMuted ||
+            a.soundPans != b.soundPans || a.soundReverbSends != b.soundReverbSends ||
+            a.soundDelaySends != b.soundDelaySends
+
     fun setBeat(newBeat: BeatPattern, message: String? = null) {
         val current = project ?: return
         if (recording) {
@@ -606,8 +634,70 @@ fun EditorScreen(
         }
         if (newBeat == current.beat) return
         pushBeatMixLive(newBeat)
+        if (drumsChanged(current.beat, newBeat)) pushDrumsLive(newBeat)
         commit(current.copy(beat = newBeat))
         if (message != null) status = message
+    }
+
+    fun changeDrumLevel(sound: Int, level: Float) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the drum mix."
+            return
+        }
+        val next = current.beat.withSoundLevel(sound, level)
+        if (next == current.beat) return
+        pushDrumsLive(next)
+        project = store.saveProject(current.copy(beat = next))
+    }
+
+    fun changeDrumPan(sound: Int, pan: Float) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the drum mix."
+            return
+        }
+        val next = current.beat.withSoundPan(sound, pan)
+        if (next == current.beat) return
+        pushDrumsLive(next)
+        project = store.saveProject(current.copy(beat = next))
+    }
+
+    fun changeDrumReverb(sound: Int, send: Float) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the drum mix."
+            return
+        }
+        val next = current.beat.withSoundReverbSend(sound, send)
+        if (next == current.beat) return
+        pushDrumsLive(next)
+        project = store.saveProject(current.copy(beat = next))
+    }
+
+    fun changeDrumDelay(sound: Int, send: Float) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the drum mix."
+            return
+        }
+        val next = current.beat.withSoundDelaySend(sound, send)
+        if (next == current.beat) return
+        pushDrumsLive(next)
+        project = store.saveProject(current.copy(beat = next))
+    }
+
+    fun toggleDrumMute(sound: Int) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the drum mix."
+            return
+        }
+        val next = !current.beat.soundMutedAt(sound)
+        val updated = current.beat.withSoundMuted(sound, next)
+        pushDrumsLive(updated)
+        commit(current.copy(beat = updated))
+        status = "Drum " + (sound + 1) + if (next) " muted." else " unmuted."
     }
 
     /** Live mixer-strip edit of the beat bus (saved with the project, no undo step per tick). */
@@ -2842,6 +2932,7 @@ fun EditorScreen(
                         onImportMidi = {
                             midiImportLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "*/*"))
                         },
+                        onOpenDrumMixer = { drumMixerOpen = true },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -2928,6 +3019,19 @@ fun EditorScreen(
                         onDismiss = { trackSheetIndex = null },
                     )
                 }
+            }
+
+            if (drumMixerOpen) {
+                DrumMixerDialog(
+                    beat = current.beat,
+                    locked = recording || exporting,
+                    onLevel = { sound, value -> changeDrumLevel(sound, value) },
+                    onPan = { sound, value -> changeDrumPan(sound, value) },
+                    onReverb = { sound, value -> changeDrumReverb(sound, value) },
+                    onDelay = { sound, value -> changeDrumDelay(sound, value) },
+                    onMute = { sound -> toggleDrumMute(sound) },
+                    onDismiss = { drumMixerOpen = false },
+                )
             }
 
             val compIndex = compTrackIndex
@@ -3494,11 +3598,7 @@ private fun projectStructureKey(project: Project): String = buildString {
         .append(',').append(project.beat.duckAmount)
         .append(',').append(project.beat.duckReleaseMs)
         .append(',').append(project.busIndexForBeat())
-    for (snd in 0 until BEAT_SOUNDS) {
-        append(',').append(project.beat.soundLevel(snd))
-        append(if (project.beat.soundMutedAt(snd)) 'm' else 'u')
-    }
-    for (pat in 0..1) {
+     for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {
             for (step in 0 until beatStepsFor(project.beat.bars)) {
                 append(',').append(project.beat.velocityAt(snd, step, pat))
@@ -3591,7 +3691,10 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     for (snd in 0 until BEAT_SOUNDS) {
         sb.append("DRUM\t").append(snd).append('\t')
         sb.append(beat.soundLevel(snd)).append('\t')
-        sb.append(if (beat.soundMutedAt(snd)) '1' else '0').append('\n')
+        sb.append(if (beat.soundMutedAt(snd)) '1' else '0').append('\t')
+        sb.append(beat.soundPan(snd)).append('\t')
+        sb.append(beat.soundReverbSend(snd)).append('\t')
+        sb.append(beat.soundDelaySend(snd)).append('\n')
     }
     for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {

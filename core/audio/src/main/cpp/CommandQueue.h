@@ -69,6 +69,9 @@ enum class CommandType : uint8_t {
     SetMasterGain, // value = linear master gain
     SetMasterTrim, // value = linear mastering trim (0.25..4)
     SetMasterEq,   // value/value2/value3 = low/mid/high dB
+    SetDrumLevel,  // index = sound, value = level (0..1.5)
+    SetDrumMuted,  // index = sound, value > 0.5 = muted
+    SetDrumMix,    // index = sound, value = pan, value2 = reverb, value3 = delay
     SetBusGain,    // index = bus, value = linear gain
     SetBusPan,     // index = bus, value = -1..1
     SetBusMuted,   // index = bus, value > 0.5 = muted

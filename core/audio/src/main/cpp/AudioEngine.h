@@ -90,6 +90,9 @@ public:
     /** Sets the mastering trim in dB (-12..+12), applied before the limiter. */
     bool setMasterTrimDb(float trimDb);
     bool setMasterEq(float lowDb, float midDb, float highDb);
+    bool setDrumLevel(int sound, float level);
+    bool setDrumMuted(int sound, bool muted);
+    bool setDrumMix(int sound, float pan, float reverb, float delay);
     bool setBeatGain(float gain);
     bool setBeatPan(float pan);
     bool setBeatEq(float lowDb, float midDb, float highDb);

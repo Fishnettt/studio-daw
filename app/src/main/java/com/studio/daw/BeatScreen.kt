@@ -103,6 +103,7 @@ internal fun BeatPanel(
     onBeatChange: (BeatPattern, String?) -> Unit,
     onPreview: (Int, Float) -> Unit,
     onImportMidi: () -> Unit,
+    onOpenDrumMixer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedSound by rememberSaveable { mutableStateOf(0) }
@@ -287,6 +288,14 @@ internal fun BeatPanel(
                 accent = false,
                 height = 30.dp,
                 contentDescription = "Import a drum MIDI file into the beat grid",
+            )
+            BarButton(
+                text = "DRUM MIXER",
+                onClick = onOpenDrumMixer,
+                enabled = !locked,
+                accent = false,
+                height = 30.dp,
+                contentDescription = "Open the 8-channel drum mixer for pan, level and sends",
             )
         }
         Spacer(Modifier.height(6.dp))

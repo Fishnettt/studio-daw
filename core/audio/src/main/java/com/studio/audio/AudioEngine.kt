@@ -80,6 +80,11 @@ object AudioEngine {
     /** Master bus 3-band EQ in dB (-12..+12), applied after fader/trim before the limiter. */
     external fun setMasterEq(lowDb: Float, midDb: Float, highDb: Float): Boolean
 
+    /** Per-drum mixer (live): level 0..1.5; pan -1..1 and reverb/delay sends 0..1. */
+    external fun setDrumLevel(sound: Int, level: Float): Boolean
+    external fun setDrumMuted(sound: Int, muted: Boolean): Boolean
+    external fun setDrumMix(sound: Int, pan: Float, reverb: Float, delay: Float): Boolean
+
     /** Beat bus strip (live while dragging): gain 0..1.5, pan -1..1, 3-band EQ dB, sends. */
     external fun setBeatGain(gain: Float): Boolean
     external fun setBeatPan(pan: Float): Boolean

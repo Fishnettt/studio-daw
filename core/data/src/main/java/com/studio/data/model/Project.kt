@@ -67,6 +67,12 @@ data class BeatPattern(
     val soundLevels: List<Float> = List(BEAT_SOUNDS) { 1f },
     /** Per-drum mute (8 entries, one per sound). */
     val soundMuted: List<Boolean> = List(BEAT_SOUNDS) { false },
+    /** Per-drum pan -1..1 (8 entries); defaults match the built-in kit placement. */
+    val soundPans: List<Float> = DEFAULT_BEAT_SOUND_PANS,
+    /** Per-drum post-fader send into the shared reverb return (8 entries, 0..1). */
+    val soundReverbSends: List<Float> = List(BEAT_SOUNDS) { 0f },
+    /** Per-drum post-fader send into the shared delay return (8 entries, 0..1). */
+    val soundDelaySends: List<Float> = List(BEAT_SOUNDS) { 0f },
     /** Beat bus pan on the mixer strip (-1 left .. 1 right). */
     val pan: Float = 0f,
     /** Beat bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */
@@ -177,6 +183,9 @@ fun beatPresets(): List<BeatPreset> = listOf(
     }),
 )
 
+/** Default stereo placement for the 8 drum sounds (matches the synth kit). */
+val DEFAULT_BEAT_SOUND_PANS: List<Float> = listOf(0f, 0f, 0.06f, 0.22f, 0.22f, -0.18f, 0.18f, -0.12f)
+
 /** User level 0..1.5 for one drum sound. */
 fun BeatPattern.soundLevel(sound: Int): Float =
     soundLevels.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) { 1f }.coerceIn(0f, 1.5f)
@@ -201,6 +210,50 @@ fun BeatPattern.withSoundMuted(sound: Int, muted: Boolean): BeatPattern {
     return copy(
         soundMuted = List(BEAT_SOUNDS) { i ->
             if (i == sound) muted else soundMutedAt(i)
+        },
+    )
+}
+
+/** User pan -1..1 for one drum sound. */
+fun BeatPattern.soundPan(sound: Int): Float =
+    soundPans.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) {
+        DEFAULT_BEAT_SOUND_PANS[sound.coerceIn(0, BEAT_SOUNDS - 1)]
+    }.coerceIn(-1f, 1f)
+
+/** Per-drum reverb send 0..1. */
+fun BeatPattern.soundReverbSend(sound: Int): Float =
+    soundReverbSends.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) { 0f }.coerceIn(0f, 1f)
+
+/** Per-drum delay send 0..1. */
+fun BeatPattern.soundDelaySend(sound: Int): Float =
+    soundDelaySends.getOrElse(sound.coerceIn(0, BEAT_SOUNDS - 1)) { 0f }.coerceIn(0f, 1f)
+
+/** Returns a copy with one drum's pan changed (-1..1). */
+fun BeatPattern.withSoundPan(sound: Int, pan: Float): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    return copy(
+        soundPans = List(BEAT_SOUNDS) { i ->
+            if (i == sound) pan.coerceIn(-1f, 1f) else soundPan(i)
+        },
+    )
+}
+
+/** Returns a copy with one drum's reverb send changed (0..1). */
+fun BeatPattern.withSoundReverbSend(sound: Int, send: Float): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    return copy(
+        soundReverbSends = List(BEAT_SOUNDS) { i ->
+            if (i == sound) send.coerceIn(0f, 1f) else soundReverbSend(i)
+        },
+    )
+}
+
+/** Returns a copy with one drum's delay send changed (0..1). */
+fun BeatPattern.withSoundDelaySend(sound: Int, send: Float): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    return copy(
+        soundDelaySends = List(BEAT_SOUNDS) { i ->
+            if (i == sound) send.coerceIn(0f, 1f) else soundDelaySend(i)
         },
     )
 }
