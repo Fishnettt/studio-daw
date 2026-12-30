@@ -306,6 +306,13 @@ fun BeatPattern.withChainSlot(slot: Int, pattern: Int): BeatPattern {
 fun beatPatternMs(bpm: Int, bars: Int): Long =
     beatStepsFor(bars) * 15_000L / bpm.coerceIn(40, 240)
 
+/** Noise gate threshold range in dBFS (-80..0). */
+const val GATE_MIN_DB = -80f
+const val GATE_MAX_DB = 0f
+const val GATE_DEFAULT_THRESHOLD_DB = -45f
+/** Attenuation applied when the gate is closed (-80..0 dB). */
+const val GATE_DEFAULT_RANGE_DB = -40f
+
 @JsonClass(generateAdapter = false)
 data class Track(
     val id: String,
@@ -338,6 +345,10 @@ data class Track(
     val automation: List<AutomationPoint> = emptyList(),
     /** Pre-compressor de-esser amount (0 = bypass, 1 = full sibilance taming). */
     val deEssAmount: Float = 0f,
+    /** Per-track noise gate insert (pre de-esser/compressor). */
+    val gateEnabled: Boolean = false,
+    val gateThresholdDb: Float = GATE_DEFAULT_THRESHOLD_DB,
+    val gateRangeDb: Float = GATE_DEFAULT_RANGE_DB,
     /** Submix bus id this track feeds (null = straight to Master). */
     val busId: String? = null,
     /** Pan automation (-1..1); empty = the Pan knob value. */

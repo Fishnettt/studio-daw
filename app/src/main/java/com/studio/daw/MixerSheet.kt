@@ -114,6 +114,9 @@ fun MixerPanel(
     onCompEnabledChange: (Int, Boolean) -> Unit,
     onCompThresholdChange: (Int, Float) -> Unit,
     onCompRatioChange: (Int, Float) -> Unit,
+    onGateEnabledChange: (Int, Boolean) -> Unit = { _, _ -> },
+    onGateThresholdChange: (Int, Float) -> Unit = { _, _ -> },
+    onGateRangeChange: (Int, Float) -> Unit = { _, _ -> },
     limiterEnabled: Boolean,
     limiterCeilingDb: Float = -0.5f,
     limiterReleaseMs: Float = 70f,
@@ -361,6 +364,9 @@ fun MixerPanel(
             onThresholdChange = { value -> onCompThresholdChange(compingIndex, value) },
             onRatioChange = { value -> onCompRatioChange(compingIndex, value) },
             onDeEssChange = { value -> onDeEssChange(compingIndex, value) },
+            onGateEnabledChange = { enabled -> onGateEnabledChange(compingIndex, enabled) },
+            onGateThresholdChange = { value -> onGateThresholdChange(compingIndex, value) },
+            onGateRangeChange = { value -> onGateRangeChange(compingIndex, value) },
             onDismiss = { compIndex = null },
         )
     }
@@ -1219,6 +1225,9 @@ private fun CompDialog(
     onThresholdChange: (Float) -> Unit,
     onRatioChange: (Float) -> Unit,
     onDeEssChange: (Float) -> Unit,
+    onGateEnabledChange: (Boolean) -> Unit,
+    onGateThresholdChange: (Float) -> Unit,
+    onGateRangeChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
@@ -1250,7 +1259,74 @@ private fun CompDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
+                            text = "Noise gate",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = StudioTextPrimary,
+                        )
+                        Text(
+                            text = "Silences room noise and bleed between phrases.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextSecondary,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = track.gateEnabled,
+                        onCheckedChange = onGateEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioSurface,
+                            checkedTrackColor = color,
+                            uncheckedThumbColor = StudioTextSecondary,
+                            uncheckedTrackColor = StudioBorder,
+                            uncheckedBorderColor = StudioBorder,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = if (track.gateEnabled) {
+                        "Closes the channel when the signal falls below Threshold and reopens ~2 ms after it rises again. Range sets how far it drops while closed (0 dB = no drop, -80 dB = silence). Opens before the de-esser and compressor."
+                    } else {
+                        "Switch on to remove noise between phrases. Threshold and range are remembered while off."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                CompSlider(
+                    label = "Gate threshold",
+                    valueText = track.gateThresholdDb.roundToInt().toString() + " dB",
+                    value = track.gateThresholdDb.coerceIn(-80f, 0f),
+                    range = -80f..0f,
+                    steps = 79,
+                    color = color,
+                    enabled = track.gateEnabled,
+                    desc = "Gate threshold " + track.gateThresholdDb.roundToInt() + " decibels",
+                    onChange = onGateThresholdChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Gate range",
+                    valueText = track.gateRangeDb.roundToInt().toString() + " dB",
+                    value = track.gateRangeDb.coerceIn(-80f, 0f),
+                    range = -80f..0f,
+                    steps = 79,
+                    color = color,
+                    enabled = track.gateEnabled,
+                    desc = "Gate range " + track.gateRangeDb.roundToInt() + " decibels",
+                    onChange = onGateRangeChange,
+                )
+                Spacer(Modifier.height(12.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
                             text = "Compressor",
+
                             style = MaterialTheme.typography.bodyLarge,
                             color = StudioTextPrimary,
                         )

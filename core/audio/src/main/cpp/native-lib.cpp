@@ -65,6 +65,23 @@ Java_com_studio_audio_AudioEngine_setTrackComp(JNIEnv* /*env*/, jobject /*thiz*/
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackGateEnabled(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                      jint index, jboolean enabled) {
+    return engine().setTrackGateEnabled(static_cast<int>(index), enabled == JNI_TRUE)
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackGate(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                               jfloat thresholdDb, jfloat rangeDb) {
+    return engine().setTrackGate(static_cast<int>(index), static_cast<float>(thresholdDb),
+                                 static_cast<float>(rangeDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setTrackDeEss(JNIEnv* /*env*/, jobject /*thiz*/,
                                                 jint index, jfloat amount) {
     return engine().setTrackDeEss(static_cast<int>(index), static_cast<float>(amount))

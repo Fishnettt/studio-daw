@@ -242,6 +242,11 @@ struct Timeline {
         float deEssAmount = 0.0f;
         bool deEssActive = false;
         StudioDeEsser deEss;
+        // Pre-compressor noise gate insert (TRACK tokens 16..18).
+        bool gateEnabled = false;
+        float gateThresholdDb = -45.0f;
+        float gateRangeDb = -40.0f;
+        StudioGate gate;
         // Volume automation (AUTO lines): sorted (timeline frame, gain) points.
         std::vector<std::pair<int64_t, float>> automation;
         // Pan / reverb-send / delay-send automation lanes (PAN / REV / DLY).
@@ -440,6 +445,14 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 // Submix bus routing: token 15 is a 1-based bus index (0 = master).
                 mix.bus = std::clamp(
                     static_cast<int>(std::strtol(tokens[14].c_str(), nullptr, 10)), 0, kMaxBuses);
+            }
+            if (tokens.size() >= 18) {
+                // Noise gate: enabled / threshold dB / range dB after the bus index.
+                mix.gateEnabled = std::strtol(tokens[15].c_str(), nullptr, 10) != 0;
+                mix.gateThresholdDb = std::clamp(
+                    std::strtof(tokens[16].c_str(), nullptr), -80.0f, 0.0f);
+                mix.gateRangeDb = std::clamp(
+                    std::strtof(tokens[17].c_str(), nullptr), -80.0f, 0.0f);
             }
             configureTrackEq(mix);
         } else if (tokens[0] == "BUS") {
@@ -1074,6 +1087,22 @@ bool AudioEngine::setTrackComp(int index, bool enabled, float thresholdDb, float
                        std::clamp(ratio, 1.0f, 20.0f), enabled ? 1.0f : 0.0f);
 }
 
+bool AudioEngine::setTrackGateEnabled(int index, bool enabled) {
+    if (index < 0 || index >= kMaxTracks) {
+        return false;
+    }
+    return pushCommand(CommandType::SetTrackGateEnabled, index, enabled ? 1.0f : 0.0f);
+}
+
+bool AudioEngine::setTrackGate(int index, float thresholdDb, float rangeDb) {
+    if (index < 0 || index >= kMaxTracks) {
+        return false;
+    }
+    const float threshold = std::clamp(thresholdDb, -80.0f, 0.0f);
+    const float range = std::clamp(rangeDb, -80.0f, 0.0f);
+    return pushCommand(CommandType::SetTrackGate, index, threshold, 0, range);
+}
+
 bool AudioEngine::setTrackDeEss(int index, float amount) {
     return pushCommand(CommandType::SetTrackDeEss, index,
                        std::clamp(amount, 0.0f, 1.0f));
@@ -1403,6 +1432,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             continue;
         }
         Timeline::TrackMix& mix = timeline->tracks[t];
+        if (mix.gateEnabled) {
+            mix.gate.process(trackScratch, frames, true, mix.gateThresholdDb, mix.gateRangeDb);
+        }
         if (mix.eqActive) {
             for (size_t i = 0; i < samples; i += 2) {
                 trackScratch[i] = mix.eq[2].process(
@@ -2170,6 +2202,25 @@ void AudioEngine::renderLoop() {
                         const bool on = command.value3 > 0.5f;
                         if (!on && mix.compEnabled) mix.comp.reset();
                         mix.compEnabled = on;
+                    }
+                    break;
+                }
+                case CommandType::SetTrackGateEnabled: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.gateEnabled = command.value > 0.5f;
+                        if (!mix.gateEnabled) mix.gate.reset();
+                    }
+                    break;
+                }
+                case CommandType::SetTrackGate: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.gateThresholdDb = std::clamp(command.value, -80.0f, 0.0f);
+                        mix.gateRangeDb = std::clamp(command.value2, -80.0f, 0.0f);
+                        if (!mix.gateEnabled) mix.gate.reset();
                     }
                     break;
                 }

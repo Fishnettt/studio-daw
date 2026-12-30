@@ -101,6 +101,10 @@ import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.GATE_DEFAULT_RANGE_DB
+import com.studio.data.model.GATE_DEFAULT_THRESHOLD_DB
+import com.studio.data.model.GATE_MAX_DB
+import com.studio.data.model.GATE_MIN_DB
 import com.studio.data.model.MAX_MARKERS
 import com.studio.data.model.MASTER_LIMITER_CEILING_MAX_DB
 import com.studio.data.model.addMarker
@@ -343,6 +347,29 @@ fun EditorScreen(
     fun changeCompRatio(index: Int, value: Float) {
         val track = project?.tracks?.getOrNull(index) ?: return
         changeComp(index, track.compEnabled, track.compThresholdDb, value)
+    }
+
+    fun changeGateEnabled(index: Int, enabled: Boolean) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val updated = mutateTrack(index) { it.copy(gateEnabled = enabled) } ?: return
+        AudioEngine.setTrackGateEnabled(index, enabled)
+        val name = updated.tracks.getOrNull(index)?.name?.ifBlank { "Track " + (index + 1) }
+            ?: "Track"
+        status = name + if (enabled) ": noise gate on." else ": noise gate off."
+    }
+
+    fun changeGateThreshold(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(GATE_MIN_DB, GATE_MAX_DB)
+        mutateTrack(index) { it.copy(gateThresholdDb = v) } ?: return
+        AudioEngine.setTrackGate(index, v, track.gateRangeDb)
+    }
+
+    fun changeGateRange(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(GATE_MIN_DB, GATE_MAX_DB)
+        mutateTrack(index) { it.copy(gateRangeDb = v) } ?: return
+        AudioEngine.setTrackGate(index, track.gateThresholdDb, v)
     }
 
     fun changeDeEss(index: Int, value: Float) {
@@ -2629,6 +2656,9 @@ fun EditorScreen(
                         onToggleSolo = { index -> toggleSolo(index) },
                         onEqChange = { index, low, mid, high -> changeEq(index, low, mid, high) },
                         onEqFinished = {},
+                        onGateEnabledChange = { index, enabled -> changeGateEnabled(index, enabled) },
+                        onGateThresholdChange = { index, value -> changeGateThreshold(index, value) },
+                        onGateRangeChange = { index, value -> changeGateRange(index, value) },
                         onCompEnabledChange = { index, enabled -> changeCompEnabled(index, enabled) },
                         onCompThresholdChange = { index, value -> changeCompThreshold(index, value) },
                         onCompRatioChange = { index, value -> changeCompRatio(index, value) },
@@ -3801,7 +3831,10 @@ private fun appendTrackLine(sb: StringBuilder, track: Track, busIndex: Int = 0) 
     sb.append(if (track.compEnabled) '1' else '0').append('\t')
     sb.append(track.compThresholdDb).append('\t').append(track.compRatio).append('\t')
     sb.append(track.deEssAmount.coerceIn(0f, 1f)).append('\t')
-    sb.append(busIndex.coerceIn(0, MAX_BUSES)).append('\n')
+    sb.append(busIndex.coerceIn(0, MAX_BUSES)).append('\t')
+    sb.append(if (track.gateEnabled) '1' else '0').append('\t')
+    sb.append(track.gateThresholdDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\t')
+    sb.append(track.gateRangeDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\n')
 }
 
 private fun appendTrackClips(
