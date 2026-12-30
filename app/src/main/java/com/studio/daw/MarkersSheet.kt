@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import com.studio.data.model.MAX_MARKER_NAME
 import com.studio.data.model.Marker
 import com.studio.data.model.cleanMarkerName
-import com.studio.data.model.sortedMarkers
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
 import com.studio.design.StudioPanel
@@ -48,6 +47,7 @@ import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import com.studio.design.TrackColors
+import kotlin.math.abs
 
 /** Compact strip above the arrangement: add at playhead, tap a marker to jump, hold to edit. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -60,7 +60,7 @@ internal fun MarkerStrip(
     onSeek: (Marker) -> Unit,
     onEdit: (Marker) -> Unit,
 ) {
-    val sorted = markers.sortedMarkers()
+    val sorted = markers.sortedWith(compareBy<Marker> { it.positionMs }.thenBy { it.name.lowercase() })
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -88,7 +88,7 @@ internal fun MarkerStrip(
         } else {
             sorted.forEachIndexed { index, marker ->
                 val color = TrackColors[index % TrackColors.size]
-                val near = kotlin.math.abs(marker.positionMs - playheadMs) <= 200L
+                val near = abs(marker.positionMs - playheadMs) <= 200L
                 Row(
                     modifier = Modifier
                         .height(28.dp)
