@@ -115,7 +115,9 @@ fun MixerPanel(
     onCompThresholdChange: (Int, Float) -> Unit,
     onCompRatioChange: (Int, Float) -> Unit,
     limiterEnabled: Boolean,
-    onLimiterToggle: () -> Unit,
+    limiterCeilingDb: Float = -0.5f,
+    limiterReleaseMs: Float = 70f,
+    onOpenLimiter: () -> Unit = {},
     onReverbSendChange: (Int, Float) -> Unit,
     onDelaySendChange: (Int, Float) -> Unit,
     onDeEssChange: (Int, Float) -> Unit = { _, _ -> },
@@ -247,7 +249,9 @@ fun MixerPanel(
                     grDb = grDb,
                     onChange = onMasterVolumeChange,
                     onFinished = onMasterVolumeFinished,
-                    onLimiterToggle = onLimiterToggle,
+                    limiterCeilingDb = limiterCeilingDb,
+                    limiterReleaseMs = limiterReleaseMs,
+                    onOpenLimiter = onOpenLimiter,
                 )
                 if (beat.enabled) {
                     BeatStrip(
@@ -662,10 +666,12 @@ private fun MasterStrip(
     onOpenMastering: () -> Unit,
     peak: Float,
     limiterEnabled: Boolean,
+    limiterCeilingDb: Float,
+    limiterReleaseMs: Float,
     grDb: Float,
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
-    onLimiterToggle: () -> Unit,
+    onOpenLimiter: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -760,14 +766,16 @@ private fun MasterStrip(
         Spacer(Modifier.height(3.dp))
         BarButton(
             text = "LIMIT",
-            onClick = onLimiterToggle,
+            onClick = onOpenLimiter,
             active = limiterEnabled,
             height = 26.dp,
             modifier = Modifier.fillMaxWidth(),
             contentDescription = if (limiterEnabled) {
-                "Master limiter on. Tap to turn off"
+                "Master limiter on at " + String.format(Locale.US, "%.1f dB", limiterCeilingDb) +
+                    ", release " + limiterReleaseMs.roundToInt() +
+                    " ms. Open limiter settings"
             } else {
-                "Master limiter off. Tap to turn on"
+                "Master limiter off. Open limiter settings"
             },
         )
         Spacer(Modifier.height(3.dp))

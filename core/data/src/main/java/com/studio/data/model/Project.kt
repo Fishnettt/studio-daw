@@ -36,6 +36,10 @@ data class Project(
     val metronomeEnabled: Boolean = false,
     /** Master brickwall limiter on the output bus (default on). */
     val limiterEnabled: Boolean = true,
+    /** Master limiter output ceiling in dBFS (-6..0). */
+    val limiterCeilingDb: Float = MASTER_LIMITER_DEFAULT_CEILING_DB,
+    /** Master limiter release time in ms (20..500). */
+    val limiterReleaseMs: Float = MASTER_LIMITER_DEFAULT_RELEASE_MS,
     /** Count-in bars before recording starts (0 = off). */
     val countInBars: Int = 0,
     /** Manual record calibration added to the measured latency, in ms (-100..100). */

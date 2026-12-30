@@ -101,6 +101,12 @@ import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.MASTER_LIMITER_CEILING_MAX_DB
+import com.studio.data.model.MASTER_LIMITER_CEILING_MIN_DB
+import com.studio.data.model.MASTER_LIMITER_DEFAULT_CEILING_DB
+import com.studio.data.model.MASTER_LIMITER_DEFAULT_RELEASE_MS
+import com.studio.data.model.MASTER_LIMITER_RELEASE_MAX_MS
+import com.studio.data.model.MASTER_LIMITER_RELEASE_MIN_MS
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Project
 import com.studio.data.model.Track
@@ -228,6 +234,7 @@ fun EditorScreen(
     var renameProjectOpen by remember { mutableStateOf(false) }
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var drumMixerOpen by remember { mutableStateOf(false) }
+    var limiterOpen by remember { mutableStateOf(false) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var masterAutoOpen by remember { mutableStateOf(false) }
     var masteringOpen by remember { mutableStateOf(false) }
@@ -533,6 +540,46 @@ fun EditorScreen(
         AudioEngine.setMasterTrimDb(0f)
         AudioEngine.setMasterGain(current.masterVolume)
         status = "Mastering trim cleared — mix is back at 0 dB trim."
+    }
+
+    fun changeLimiterCeiling(value: Float) {
+        val current = project ?: return
+        val ceiling = value.coerceIn(
+            MASTER_LIMITER_CEILING_MIN_DB,
+            MASTER_LIMITER_CEILING_MAX_DB,
+        )
+        if (ceiling == current.limiterCeilingDb) return
+        project = store.saveProject(current.copy(limiterCeilingDb = ceiling))
+        AudioEngine.setLimiterSettings(ceiling, current.limiterReleaseMs)
+    }
+
+    fun changeLimiterRelease(value: Float) {
+        val current = project ?: return
+        val release = value.coerceIn(
+            MASTER_LIMITER_RELEASE_MIN_MS,
+            MASTER_LIMITER_RELEASE_MAX_MS,
+        )
+        if (release == current.limiterReleaseMs) return
+        project = store.saveProject(current.copy(limiterReleaseMs = release))
+        AudioEngine.setLimiterSettings(current.limiterCeilingDb, release)
+    }
+
+    fun resetLimiterSettings() {
+        val current = project ?: return
+        if (current.limiterCeilingDb == MASTER_LIMITER_DEFAULT_CEILING_DB &&
+            current.limiterReleaseMs == MASTER_LIMITER_DEFAULT_RELEASE_MS
+        ) return
+        commit(
+            current.copy(
+                limiterCeilingDb = MASTER_LIMITER_DEFAULT_CEILING_DB,
+                limiterReleaseMs = MASTER_LIMITER_DEFAULT_RELEASE_MS,
+            ),
+        )
+        AudioEngine.setLimiterSettings(
+            MASTER_LIMITER_DEFAULT_CEILING_DB,
+            MASTER_LIMITER_DEFAULT_RELEASE_MS,
+        )
+        status = "Limiter reset to -0.5 dB ceiling, 70 ms release."
     }
 
     fun toggleLimiter() {
@@ -2520,7 +2567,9 @@ fun EditorScreen(
                         onCompThresholdChange = { index, value -> changeCompThreshold(index, value) },
                         onCompRatioChange = { index, value -> changeCompRatio(index, value) },
                         limiterEnabled = current.limiterEnabled,
-                        onLimiterToggle = { toggleLimiter() },
+                        limiterCeilingDb = current.limiterCeilingDb,
+                        limiterReleaseMs = current.limiterReleaseMs,
+                        onOpenLimiter = { limiterOpen = true },
                         onReverbSendChange = { index, value -> changeReverbSend(index, value) },
                         onDelaySendChange = { index, value -> changeDelaySend(index, value) },
                         onDeEssChange = { index, value -> changeDeEss(index, value) },
@@ -3117,6 +3166,20 @@ fun EditorScreen(
                     locked = recording || exporting,
                     onChange = { _, points -> setMasterAutomation(points) },
                     onDismiss = { masterAutoOpen = false },
+                )
+            }
+
+            if (limiterOpen) {
+                LimiterDialog(
+                    enabled = current.limiterEnabled,
+                    ceilingDb = current.limiterCeilingDb,
+                    releaseMs = current.limiterReleaseMs,
+                    locked = recording || exporting,
+                    onEnabledChange = { toggleLimiter() },
+                    onCeilingChange = { value -> changeLimiterCeiling(value) },
+                    onReleaseChange = { value -> changeLimiterRelease(value) },
+                    onReset = { resetLimiterSettings() },
+                    onDismiss = { limiterOpen = false },
                 )
             }
 
@@ -3757,6 +3820,18 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     append('\t').append(project.masterEqLowDb.coerceIn(-12f, 12f))
     append('\t').append(project.masterEqMidDb.coerceIn(-12f, 12f))
     append('\t').append(project.masterEqHighDb.coerceIn(-12f, 12f))
+    append('\t').append(
+        project.limiterCeilingDb.coerceIn(
+            MASTER_LIMITER_CEILING_MIN_DB,
+            MASTER_LIMITER_CEILING_MAX_DB,
+        ),
+    )
+    append('\t').append(
+        project.limiterReleaseMs.coerceIn(
+            MASTER_LIMITER_RELEASE_MIN_MS,
+            MASTER_LIMITER_RELEASE_MAX_MS,
+        ),
+    )
     append('\n')
     for (point in project.masterAutomation.normalizedAutomation(0f, 1f)) {
         append("MASTER_AUTO\t").append(point.timeMs).append('\t').append(point.gain).append('\n')

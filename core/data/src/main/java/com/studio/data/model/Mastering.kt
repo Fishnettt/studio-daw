@@ -18,6 +18,13 @@ data class MasteringPlan(
     val limiterEngages: Boolean,
 )
 
+const val MASTER_LIMITER_CEILING_MIN_DB = -6f
+const val MASTER_LIMITER_CEILING_MAX_DB = 0f
+const val MASTER_LIMITER_RELEASE_MIN_MS = 20f
+const val MASTER_LIMITER_RELEASE_MAX_MS = 500f
+const val MASTER_LIMITER_DEFAULT_CEILING_DB = -0.5f
+const val MASTER_LIMITER_DEFAULT_RELEASE_MS = 70f
+
 const val MASTERING_MIN_DB = -12f
 const val MASTERING_MAX_DB = 12f
 /** Sample ceiling of StudioLimiter (0.945 linear, about -0.49 dBFS). */

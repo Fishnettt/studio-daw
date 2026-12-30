@@ -82,6 +82,7 @@ enum class CommandType : uint8_t {
     StartCountIn,  // index = bars, value = bpm, value2 = beats per bar
     SetTrackSends, // index = track, value = reverb send, value2 = delay send (0..1)
     SetLimiter,    // index = enabled (0/1)
+    SetLimiterSettings,  // value = ceiling dBFS (-6..0), value2 = release ms (20..500)
     SetTrackComp,  // index = track, value = threshold dB, value2 = ratio, value3 = enabled
     SetTrackDeEss, // index = track, value = de-esser amount (0..1)
     PreviewHit,    // index = drum sound (0..7), value = velocity (0..1)

@@ -154,21 +154,24 @@ struct StudioLimiter {
     float gain = 1.0f;
 
     // Returns the largest gain reduction in dB this block (0 when untouched).
-    float process(float* io, uint32_t frames, bool enabled) noexcept {
+    float process(float* io, uint32_t frames, bool enabled,
+                  float ceiling = kThreshold, float releaseCoef = kReleaseCoef) noexcept {
         if (!enabled) {
             gain = 1.0f;
             return 0.0f;
         }
+        const float threshold = std::clamp(ceiling, 0.05f, 1.0f);
+        const float release = std::clamp(releaseCoef, 0.5f, 0.99999f);
         float minGain = 1.0f;
         for (uint32_t n = 0; n < frames; ++n) {
             const float l = io[n * 2];
             const float r = io[n * 2 + 1];
             const float peak = std::max(std::fabs(l), std::fabs(r));
-            const float desired = peak > kThreshold ? kThreshold / peak : 1.0f;
+            const float desired = peak > threshold ? threshold / peak : 1.0f;
             if (desired < gain) {
                 gain = desired;
             } else {
-                gain = kReleaseCoef * gain + (1.0f - kReleaseCoef) * desired;
+                gain = release * gain + (1.0f - release) * desired;
             }
             io[n * 2] = std::clamp(l * gain, -1.0f, 1.0f);
             io[n * 2 + 1] = std::clamp(r * gain, -1.0f, 1.0f);

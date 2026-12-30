@@ -73,6 +73,15 @@ Java_com_studio_audio_AudioEngine_setTrackDeEss(JNIEnv* /*env*/, jobject /*thiz*
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setLimiterSettings(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                     jfloat ceilingDb, jfloat releaseMs) {
+    return engine().setLimiterSettings(static_cast<float>(ceilingDb),
+                                       static_cast<float>(releaseMs))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setLimiterEnabled(JNIEnv* /*env*/, jobject /*thiz*/,
                                                     jboolean enabled) {
     return engine().setLimiterEnabled(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
