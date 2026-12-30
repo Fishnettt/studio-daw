@@ -87,6 +87,7 @@ enum class CommandType : uint8_t {
     SetTrackDeEss, // index = track, value = de-esser amount (0..1)
     SetTrackGateEnabled,  // index = track, value > 0.5 = gate on
     SetTrackGate,         // index = track, value = threshold dB, value2 = range dB
+    SetTrackGateTiming,   // index = track, value = attack ms, value2 = hold ms, value3 = release ms
     PreviewHit,    // index = drum sound (0..7), value = velocity (0..1)
     SetBeatGain,   // value = beat bus gain (0..1.5)
     SetBeatPan,    // value = beat bus pan (-1..1)

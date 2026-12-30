@@ -82,6 +82,17 @@ Java_com_studio_audio_AudioEngine_setTrackGate(JNIEnv* /*env*/, jobject /*thiz*/
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setTrackGateTiming(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                     jint index, jfloat attackMs, jfloat holdMs,
+                                                     jfloat releaseMs) {
+    return engine().setTrackGateTiming(static_cast<int>(index), static_cast<float>(attackMs),
+                                       static_cast<float>(holdMs),
+                                       static_cast<float>(releaseMs))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setTrackDeEss(JNIEnv* /*env*/, jobject /*thiz*/,
                                                 jint index, jfloat amount) {
     return engine().setTrackDeEss(static_cast<int>(index), static_cast<float>(amount))

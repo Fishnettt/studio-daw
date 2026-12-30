@@ -312,6 +312,15 @@ const val GATE_MAX_DB = 0f
 const val GATE_DEFAULT_THRESHOLD_DB = -45f
 /** Attenuation applied when the gate is closed (-80..0 dB). */
 const val GATE_DEFAULT_RANGE_DB = -40f
+const val GATE_ATTACK_MIN_MS = 0.5f
+const val GATE_ATTACK_MAX_MS = 50f
+const val GATE_DEFAULT_ATTACK_MS = 2f
+const val GATE_HOLD_MIN_MS = 0f
+const val GATE_HOLD_MAX_MS = 500f
+const val GATE_DEFAULT_HOLD_MS = 0f
+const val GATE_RELEASE_MIN_MS = 20f
+const val GATE_RELEASE_MAX_MS = 1000f
+const val GATE_DEFAULT_RELEASE_MS = 120f
 
 @JsonClass(generateAdapter = false)
 data class Track(
@@ -349,6 +358,9 @@ data class Track(
     val gateEnabled: Boolean = false,
     val gateThresholdDb: Float = GATE_DEFAULT_THRESHOLD_DB,
     val gateRangeDb: Float = GATE_DEFAULT_RANGE_DB,
+    val gateAttackMs: Float = GATE_DEFAULT_ATTACK_MS,
+    val gateHoldMs: Float = GATE_DEFAULT_HOLD_MS,
+    val gateReleaseMs: Float = GATE_DEFAULT_RELEASE_MS,
     /** Submix bus id this track feeds (null = straight to Master). */
     val busId: String? = null,
     /** Pan automation (-1..1); empty = the Pan knob value. */

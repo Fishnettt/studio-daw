@@ -246,6 +246,9 @@ struct Timeline {
         bool gateEnabled = false;
         float gateThresholdDb = -45.0f;
         float gateRangeDb = -40.0f;
+        float gateAttackMs = 2.0f;
+        float gateHoldMs = 0.0f;
+        float gateReleaseMs = 120.0f;
         StudioGate gate;
         // Volume automation (AUTO lines): sorted (timeline frame, gain) points.
         std::vector<std::pair<int64_t, float>> automation;
@@ -453,6 +456,15 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     std::strtof(tokens[16].c_str(), nullptr), -80.0f, 0.0f);
                 mix.gateRangeDb = std::clamp(
                     std::strtof(tokens[17].c_str(), nullptr), -80.0f, 0.0f);
+            }
+            if (tokens.size() >= 21) {
+                // Gate timing: attack ms / hold ms / release ms after range.
+                mix.gateAttackMs = std::clamp(
+                    std::strtof(tokens[18].c_str(), nullptr), 0.5f, 50.0f);
+                mix.gateHoldMs = std::clamp(
+                    std::strtof(tokens[19].c_str(), nullptr), 0.0f, 500.0f);
+                mix.gateReleaseMs = std::clamp(
+                    std::strtof(tokens[20].c_str(), nullptr), 20.0f, 1000.0f);
             }
             configureTrackEq(mix);
         } else if (tokens[0] == "BUS") {
@@ -1103,6 +1115,17 @@ bool AudioEngine::setTrackGate(int index, float thresholdDb, float rangeDb) {
     return pushCommand(CommandType::SetTrackGate, index, threshold, 0, range);
 }
 
+bool AudioEngine::setTrackGateTiming(int index, float attackMs, float holdMs,
+                                     float releaseMs) {
+    if (index < 0 || index >= kMaxTracks) {
+        return false;
+    }
+    return pushCommand(CommandType::SetTrackGateTiming, index,
+                       std::clamp(attackMs, 0.5f, 50.0f), 0,
+                       std::clamp(holdMs, 0.0f, 500.0f),
+                       std::clamp(releaseMs, 20.0f, 1000.0f));
+}
+
 bool AudioEngine::setTrackDeEss(int index, float amount) {
     return pushCommand(CommandType::SetTrackDeEss, index,
                        std::clamp(amount, 0.0f, 1.0f));
@@ -1433,7 +1456,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
         Timeline::TrackMix& mix = timeline->tracks[t];
         if (mix.gateEnabled) {
-            mix.gate.process(trackScratch, frames, true, mix.gateThresholdDb, mix.gateRangeDb);
+            mix.gate.process(trackScratch, frames, true, mix.gateThresholdDb, mix.gateRangeDb,
+                             mix.gateAttackMs, mix.gateHoldMs, mix.gateReleaseMs);
         }
         if (mix.eqActive) {
             for (size_t i = 0; i < samples; i += 2) {
@@ -2220,6 +2244,17 @@ void AudioEngine::renderLoop() {
                         Timeline::TrackMix& mix = tl->tracks[command.index];
                         mix.gateThresholdDb = std::clamp(command.value, -80.0f, 0.0f);
                         mix.gateRangeDb = std::clamp(command.value2, -80.0f, 0.0f);
+                        if (!mix.gateEnabled) mix.gate.reset();
+                    }
+                    break;
+                }
+                case CommandType::SetTrackGateTiming: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.gateAttackMs = std::clamp(command.value, 0.5f, 50.0f);
+                        mix.gateHoldMs = std::clamp(command.value2, 0.0f, 500.0f);
+                        mix.gateReleaseMs = std::clamp(command.value3, 20.0f, 1000.0f);
                         if (!mix.gateEnabled) mix.gate.reset();
                     }
                     break;

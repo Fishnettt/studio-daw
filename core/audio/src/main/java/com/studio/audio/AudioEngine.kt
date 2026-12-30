@@ -96,6 +96,7 @@ object AudioEngine {
     external fun setTrackComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
     external fun setTrackGateEnabled(index: Int, enabled: Boolean): Boolean
     external fun setTrackGate(index: Int, thresholdDb: Float, rangeDb: Float): Boolean
+    external fun setTrackGateTiming(index: Int, attackMs: Float, holdMs: Float, releaseMs: Float): Boolean
     external fun setTrackDeEss(index: Int, amount: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
     external fun setLimiterSettings(ceilingDb: Float, releaseMs: Float): Boolean

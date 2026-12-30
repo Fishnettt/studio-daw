@@ -191,15 +191,18 @@ struct StudioGate {
     float env = 0.0f;
     float gain = 1.0f;
     bool open = false;
+    int holdCounter = 0;
 
     void reset() noexcept {
         env = 0.0f;
         gain = 1.0f;
         open = false;
+        holdCounter = 0;
     }
 
     void process(float* io, uint32_t frames, bool enabled, float thresholdDb,
-                 float rangeDb) noexcept {
+                 float rangeDb, float attackMs = 2.0f, float holdMs = 0.0f,
+                 float releaseMs = 120.0f) noexcept {
         if (!enabled) {
             reset();
             return;
@@ -207,8 +210,12 @@ struct StudioGate {
         const float threshold = std::pow(10.0f, std::clamp(thresholdDb, -80.0f, 0.0f) / 20.0f);
         const float closedGain = std::pow(10.0f, std::clamp(rangeDb, -80.0f, 0.0f) / 20.0f);
         const float detectorCoef = std::exp(-1.0f / (0.050f * 48000.0f));
-        const float attackCoef = std::exp(-1.0f / (0.002f * 48000.0f));
-        const float releaseCoef = std::exp(-1.0f / (0.120f * 48000.0f));
+        const float attack = std::clamp(attackMs, 0.5f, 50.0f);
+        const float releaseTime = std::clamp(releaseMs, 20.0f, 1000.0f);
+        const int holdFrames = static_cast<int>(
+            std::lround(std::clamp(holdMs, 0.0f, 500.0f) * 0.001f * 48000.0f));
+        const float attackCoef = std::exp(-1.0f / (attack * 0.001f * 48000.0f));
+        const float releaseCoef = std::exp(-1.0f / (releaseTime * 0.001f * 48000.0f));
         for (uint32_t n = 0; n < frames; ++n) {
             const size_t i = static_cast<size_t>(n) * 2;
             const float peak = std::max(std::fabs(io[i]), std::fabs(io[i + 1]));
@@ -217,10 +224,15 @@ struct StudioGate {
             } else {
                 env = detectorCoef * env + (1.0f - detectorCoef) * peak;
             }
-            if (!open && env >= threshold) {
+            if (env >= threshold) {
                 open = true;
-            } else if (open && env < threshold * 0.7079458f) {
-                open = false;
+                holdCounter = holdFrames;
+            } else if (open) {
+                if (holdCounter > 0) {
+                    --holdCounter;
+                } else if (env < threshold * 0.7079458f) {
+                    open = false;
+                }
             }
             const float target = open ? 1.0f : closedGain;
             if (target > gain) {

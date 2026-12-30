@@ -101,7 +101,13 @@ import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.GATE_ATTACK_MAX_MS
+import com.studio.data.model.GATE_ATTACK_MIN_MS
 import com.studio.data.model.GATE_DEFAULT_RANGE_DB
+import com.studio.data.model.GATE_HOLD_MAX_MS
+import com.studio.data.model.GATE_HOLD_MIN_MS
+import com.studio.data.model.GATE_RELEASE_MAX_MS
+import com.studio.data.model.GATE_RELEASE_MIN_MS
 import com.studio.data.model.GATE_DEFAULT_THRESHOLD_DB
 import com.studio.data.model.GATE_MAX_DB
 import com.studio.data.model.GATE_MIN_DB
@@ -370,6 +376,27 @@ fun EditorScreen(
         val v = value.coerceIn(GATE_MIN_DB, GATE_MAX_DB)
         mutateTrack(index) { it.copy(gateRangeDb = v) } ?: return
         AudioEngine.setTrackGate(index, track.gateThresholdDb, v)
+    }
+
+    fun changeGateAttack(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(GATE_ATTACK_MIN_MS, GATE_ATTACK_MAX_MS)
+        mutateTrack(index) { it.copy(gateAttackMs = v) } ?: return
+        AudioEngine.setTrackGateTiming(index, v, track.gateHoldMs, track.gateReleaseMs)
+    }
+
+    fun changeGateHold(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(GATE_HOLD_MIN_MS, GATE_HOLD_MAX_MS)
+        mutateTrack(index) { it.copy(gateHoldMs = v) } ?: return
+        AudioEngine.setTrackGateTiming(index, track.gateAttackMs, v, track.gateReleaseMs)
+    }
+
+    fun changeGateRelease(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(GATE_RELEASE_MIN_MS, GATE_RELEASE_MAX_MS)
+        mutateTrack(index) { it.copy(gateReleaseMs = v) } ?: return
+        AudioEngine.setTrackGateTiming(index, track.gateAttackMs, track.gateHoldMs, v)
     }
 
     fun changeDeEss(index: Int, value: Float) {
@@ -2659,6 +2686,9 @@ fun EditorScreen(
                         onGateEnabledChange = { index, enabled -> changeGateEnabled(index, enabled) },
                         onGateThresholdChange = { index, value -> changeGateThreshold(index, value) },
                         onGateRangeChange = { index, value -> changeGateRange(index, value) },
+                        onGateAttackChange = { index, value -> changeGateAttack(index, value) },
+                        onGateHoldChange = { index, value -> changeGateHold(index, value) },
+                        onGateReleaseChange = { index, value -> changeGateRelease(index, value) },
                         onCompEnabledChange = { index, enabled -> changeCompEnabled(index, enabled) },
                         onCompThresholdChange = { index, value -> changeCompThreshold(index, value) },
                         onCompRatioChange = { index, value -> changeCompRatio(index, value) },
@@ -3834,7 +3864,10 @@ private fun appendTrackLine(sb: StringBuilder, track: Track, busIndex: Int = 0) 
     sb.append(busIndex.coerceIn(0, MAX_BUSES)).append('\t')
     sb.append(if (track.gateEnabled) '1' else '0').append('\t')
     sb.append(track.gateThresholdDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\t')
-    sb.append(track.gateRangeDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\n')
+    sb.append(track.gateRangeDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\t')
+    sb.append(track.gateAttackMs.coerceIn(GATE_ATTACK_MIN_MS, GATE_ATTACK_MAX_MS)).append('\t')
+    sb.append(track.gateHoldMs.coerceIn(GATE_HOLD_MIN_MS, GATE_HOLD_MAX_MS)).append('\t')
+    sb.append(track.gateReleaseMs.coerceIn(GATE_RELEASE_MIN_MS, GATE_RELEASE_MAX_MS)).append('\n')
 }
 
 private fun appendTrackClips(

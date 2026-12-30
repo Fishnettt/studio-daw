@@ -117,6 +117,9 @@ fun MixerPanel(
     onGateEnabledChange: (Int, Boolean) -> Unit = { _, _ -> },
     onGateThresholdChange: (Int, Float) -> Unit = { _, _ -> },
     onGateRangeChange: (Int, Float) -> Unit = { _, _ -> },
+    onGateAttackChange: (Int, Float) -> Unit = { _, _ -> },
+    onGateHoldChange: (Int, Float) -> Unit = { _, _ -> },
+    onGateReleaseChange: (Int, Float) -> Unit = { _, _ -> },
     limiterEnabled: Boolean,
     limiterCeilingDb: Float = -0.5f,
     limiterReleaseMs: Float = 70f,
@@ -367,6 +370,9 @@ fun MixerPanel(
             onGateEnabledChange = { enabled -> onGateEnabledChange(compingIndex, enabled) },
             onGateThresholdChange = { value -> onGateThresholdChange(compingIndex, value) },
             onGateRangeChange = { value -> onGateRangeChange(compingIndex, value) },
+            onGateAttackChange = { value -> onGateAttackChange(compingIndex, value) },
+            onGateHoldChange = { value -> onGateHoldChange(compingIndex, value) },
+            onGateReleaseChange = { value -> onGateReleaseChange(compingIndex, value) },
             onDismiss = { compIndex = null },
         )
     }
@@ -1228,6 +1234,9 @@ private fun CompDialog(
     onGateEnabledChange: (Boolean) -> Unit,
     onGateThresholdChange: (Float) -> Unit,
     onGateRangeChange: (Float) -> Unit,
+    onGateAttackChange: (Float) -> Unit,
+    onGateHoldChange: (Float) -> Unit,
+    onGateReleaseChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val color = trackColor(track.colorIndex)
@@ -1285,7 +1294,7 @@ private fun CompDialog(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = if (track.gateEnabled) {
-                        "Closes the channel when the signal falls below Threshold and reopens ~2 ms after it rises again. Range sets how far it drops while closed (0 dB = no drop, -80 dB = silence). Opens before the de-esser and compressor."
+                        "Closes the channel when the signal falls below Threshold and reopens after it rises again. Attack sets how fast it opens, Hold keeps it open briefly after the signal drops, and Release sets how fast it closes. Range sets how far it drops while closed (0 dB = no drop, -80 dB = silence). Opens before the de-esser and compressor."
                     } else {
                         "Switch on to remove noise between phrases. Threshold and range are remembered while off."
                     },
@@ -1315,6 +1324,42 @@ private fun CompDialog(
                     enabled = track.gateEnabled,
                     desc = "Gate range " + track.gateRangeDb.roundToInt() + " decibels",
                     onChange = onGateRangeChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Gate attack",
+                    valueText = String.format(Locale.US, "%.1f ms", track.gateAttackMs),
+                    value = track.gateAttackMs.coerceIn(0.5f, 50f),
+                    range = 0.5f..50f,
+                    steps = 98,
+                    color = color,
+                    enabled = track.gateEnabled,
+                    desc = "Gate attack " + String.format(Locale.US, "%.1f", track.gateAttackMs) + " milliseconds",
+                    onChange = onGateAttackChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Gate hold",
+                    valueText = track.gateHoldMs.roundToInt().toString() + " ms",
+                    value = track.gateHoldMs.coerceIn(0f, 500f),
+                    range = 0f..500f,
+                    steps = 99,
+                    color = color,
+                    enabled = track.gateEnabled,
+                    desc = "Gate hold " + track.gateHoldMs.roundToInt() + " milliseconds",
+                    onChange = onGateHoldChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Gate release",
+                    valueText = track.gateReleaseMs.roundToInt().toString() + " ms",
+                    value = track.gateReleaseMs.coerceIn(20f, 1000f),
+                    range = 20f..1000f,
+                    steps = 97,
+                    color = color,
+                    enabled = track.gateEnabled,
+                    desc = "Gate release " + track.gateReleaseMs.roundToInt() + " milliseconds",
+                    onChange = onGateReleaseChange,
                 )
                 Spacer(Modifier.height(12.dp))
                 Hairline()
