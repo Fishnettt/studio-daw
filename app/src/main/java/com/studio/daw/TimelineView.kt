@@ -84,6 +84,7 @@ import com.studio.design.StudioSurface
 import com.studio.design.StudioSurfaceElevated
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
+import com.studio.data.model.Marker
 import com.studio.design.TrackColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,6 +110,7 @@ private data class EditPreview(
 
 internal val RulerHeight = 28.dp
 internal val LaneHeight = 78.dp
+private val MarkerLaneHeight = 22.dp
 internal val HeaderWidth = 134.dp
 internal const val MIN_DP_PER_SECOND = 12f
 internal const val MAX_DP_PER_SECOND = 240f
@@ -150,6 +152,8 @@ fun TimelineView(
     onClipEdited: (ClipRef, Long, Long, Long) -> Unit,
     onEmptyRecord: () -> Unit,
     onEmptyImport: () -> Unit,
+    markers: List<Marker> = emptyList(),
+    onMarkerClick: (Marker) -> Unit = {},
     simpleMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -306,7 +310,8 @@ fun TimelineView(
                 val latestOnSelect by rememberUpdatedState(onSelectClip)
                 val contentWidth = maxOf(maxWidth, (lengthSeconds * dpPerSecond).dp)
                 val laneCount = tracks.size + (if (recording) 1 else 0)
-                val contentHeight = RulerHeight + LaneHeight * laneCount
+                val markerLaneHeight = if (markers.isNotEmpty()) MarkerLaneHeight else 0.dp
+                val contentHeight = RulerHeight + markerLaneHeight + LaneHeight * laneCount
 
                 // Keep the playhead on screen while the transport is running.
                 LaunchedEffect(following, playheadX) {
@@ -363,6 +368,13 @@ fun TimelineView(
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Ruler(bpm = bpm, dpPerSecond = dpPerSecond)
+                                if (markers.isNotEmpty()) {
+                                    MarkerLane(
+                                        markers = markers,
+                                        dpPerSecond = dpPerSecond,
+                                        onMarkerClick = onMarkerClick,
+                                    )
+                                }
                                 tracks.forEachIndexed { index, track ->
                                     TrackLane(
                                         track = track,
@@ -466,6 +478,54 @@ private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
             strokeWidth = hair,
         )
         bar++
+    }
+}
+
+@Composable
+private fun MarkerLane(
+    markers: List<Marker>,
+    dpPerSecond: Float,
+    onMarkerClick: (Marker) -> Unit,
+) {
+    val sorted = remember(markers) { markers.sortedBy { it.positionMs } }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(MarkerLaneHeight)
+            .background(StudioPanelSunken),
+    ) {
+        sorted.forEachIndexed { index, marker ->
+            val color = TrackColors[index % TrackColors.size]
+            val leftDp = (marker.positionMs.coerceAtLeast(0L) / 1000f * dpPerSecond).dp
+            Row(
+                modifier = Modifier
+                    .offset(x = leftDp)
+                    .height(MarkerLaneHeight)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(color.copy(alpha = 0.24f))
+                    .clickable { onMarkerClick(marker) }
+                    .semantics {
+                        contentDescription = "Marker " + marker.name + " at " +
+                            formatTimer(marker.positionMs) + ". Tap to edit"
+                    }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(color),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = marker.name,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = StudioTextPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

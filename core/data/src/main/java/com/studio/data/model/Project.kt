@@ -31,6 +31,8 @@ data class Project(
     val masteringGainDb: Float = 0f,
     /** Submix buses (up to MAX_BUSES); tracks route into them via Track.busId. */
     val buses: List<Bus> = emptyList(),
+    /** Song section markers on the arrangement timeline. */
+    val markers: List<Marker> = emptyList(),
     /** UI workspace preferences kept with the project (grid snap, click track). */
     val snapEnabled: Boolean = true,
     val metronomeEnabled: Boolean = false,

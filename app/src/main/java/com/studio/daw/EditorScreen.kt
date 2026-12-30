@@ -101,7 +101,14 @@ import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.MAX_MARKERS
 import com.studio.data.model.MASTER_LIMITER_CEILING_MAX_DB
+import com.studio.data.model.addMarker
+import com.studio.data.model.markerById
+import com.studio.data.model.moveMarker
+import com.studio.data.model.nextMarkerName
+import com.studio.data.model.removeMarker
+import com.studio.data.model.renameMarker
 import com.studio.data.model.MASTER_LIMITER_CEILING_MIN_DB
 import com.studio.data.model.MASTER_LIMITER_DEFAULT_CEILING_DB
 import com.studio.data.model.MASTER_LIMITER_DEFAULT_RELEASE_MS
@@ -235,6 +242,7 @@ fun EditorScreen(
     var trackSheetIndex by remember { mutableStateOf<Int?>(null) }
     var drumMixerOpen by remember { mutableStateOf(false) }
     var limiterOpen by remember { mutableStateOf(false) }
+    var markerEditId by remember { mutableStateOf<String?>(null) }
     var automationTrackIndex by remember { mutableStateOf<Int?>(null) }
     var masterAutoOpen by remember { mutableStateOf(false) }
     var masteringOpen by remember { mutableStateOf(false) }
@@ -540,6 +548,63 @@ fun EditorScreen(
         AudioEngine.setMasterTrimDb(0f)
         AudioEngine.setMasterGain(current.masterVolume)
         status = "Mastering trim cleared — mix is back at 0 dB trim."
+    }
+
+    fun addMarkerAtPlayhead() {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording or exporting before adding a marker."
+            return
+        }
+        if (current.markers.size >= MAX_MARKERS) {
+            status = "Marker limit reached (" + MAX_MARKERS + "). Delete one to add another."
+            return
+        }
+        val position = playheadMs.coerceAtLeast(0L)
+        if (current.markers.any { abs(it.positionMs - position) < 100L }) {
+            status = "A marker is already here — move the playhead or edit that marker."
+            return
+        }
+        val name = nextMarkerName(current.markers)
+        val id = "mk_" + java.util.UUID.randomUUID().toString().take(8)
+        val next = current.addMarker(id, name, position)
+        if (next == current) return
+        commit(next)
+        status = "Marker \"" + name + "\" added at " + formatTimer(position) + "."
+    }
+
+    fun renameMarkerTo(id: String, name: String) {
+        val current = project ?: return
+        val next = current.renameMarker(id, name)
+        if (next == current) return
+        commit(next)
+        val marker = next.markerById(id) ?: return
+        status = "Marker renamed to \"" + marker.name + "\"."
+    }
+
+    fun moveMarkerToPlayhead(id: String, name: String) {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording or exporting before moving a marker."
+            return
+        }
+        val position = playheadMs.coerceAtLeast(0L)
+        val next = current.renameMarker(id, name).moveMarker(id, position)
+        if (next == current) return
+        markerEditId = null
+        commit(next)
+        val marker = next.markerById(id) ?: return
+        status = "Marker \"" + marker.name + "\" moved to " + formatTimer(position) + "."
+    }
+
+    fun deleteMarkerById(id: String) {
+        val current = project ?: return
+        val marker = current.markerById(id) ?: return
+        val next = current.removeMarker(id)
+        if (next == current) return
+        markerEditId = null
+        commit(next)
+        status = "Marker \"" + marker.name + "\" deleted — Undo restores it."
     }
 
     fun changeLimiterCeiling(value: Float) {
@@ -2596,12 +2661,25 @@ fun EditorScreen(
                     )
                 } else if (section == 1) {
                     // --- Arrangement timeline ---
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .onSizeChanged { timelineWidthPx = it.width },
+                            .fillMaxWidth(),
                     ) {
+                        MarkerStrip(
+                            markers = current.markers,
+                            playheadMs = playheadMs,
+                            locked = recording || exporting,
+                            onAdd = { addMarkerAtPlayhead() },
+                            onSeek = { marker -> seekTo(marker.positionMs) },
+                            onEdit = { marker -> markerEditId = marker.id },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .onSizeChanged { timelineWidthPx = it.width },
+                        ) {
                         TimelineView(
                             tracks = current.tracks,
                             bpm = bpmNow,
@@ -2627,9 +2705,12 @@ fun EditorScreen(
                             },
                             onEmptyRecord = { toggleRecord() },
                             onEmptyImport = { importLauncher.launch(arrayOf("audio/*")) },
+                            markers = current.markers,
+                            onMarkerClick = { marker -> markerEditId = marker.id },
                             simpleMode = !proMode,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        }
                     }
 
                     // --- Selected clip action section ---
@@ -3166,6 +3247,19 @@ fun EditorScreen(
                     locked = recording || exporting,
                     onChange = { _, points -> setMasterAutomation(points) },
                     onDismiss = { masterAutoOpen = false },
+                )
+            }
+
+            val editingMarker = markerEditId?.let { id -> current.markerById(id) }
+            if (editingMarker != null) {
+                MarkerDialog(
+                    marker = editingMarker,
+                    playheadMs = playheadMs,
+                    locked = recording || exporting,
+                    onRename = { name -> renameMarkerTo(editingMarker.id, name) },
+                    onMoveHere = { name -> moveMarkerToPlayhead(editingMarker.id, name) },
+                    onDelete = { deleteMarkerById(editingMarker.id) },
+                    onDismiss = { markerEditId = null },
                 )
             }
 
