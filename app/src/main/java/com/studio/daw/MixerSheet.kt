@@ -120,7 +120,9 @@ fun MixerPanel(
     onSaveUserPreset: (Int, String) -> Boolean = { _, _ -> false },
     onDeleteUserPreset: (String) -> Unit = {},
     buses: List<Bus> = emptyList(),
+    beatBusId: String? = null,
     onAddBus: () -> Unit = {},
+    onAssignBeatBus: (String?) -> Unit = {},
     onBusVolumeChange: (Int, Float) -> Unit = { _, _ -> },
     onBusPanChange: (Int, Float) -> Unit = { _, _ -> },
     onBusToggleMute: (Int) -> Unit = {},
@@ -143,6 +145,7 @@ fun MixerPanel(
     var presetIndex by remember { mutableStateOf<Int?>(null) }
     var busEqIndex by remember { mutableStateOf<Int?>(null) }
     var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
+    var beatRouteOpen by remember { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var beatPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -241,8 +244,12 @@ fun MixerPanel(
                 if (beat.enabled) {
                     BeatStrip(
                         beat = beat,
+                        buses = buses,
+                        beatBusId = beatBusId,
                         peak = beatPeak,
                         simpleMode = simpleMode,
+                        locked = locked,
+                        onOpenRoute = { beatRouteOpen = true },
                         onVolumeChange = onBeatGainChange,
                         onPanChange = onBeatPanChange,
                         onEqChange = onBeatEqChange,
@@ -372,8 +379,12 @@ fun MixerPanel(
         BusOptionsDialog(
             index = busOptionsAt,
             bus = busOptionsBus,
-            routedNames = tracks.filter { it.busId == busOptionsBus.id }
-                .mapIndexed { i, t -> t.name.ifBlank { "Track " + (tracks.indexOf(t) + 1) } },
+            routedNames = buildList {
+                if (beat.enabled && beat.busId == busOptionsBus.id) add("Beat")
+                tracks.forEachIndexed { i, t ->
+                    if (t.busId == busOptionsBus.id) add(t.name.ifBlank { "Track " + (i + 1) })
+                }
+            },
             locked = locked,
             onRename = { name -> onBusRename(busOptionsAt, name) },
             onDelete = {
@@ -381,6 +392,18 @@ fun MixerPanel(
                 busOptionsIndex = null
             },
             onDismiss = { busOptionsIndex = null },
+        )
+    }
+    if (beatRouteOpen) {
+        BeatRouteDialog(
+            beatBusId = beatBusId,
+            buses = buses,
+            locked = locked,
+            onAssign = { busId ->
+                onAssignBeatBus(busId)
+                beatRouteOpen = false
+            },
+            onDismiss = { beatRouteOpen = false },
         )
     }
     val presettingIndex = presetIndex
@@ -737,8 +760,12 @@ private fun MasterStrip(
 @Composable
 private fun BeatStrip(
     beat: BeatPattern,
+    buses: List<Bus>,
+    beatBusId: String?,
     peak: Float,
     simpleMode: Boolean,
+    locked: Boolean,
+    onOpenRoute: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onPanChange: (Float) -> Unit,
     onEqChange: (Float, Float, Float) -> Unit,
@@ -783,6 +810,19 @@ private fun BeatStrip(
             style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.sp),
             color = StudioTextPrimary,
             maxLines = 1,
+        )
+        val routedBus = buses.firstOrNull { it.id == beatBusId }
+        val routeLabel = routedBus?.name?.uppercase()?.take(9) ?: "MASTER"
+        Spacer(Modifier.height(4.dp))
+        BarButton(
+            text = routeLabel,
+            onClick = onOpenRoute,
+            enabled = !locked,
+            active = routedBus != null,
+            height = 26.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Beat output routing: " + (routedBus?.name ?: "Master") +
+                ". Tap to change",
         )
         if (!simpleMode) {
             Spacer(Modifier.height(4.dp))

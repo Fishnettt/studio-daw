@@ -87,11 +87,13 @@ import com.studio.data.model.Bus
 import com.studio.data.model.MAX_BUSES
 import com.studio.data.model.addBus
 import com.studio.data.model.busIndexFor
+import com.studio.data.model.busIndexForBeat
 import com.studio.data.model.cleanBusName
 import com.studio.data.model.defaultBusName
 import com.studio.data.model.removeBusAt
 import com.studio.data.model.renameBus
 import com.studio.data.model.updateBus
+import com.studio.data.model.withBeatBus
 import com.studio.data.model.withTrackBus
 import com.studio.data.model.MAX_USER_PRESETS
 import com.studio.data.model.cleanPresetName
@@ -359,6 +361,22 @@ fun EditorScreen(
             name + " routed to " + target.name + "."
         } else {
             name + " routed to Master."
+        }
+    }
+
+    fun assignBeatBus(busId: String?) {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording or exporting before rerouting the beat."
+            return
+        }
+        if (current.beat.busId == busId) return
+        val target = busId?.let { id -> current.buses.firstOrNull { it.id == id } ?: return }
+        commit(current.withBeatBus(busId))
+        status = if (target != null) {
+            "Beat routed to " + target.name + "."
+        } else {
+            "Beat routed to Master."
         }
     }
 
@@ -2402,7 +2420,9 @@ fun EditorScreen(
                         onSaveUserPreset = { index, name -> saveUserPreset(index, name) },
                         onDeleteUserPreset = { name -> deleteUserPreset(name) },
                         buses = current.buses,
+                        beatBusId = current.beat.busId,
                         onAddBus = { addBus() },
+                        onAssignBeatBus = { busId -> assignBeatBus(busId) },
                         onBusVolumeChange = { index, value -> changeBusVolume(index, value) },
                         onBusPanChange = { index, value -> changeBusPan(index, value) },
                         onBusToggleMute = { index -> toggleBusMute(index) },
@@ -3447,6 +3467,7 @@ private fun projectStructureKey(project: Project): String = buildString {
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
         .append(',').append(project.beat.duckAmount)
         .append(',').append(project.beat.duckReleaseMs)
+        .append(',').append(project.busIndexForBeat())
     for (snd in 0 until BEAT_SOUNDS) {
         append(',').append(project.beat.soundLevel(snd))
         append(if (project.beat.soundMutedAt(snd)) 'm' else 'u')
@@ -3534,7 +3555,8 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append('\t').append(beat.eqMidDb.coerceIn(-12f, 12f))
     sb.append('\t').append(beat.eqHighDb.coerceIn(-12f, 12f))
     sb.append('\t').append(beat.reverbSend.coerceIn(0f, 1f))
-    sb.append('\t').append(beat.delaySend.coerceIn(0f, 1f)).append('\n')
+    sb.append('\t').append(beat.delaySend.coerceIn(0f, 1f))
+    sb.append('\t').append((project.busIndexForBeat() + 1).coerceIn(0, MAX_BUSES)).append('\n')
     for (slot in 0 until chainLen) {
         sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
     }

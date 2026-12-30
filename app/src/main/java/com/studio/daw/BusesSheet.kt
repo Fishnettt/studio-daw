@@ -120,14 +120,14 @@ internal fun BusOptionsDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "ROUTED TRACKS (" + routedNames.size + ")",
+                    text = "ROUTED SOURCES (" + routedNames.size + ")",
                     style = MaterialTheme.typography.labelSmall,
                     color = StudioTextSecondary,
                 )
                 Spacer(Modifier.height(4.dp))
                 if (routedNames.isEmpty()) {
                     Text(
-                        text = "No tracks routed yet. Open Track options → Bus routing to assign tracks.",
+                        text = "Nothing routed yet. Use Track options → Bus routing for tracks, or the Beat strip output button for drums.",
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioTextMuted,
                     )
@@ -147,7 +147,7 @@ internal fun BusOptionsDialog(
                 Spacer(Modifier.height(4.dp))
                 if (confirming) {
                     Text(
-                        text = "Delete " + name + "? Its " + routedNames.size + " track" +
+                        text = "Delete " + name + "? Its " + routedNames.size + " routed source" +
                             (if (routedNames.size == 1) "" else "s") + " go back to Master. Undo brings it back.",
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioTextPrimary,
@@ -182,6 +182,90 @@ internal fun BusOptionsDialog(
                         height = 34.dp,
                         modifier = Modifier.fillMaxWidth(),
                         contentDescription = "Delete bus " + name,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("DONE", color = StudioTextPrimary)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun BeatRouteDialog(
+    beatBusId: String?,
+    buses: List<Bus>,
+    locked: Boolean,
+    onAssign: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val current = buses.firstOrNull { it.id == beatBusId }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioPanelRaised,
+        titleContentColor = StudioTextPrimary,
+        textContentColor = StudioTextPrimary,
+        title = {
+            Column {
+                Text(
+                    text = "BEAT OUTPUT",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = StudioTextPrimary,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Currently: " + (current?.name ?: "Master"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Send the drum sequencer through a bus to share its fader, pan, EQ and meter with tracks. The bus carrying the beat is left out of the sidechain pump so drums never duck themselves.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                BarButton(
+                    text = "MASTER (DIRECT)",
+                    onClick = { onAssign(null) },
+                    active = current == null,
+                    enabled = !locked,
+                    height = 34.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentDescription = "Route beat straight to Master",
+                )
+                buses.forEach { bus ->
+                    Spacer(Modifier.height(6.dp))
+                    BarButton(
+                        text = bus.name,
+                        onClick = { onAssign(bus.id) },
+                        active = bus.id == beatBusId,
+                        enabled = !locked,
+                        height = 34.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentDescription = "Route beat to " + bus.name,
+                    )
+                }
+                if (buses.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "No buses yet. Add one with + BUS in the mixer.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextMuted,
+                    )
+                }
+                if (locked) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Stop recording or exporting to reroute the beat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextMuted,
                     )
                 }
             }

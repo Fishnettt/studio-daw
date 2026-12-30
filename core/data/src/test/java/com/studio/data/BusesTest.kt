@@ -8,11 +8,13 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.addBus
 import com.studio.data.model.busIndexFor
+import com.studio.data.model.busIndexForBeat
 import com.studio.data.model.cleanBusName
 import com.studio.data.model.defaultBusName
 import com.studio.data.model.removeBusAt
 import com.studio.data.model.renameBus
 import com.studio.data.model.updateBus
+import com.studio.data.model.withBeatBus
 import com.studio.data.model.withTrackBus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +130,37 @@ class BusesTest {
         assertNull(next.tracks[3].busId)
         assertEquals("Vocals", next.buses[0].name)
         assertTrue(next === next.removeBusAt(7))
+    }
+
+    @Test fun beatRoutesToBusAndReturnsToMasterOnRemoval() {
+        val p = project(buses = listOf(bus("a", "Drums"), bus("b", "Music")))
+        assertEquals(-1, p.busIndexForBeat())
+        assertNull(p.beat.busId)
+        val routed = p.withBeatBus("b")
+        assertEquals(1, routed.busIndexForBeat())
+        assertEquals("b", routed.beat.busId)
+        assertTrue(routed === routed.withBeatBus("b"))
+        assertTrue(routed === routed.withBeatBus("missing"))
+        val cleared = routed.withBeatBus(null)
+        assertNull(cleared.beat.busId)
+        assertEquals(-1, cleared.busIndexForBeat())
+        val removed = routed.removeBusAt(0)
+        assertEquals("b", removed.beat.busId)
+        val gone = routed.removeBusAt(1)
+        assertNull(gone.beat.busId)
+        assertEquals(-1, gone.busIndexForBeat())
+        assertEquals(listOf("a"), gone.buses.map { it.id })
+    }
+
+    @Test fun beatRoutingSurvivesJsonRoundTripAndLegacyDefaultsNull() {
+        val p = project(buses = listOf(bus("a", "Drums"))).withBeatBus("a")
+        val json = adapter.toJson(p)
+        assertEquals(p, adapter.fromJson(json))
+        val legacy = adapter.fromJson(
+            """{"id":"p","name":"Old","createdAt":1,"modifiedAt":2,"tracks":[]}""".trimIndent(),
+        )!!
+        assertNull(legacy.beat.busId)
+        assertEquals(-1, legacy.busIndexForBeat())
     }
 
     @Test fun routesAndBusesSurviveJsonRoundTrip() {

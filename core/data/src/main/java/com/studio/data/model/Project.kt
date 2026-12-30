@@ -76,6 +76,8 @@ data class BeatPattern(
     val duckAmount: Float = 0f,
     /** Ducking recovery time in milliseconds (40..400). */
     val duckReleaseMs: Int = 160,
+    /** Optional submix bus for the beat output; null routes straight to Master. */
+    val busId: String? = null,
 )
 
 /** Steps in a pattern of [bars] bars (16 steps per bar). */

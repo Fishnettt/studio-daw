@@ -66,13 +66,27 @@ fun Project.renameBus(index: Int, rawName: String): Project {
     )
 }
 
-/** Removes a bus and sends its tracks back to Master; other routing is untouched. */
+/** Index of the bus the beat is routed to, or -1 when the beat goes straight to Master. */
+fun Project.busIndexForBeat(): Int {
+    val id = beat.busId ?: return -1
+    return buses.indexOfFirst { it.id == id }
+}
+
+/** Routes the beat to [busId], or to Master when null; unknown ids are ignored. */
+fun Project.withBeatBus(busId: String?): Project {
+    if (busId != null && buses.none { it.id == busId }) return this
+    if (beat.busId == busId) return this
+    return copy(beat = beat.copy(busId = busId))
+}
+
+/** Removes a bus and sends its tracks and beat back to Master; other routing is untouched. */
 fun Project.removeBusAt(index: Int): Project {
     if (index !in buses.indices) return this
     val removed = buses[index]
     return copy(
         buses = buses.filterIndexed { i, _ -> i != index },
         tracks = tracks.map { if (it.busId == removed.id) it.copy(busId = null) else it },
+        beat = if (beat.busId == removed.id) beat.copy(busId = null) else beat,
     )
 }
 

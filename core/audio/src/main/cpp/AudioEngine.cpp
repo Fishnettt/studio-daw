@@ -309,6 +309,8 @@ struct Timeline {
         float duckDepth = 0.0f;
         // Ducking recovery time in frames (40..400 ms).
         int64_t duckReleaseFrames = 0;
+        // Submix bus index (1-based, 0 = straight to Master), BEAT token 17.
+        int bus = 0;
         // Cached mono hits for the active kit, rendered on the control thread.
         std::vector<float> hit[drums::kSoundCount];
     };
@@ -646,6 +648,12 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             beat.reverbSend = 0.0f;
             beat.delaySend = 0.0f;
             beat.eqActive = false;
+            beat.bus = 0;
+            if (tokens.size() >= 17) {
+                beat.bus = std::clamp(
+                    static_cast<int>(std::strtol(tokens[16].c_str(), nullptr, 10)), 0,
+                    kMaxBuses);
+            }
             if (tokens.size() >= 16) {
                 beat.pan = std::clamp(std::strtof(tokens[10].c_str(), nullptr), -1.0f, 1.0f);
                 beat.eqLowDb = std::clamp(std::strtof(tokens[11].c_str(), nullptr),
@@ -1413,39 +1421,6 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
     }
 
-    // Submix buses: sum routed tracks, apply bus EQ, fader, pan and meter, then
-    // add to the master bus before FX returns and sidechain ducking.
-    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
-        Timeline::BusMix& bus = timeline->buses[b];
-        float* buf = busScratch + static_cast<size_t>(b) * samples;
-        if (bus.eqActive) {
-            for (size_t i = 0; i < samples; i += 2) {
-                buf[i] = bus.eq[2].process(
-                    bus.eq[1].process(bus.eq[0].process(buf[i], 0), 0), 0);
-                buf[i + 1] = bus.eq[2].process(
-                    bus.eq[1].process(bus.eq[0].process(buf[i + 1], 1), 1), 1);
-            }
-        }
-        const float gain = std::clamp(bus.gain, 0.0f, 2.0f);
-        const float pan = std::clamp(bus.pan, -1.0f, 1.0f);
-        const float angle = (pan + 1.0f) * kQuarterPi;
-        const float gl = gain * std::cos(angle) * kCentreGain;
-        const float gr = gain * std::sin(angle) * kCentreGain;
-        float busPeakValue = 0.0f;
-        for (size_t i = 0; i < samples; i += 2) {
-            const float l = buf[i] * gl;
-            const float r = buf[i + 1] * gr;
-            dst[i] += l;
-            dst[i + 1] += r;
-            busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
-        }
-        if (writeMeters) {
-            const float prev = mBusPeak[b].load(std::memory_order_relaxed);
-            mBusPeak[b].store(std::max(prev, std::min(1.0f, busPeakValue)),
-                              std::memory_order_relaxed);
-        }
-    }
-
     // Beat strip: render the sequencer into its own buffer, apply the beat bus
     // EQ and pan, and feed post-fader sends into the shared FX buses before
     // those returns are rendered. The dry beat is added after the ducking pass
@@ -1556,6 +1531,85 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             beatRendered = true;
         }
     }
+
+    int beatBusDeferred = -1;
+    bool beatRouted = false;
+    if (beatRendered) {
+        float beatPeakValue = 0.0f;
+        for (size_t i = 0; i < samples; ++i) {
+            beatPeakValue = std::max(beatPeakValue, std::fabs(beatBuf[i]));
+        }
+        if (writeMeters) {
+            const float prev = mBeatPeak.load(std::memory_order_relaxed);
+            mBeatPeak.store(std::max(prev, std::min(1.0f, beatPeakValue)),
+                            std::memory_order_relaxed);
+        }
+        const int beatBusIdx =
+            std::clamp(timeline->beat.bus, 0, timeline->busCount);
+        if (timeline->beat.enabled && beatBusIdx > 0) {
+            beatRouted = true;
+            const Timeline::BusMix& routedBus = timeline->buses[beatBusIdx - 1];
+            bool anyBusSolo = false;
+            for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+                anyBusSolo = anyBusSolo || timeline->buses[b].solo;
+            }
+            const bool audible =
+                !routedBus.muted && !(anyBusSolo && !routedBus.solo);
+            if (audible) {
+                float* routed =
+                    busScratch + static_cast<size_t>(beatBusIdx - 1) * samples;
+                for (size_t i = 0; i < samples; ++i) {
+                    routed[i] += beatBuf[i];
+                }
+                beatBusDeferred = beatBusIdx - 1;
+            }
+        }
+    }
+    // Submix buses: sum routed tracks, apply bus EQ, fader, pan and meter, then
+    // add to the master bus before FX returns and sidechain ducking.
+    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+        Timeline::BusMix& bus = timeline->buses[b];
+        float* buf = busScratch + static_cast<size_t>(b) * samples;
+        if (bus.eqActive) {
+            for (size_t i = 0; i < samples; i += 2) {
+                buf[i] = bus.eq[2].process(
+                    bus.eq[1].process(bus.eq[0].process(buf[i], 0), 0), 0);
+                buf[i + 1] = bus.eq[2].process(
+                    bus.eq[1].process(bus.eq[0].process(buf[i + 1], 1), 1), 1);
+            }
+        }
+        const float gain = std::clamp(bus.gain, 0.0f, 2.0f);
+        const float pan = std::clamp(bus.pan, -1.0f, 1.0f);
+        const float angle = (pan + 1.0f) * kQuarterPi;
+        const float gl = gain * std::cos(angle) * kCentreGain;
+        const float gr = gain * std::sin(angle) * kCentreGain;
+        float busPeakValue = 0.0f;
+        if (b == beatBusDeferred) {
+            // The bus carrying the beat is held back until after the ducking
+            // pass so the sidechain pump never ducks the drums themselves.
+            for (size_t i = 0; i < samples; i += 2) {
+                const float l = buf[i] * gl;
+                const float r = buf[i + 1] * gr;
+                buf[i] = l;
+                buf[i + 1] = r;
+                busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
+            }
+        } else {
+            for (size_t i = 0; i < samples; i += 2) {
+                const float l = buf[i] * gl;
+                const float r = buf[i + 1] * gr;
+                dst[i] += l;
+                dst[i + 1] += r;
+                busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
+            }
+        }
+        if (writeMeters) {
+            const float prev = mBusPeak[b].load(std::memory_order_relaxed);
+            mBusPeak[b].store(std::max(prev, std::min(1.0f, busPeakValue)),
+                              std::memory_order_relaxed);
+        }
+    }
+
     // Shared FX returns are summed into the master bus after the track faders.
     if (fx) {
         fx->reverb.process(reverbIn, dst, frames);
@@ -1613,18 +1667,15 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
         }
     }
-    if (beatRendered) {
+    if (beatBusDeferred >= 0 && beatBusDeferred < timeline->busCount) {
+        const float* routed =
+            busScratch + static_cast<size_t>(beatBusDeferred) * samples;
+        for (size_t i = 0; i < samples; ++i) {
+            dst[i] += routed[i];
+        }
+    } else if (beatRendered && !beatRouted) {
         for (size_t i = 0; i < samples; ++i) {
             dst[i] += beatBuf[i];
-        }
-        if (writeMeters) {
-            float beatPeakValue = 0.0f;
-            for (size_t i = 0; i < samples; ++i) {
-                beatPeakValue = std::max(beatPeakValue, std::fabs(beatBuf[i]));
-            }
-            const float prev = mBeatPeak.load(std::memory_order_relaxed);
-            mBeatPeak.store(std::max(prev, std::min(1.0f, beatPeakValue)),
-                            std::memory_order_relaxed);
         }
     }
     const float trim = timeline->masterTrim;
