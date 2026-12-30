@@ -30,4 +30,6 @@ dependencies {
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
     testImplementation(libs.junit)
+    // Pure-Java LAME port used for MP3 export on Android.
+    implementation("de.sciss:jump3r:1.0.5")
 }

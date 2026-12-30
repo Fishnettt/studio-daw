@@ -75,6 +75,7 @@ import com.studio.audio.AudioEngine
 import com.studio.data.ProjectStore
 import com.studio.data.UserPresetStore
 import com.studio.data.ProjectVersion
+import com.studio.data.Mp3Encoder
 import com.studio.data.WavFiles
 import com.studio.data.model.AutomationPoint
 import com.studio.data.model.Clip
@@ -1526,6 +1527,7 @@ fun EditorScreen(
             ExportKind.Wav16 -> "Exporting 16-bit mixdown…"
             ExportKind.Wav24 -> "Exporting 24-bit mixdown…"
             ExportKind.M4a -> "Encoding M4A…"
+            ExportKind.Mp3 -> "Encoding MP3…"
             ExportKind.Stems -> "Exporting stems…"
             ExportKind.Midi -> "Writing MIDI file…"
         }
@@ -1535,6 +1537,7 @@ fun EditorScreen(
                     ExportKind.Wav16 -> exportProject(context, store, current, 16)
                     ExportKind.Wav24 -> exportProject(context, store, current, 24)
                     ExportKind.M4a -> exportM4a(context, store, current)
+                    ExportKind.Mp3 -> exportMp3(context, store, current)
                     ExportKind.Stems -> exportStems(context, store, current)
                     ExportKind.Midi -> exportBeatMidi(context, current)
                 }
@@ -1545,6 +1548,7 @@ fun EditorScreen(
                 status = when (kind) {
                     ExportKind.Stems -> "Stems saved to exports/."
                     ExportKind.M4a -> "M4A saved to exports/."
+                    ExportKind.Mp3 -> "MP3 saved to exports/."
                     ExportKind.Midi -> "MIDI saved to exports/."
                     else -> "Mixdown saved to exports/."
                 }
@@ -3077,6 +3081,7 @@ fun EditorScreen(
                     onWav16 = { exportOptionsOpen = false; startExport(ExportKind.Wav16) },
                     onWav24 = { exportOptionsOpen = false; startExport(ExportKind.Wav24) },
                     onM4a = { exportOptionsOpen = false; startExport(ExportKind.M4a) },
+                    onMp3 = { exportOptionsOpen = false; startExport(ExportKind.Mp3) },
                     onStems = { exportOptionsOpen = false; startExport(ExportKind.Stems) },
                     midiEnabled = current.beat.steps.any { it > 0f } || current.beat.altSteps.any { it > 0f },
                     onMidi = { exportOptionsOpen = false; startExport(ExportKind.Midi) },
@@ -3177,6 +3182,7 @@ private fun ExportOptionsDialog(
     onWav16: () -> Unit,
     onWav24: () -> Unit,
     onM4a: () -> Unit,
+    onMp3: () -> Unit,
     onStems: () -> Unit,
     midiEnabled: Boolean,
     onMidi: () -> Unit,
@@ -3217,6 +3223,11 @@ private fun ExportOptionsDialog(
                     title = "M4A · AAC 192 kbps",
                     subtitle = "48 kHz stereo — small file for sharing and social apps",
                     onClick = onM4a,
+                )
+                ExportOptionRow(
+                    title = "MP3 · 192 kbps",
+                    subtitle = "48 kHz stereo — plays in every phone, car and player",
+                    onClick = onMp3,
                 )
                 ExportOptionRow(
                     title = "Stems · WAV zip",
@@ -3485,7 +3496,7 @@ private fun projectStructureKey(project: Project): String = buildString {
     }
 }
 
-private enum class ExportKind { Wav16, Wav24, M4a, Stems, Midi }
+private enum class ExportKind { Wav16, Wav24, M4a, Mp3, Stems, Midi }
 
 private data class ExportResult(val file: File, val durationMs: Long, val format: String, val mime: String)
 
@@ -3716,6 +3727,41 @@ private fun exportM4a(
             durationMs = durationMs,
             format = "AAC 192 kbps · 48 kHz stereo M4A",
             mime = "audio/mp4",
+        ) to null
+    } finally {
+        tempWav.delete()
+    }
+}
+
+private fun exportMp3(
+    context: Context,
+    store: ProjectStore,
+    project: Project,
+): Pair<ExportResult?, String?> {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "exports")
+    if (!dir.exists() && !dir.mkdirs()) {
+        return null to "Could not create the export folder."
+    }
+    val safeName = safeExportName(project)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val tempWav = File(context.cacheDir, "studio_mp3_" + stamp + ".wav")
+    val out = File(dir, safeName + "_" + stamp + ".mp3")
+    try {
+        val descriptor = buildTimelineDescriptor(project, store)
+        val durationMs = AudioEngine.exportWav(descriptor, tempWav.absolutePath, 16)
+        if (durationMs <= 0L) {
+            return null to "Export failed. Check that the clips still exist."
+        }
+        if (!Mp3Encoder.encodeWavToMp3(tempWav, out, 192)) {
+            out.delete()
+            return null to "MP3 encoding failed. Export WAV or M4A instead."
+        }
+        return ExportResult(
+            file = out,
+            durationMs = durationMs,
+            format = "MP3 192 kbps · 48 kHz stereo",
+            mime = "audio/mpeg",
         ) to null
     } finally {
         tempWav.delete()
