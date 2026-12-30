@@ -280,6 +280,17 @@ fun EditorScreen(
         AudioEngine.setMasterGain(v)
     }
 
+    fun changeMasterEq(low: Float, mid: Float, high: Float) {
+        val current = project ?: return
+        val l = low.coerceIn(-12f, 12f)
+        val m = mid.coerceIn(-12f, 12f)
+        val h = high.coerceIn(-12f, 12f)
+        project = store.saveProject(
+            current.copy(masterEqLowDb = l, masterEqMidDb = m, masterEqHighDb = h),
+        )
+        AudioEngine.setMasterEq(l, m, h)
+    }
+
     fun changeEq(index: Int, low: Float, mid: Float, high: Float) {
         mutateTrack(index) { it.copy(eqLowDb = low, eqMidDb = mid, eqHighDb = high) }
         AudioEngine.setTrackEq(index, low, mid, high)
@@ -2398,6 +2409,10 @@ fun EditorScreen(
                             }
                         },
                         masterVolume = current.masterVolume,
+                        masterEqLowDb = current.masterEqLowDb,
+                        masterEqMidDb = current.masterEqMidDb,
+                        masterEqHighDb = current.masterEqHighDb,
+                        onMasterEqChange = { low, mid, high -> changeMasterEq(low, mid, high) },
                         masterAutoActive = current.masterAutomation.isNotEmpty(),
                         onOpenMasterAutomation = { masterAutoOpen = true },
                         onOpenMastering = { masteringOpen = true },
@@ -3635,7 +3650,11 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
     }
     append("MASTER\t").append(project.masterVolume).append('\t')
     append(if (project.limiterEnabled) '1' else '0').append('\t')
-    append(project.masteringGainDb.coerceIn(MASTERING_MIN_DB, MASTERING_MAX_DB)).append('\n')
+    append(project.masteringGainDb.coerceIn(MASTERING_MIN_DB, MASTERING_MAX_DB))
+    append('\t').append(project.masterEqLowDb.coerceIn(-12f, 12f))
+    append('\t').append(project.masterEqMidDb.coerceIn(-12f, 12f))
+    append('\t').append(project.masterEqHighDb.coerceIn(-12f, 12f))
+    append('\n')
     for (point in project.masterAutomation.normalizedAutomation(0f, 1f)) {
         append("MASTER_AUTO\t").append(point.timeMs).append('\t').append(point.gain).append('\n')
     }

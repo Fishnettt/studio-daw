@@ -249,6 +249,15 @@ Java_com_studio_audio_AudioEngine_setBusEq(JNIEnv* /*env*/, jobject /*thiz*/, ji
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setMasterEq(JNIEnv* /*env*/, jobject /*thiz*/, jfloat lowDb,
+                                              jfloat midDb, jfloat highDb) {
+    return engine().setMasterEq(static_cast<float>(lowDb), static_cast<float>(midDb),
+                                static_cast<float>(highDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMasterGain(JNIEnv* /*env*/, jobject /*thiz*/, jfloat gain) {
     return engine().setMasterGain(static_cast<float>(gain)) ? JNI_TRUE : JNI_FALSE;
 }

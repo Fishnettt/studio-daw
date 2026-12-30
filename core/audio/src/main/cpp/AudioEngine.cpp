@@ -331,6 +331,12 @@ struct Timeline {
     // Master fader automation (MASTER_AUTO lines): sorted (frame, gain) points.
     std::vector<std::pair<int64_t, float>> masterAuto;
     bool limiterEnabled = true;
+    // Master bus 3-band EQ (MASTER tokens 5..7, dB); applied after fader/trim, before limiter.
+    float masterEqLowDb = 0.0f;
+    float masterEqMidDb = 0.0f;
+    float masterEqHighDb = 0.0f;
+    bool masterEqActive = false;
+    Biquad masterEq[3];
 };
 
 namespace {
@@ -354,6 +360,17 @@ void configureBeatEq(Timeline::Beat& beat) {
     configureBiquad(beat.eq[2], FilterKind::HighShelf, kEqHighHz, 0.7f, beat.eqHighDb, kTimelineRate);
     beat.eqActive = std::fabs(beat.eqLowDb) >= 0.05f || std::fabs(beat.eqMidDb) >= 0.05f ||
                     std::fabs(beat.eqHighDb) >= 0.05f;
+}
+void configureMasterEq(Timeline& timeline) {
+    configureBiquad(timeline.masterEq[0], FilterKind::LowShelf, kEqLowHz, 0.7f,
+                    timeline.masterEqLowDb, kTimelineRate);
+    configureBiquad(timeline.masterEq[1], FilterKind::Peak, kEqMidHz, 0.9f,
+                    timeline.masterEqMidDb, kTimelineRate);
+    configureBiquad(timeline.masterEq[2], FilterKind::HighShelf, kEqHighHz, 0.7f,
+                    timeline.masterEqHighDb, kTimelineRate);
+    timeline.masterEqActive = std::fabs(timeline.masterEqLowDb) >= 0.05f ||
+                              std::fabs(timeline.masterEqMidDb) >= 0.05f ||
+                              std::fabs(timeline.masterEqHighDb) >= 0.05f;
 }
 } // namespace
 
@@ -440,6 +457,15 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 const float trimDb = std::clamp(
                     std::strtof(tokens[3].c_str(), nullptr), -12.0f, 12.0f);
                 timeline->masterTrim = std::pow(10.0f, trimDb / 20.0f);
+            }
+            if (tokens.size() >= 7) {
+                timeline->masterEqLowDb = std::clamp(
+                    std::strtof(tokens[4].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                timeline->masterEqMidDb = std::clamp(
+                    std::strtof(tokens[5].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                timeline->masterEqHighDb = std::clamp(
+                    std::strtof(tokens[6].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                configureMasterEq(*timeline);
             }
         } else if (tokens[0] == "MASTER_AUTO") {
             // MASTER_AUTO, timeMs, gain: one master fader breakpoint.
@@ -955,6 +981,13 @@ bool AudioEngine::setTrackEq(int index, float lowDb, float midDb, float highDb) 
 
 bool AudioEngine::setMasterGain(float gain) {
     return pushCommand(CommandType::SetMasterGain, 0, gain);
+}
+
+bool AudioEngine::setMasterEq(float lowDb, float midDb, float highDb) {
+    return pushCommand(CommandType::SetMasterEq, 0,
+                       std::clamp(lowDb, -kEqMaxDb, kEqMaxDb), 0,
+                       std::clamp(midDb, -kEqMaxDb, kEqMaxDb),
+                       std::clamp(highDb, -kEqMaxDb, kEqMaxDb));
 }
 
 bool AudioEngine::setMasterTrimDb(float trimDb) {
@@ -1705,6 +1738,14 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
         }
     }
+    if (timeline->masterEqActive) {
+        for (size_t i = 0; i < samples; i += 2) {
+            dst[i] = timeline->masterEq[2].process(
+                timeline->masterEq[1].process(timeline->masterEq[0].process(dst[i], 0), 0), 0);
+            dst[i + 1] = timeline->masterEq[2].process(
+                timeline->masterEq[1].process(timeline->masterEq[0].process(dst[i + 1], 1), 1), 1);
+        }
+    }
     const float reductionDb = fx ? fx->limiter.process(dst, frames, timeline->limiterEnabled)
                                  : 0.0f;
     float masterPeakValue = 0.0f;
@@ -1925,6 +1966,15 @@ void AudioEngine::renderLoop() {
                 case CommandType::SetMasterTrim: {
                     if (mRenderTimeline) {
                         mRenderTimeline->masterTrim = std::clamp(command.value, 0.25118864f, 3.9810717f);
+                    }
+                    break;
+                }
+                case CommandType::SetMasterEq: {
+                    if (mRenderTimeline) {
+                        mRenderTimeline->masterEqLowDb = std::clamp(command.value, -kEqMaxDb, kEqMaxDb);
+                        mRenderTimeline->masterEqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
+                        mRenderTimeline->masterEqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
+                        configureMasterEq(*mRenderTimeline);
                     }
                     break;
                 }

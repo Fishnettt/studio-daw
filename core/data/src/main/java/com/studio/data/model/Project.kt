@@ -21,6 +21,10 @@ data class Project(
     val bpm: Int = 120,
     /** Linear master gain, 0..1 on the mixer master fader. */
     val masterVolume: Float = 1.0f,
+    /** Master bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */
+    val masterEqLowDb: Float = 0f,
+    val masterEqMidDb: Float = 0f,
+    val masterEqHighDb: Float = 0f,
     /** Master fader automation (0..1); empty = the masterVolume fader value. */
     val masterAutomation: List<AutomationPoint> = emptyList(),
     /** Mastering trim in dB (-12..+12), applied before the limiter and independent of fader automation. */

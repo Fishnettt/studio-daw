@@ -94,6 +94,10 @@ import kotlin.math.sqrt
 fun MixerPanel(
     tracks: List<Track>,
     masterVolume: Float,
+    masterEqLowDb: Float = 0f,
+    masterEqMidDb: Float = 0f,
+    masterEqHighDb: Float = 0f,
+    onMasterEqChange: (Float, Float, Float) -> Unit = { _, _, _ -> },
     masterAutoActive: Boolean = false,
     onOpenMasterAutomation: () -> Unit = {},
     onOpenMastering: () -> Unit = {},
@@ -146,6 +150,7 @@ fun MixerPanel(
     var busEqIndex by remember { mutableStateOf<Int?>(null) }
     var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
     var beatRouteOpen by remember { mutableStateOf(false) }
+    var masterEqOpen by remember { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var beatPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -231,6 +236,9 @@ fun MixerPanel(
             ) {
                 MasterStrip(
                     volume = masterVolume,
+                    eqActive = abs(masterEqLowDb) >= 0.05f || abs(masterEqMidDb) >= 0.05f ||
+                        abs(masterEqHighDb) >= 0.05f,
+                    onOpenEq = { masterEqOpen = true },
                     autoActive = masterAutoActive,
                     onOpenAutomation = onOpenMasterAutomation,
                     onOpenMastering = onOpenMastering,
@@ -392,6 +400,24 @@ fun MixerPanel(
                 busOptionsIndex = null
             },
             onDismiss = { busOptionsIndex = null },
+        )
+    }
+    if (masterEqOpen) {
+        EqDialog(
+            index = 0,
+            track = Track(
+                id = "master-bus",
+                name = "Master",
+                colorIndex = 0,
+                eqLowDb = masterEqLowDb,
+                eqMidDb = masterEqMidDb,
+                eqHighDb = masterEqHighDb,
+            ),
+            numberLabel = "MASTER",
+            onChange = { low, mid, high -> onMasterEqChange(low, mid, high) },
+            onFinished = {},
+            onReset = { onMasterEqChange(0f, 0f, 0f) },
+            onDismiss = { masterEqOpen = false },
         )
     }
     if (beatRouteOpen) {
@@ -629,6 +655,8 @@ private fun BusStrip(
 @Composable
 private fun MasterStrip(
     volume: Float,
+    eqActive: Boolean,
+    onOpenEq: () -> Unit,
     autoActive: Boolean,
     onOpenAutomation: () -> Unit,
     onOpenMastering: () -> Unit,
@@ -721,6 +749,15 @@ private fun MasterStrip(
             contentDescription = "Open mastering and loudness",
         )
         Spacer(Modifier.height(4.dp))
+        BarButton(
+            text = "EQ",
+            onClick = onOpenEq,
+            active = eqActive,
+            height = 26.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Master 3-band EQ" + if (eqActive) ", active" else ", flat",
+        )
+        Spacer(Modifier.height(3.dp))
         BarButton(
             text = "LIMIT",
             onClick = onLimiterToggle,
