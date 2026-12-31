@@ -9,6 +9,7 @@ import com.studio.data.model.COMP_KNEE_DEFAULT_DB
 import com.studio.data.model.COMP_MAKEUP_DEFAULT_DB
 import com.studio.data.model.COMP_RELEASE_DEFAULT_MS
 import com.studio.data.model.Project
+import com.studio.data.model.automationEndMs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
