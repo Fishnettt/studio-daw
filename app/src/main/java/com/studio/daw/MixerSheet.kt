@@ -182,6 +182,7 @@ fun MixerPanel(
     var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
     var beatRouteOpen by remember { mutableStateOf(false) }
     var masterEqOpen by remember { mutableStateOf(false) }
+    var analyzerOpen by remember { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var beatPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -283,6 +284,7 @@ fun MixerPanel(
                     limiterTruePeak = limiterTruePeak,
                     limiterLookaheadMs = limiterLookaheadMs,
                     onOpenLimiter = onOpenLimiter,
+                    onOpenAnalyzer = { analyzerOpen = true },
                 )
                 if (beat.enabled) {
                     BeatStrip(
@@ -502,6 +504,9 @@ fun MixerPanel(
             },
             onDismiss = { busOptionsIndex = null },
         )
+    }
+    if (analyzerOpen) {
+        AnalyzerDialog(onDismiss = { analyzerOpen = false })
     }
     if (masterEqOpen) {
         EqDialog(
@@ -783,6 +788,7 @@ private fun MasterStrip(
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
     onOpenLimiter: () -> Unit,
+    onOpenAnalyzer: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -904,6 +910,15 @@ private fun MasterStrip(
             } else {
                 "Open master automation editor"
             },
+        )
+        Spacer(Modifier.height(3.dp))
+        BarButton(
+            text = "METER",
+            onClick = onOpenAnalyzer,
+            active = false,
+            height = 24.dp,
+            modifier = Modifier.fillMaxWidth(),
+            contentDescription = "Open master spectrum and stereo correlation analyzer",
         )
         Spacer(Modifier.height(3.dp))
         Text(
