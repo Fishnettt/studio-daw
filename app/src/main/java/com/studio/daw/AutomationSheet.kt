@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Automation lanes available on every track. */
-internal enum class AutoLane(val title: String, val short: String) {
+enum class AutoLane(val title: String, val short: String) {
     Volume("Volume", "VOL"),
     Pan("Pan", "PAN"),
     Reverb("Reverb", "REV"),
