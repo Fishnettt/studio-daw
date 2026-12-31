@@ -324,6 +324,9 @@ struct Timeline {
         int64_t duckReleaseFrames = 0;
         // Submix bus index (1-based, 0 = straight to Master), BEAT token 17.
         int bus = 0;
+        // Per-drum output override: -1 = follow the Beat strip/bus, 0 = Master
+        // direct (bypasses Beat strip), 1..4 = that bus direct. DRUM token 8.
+        int soundBus[drums::kSoundCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
         // Cached mono hits for the active kit, rendered on the control thread.
         std::vector<float> hit[drums::kSoundCount];
     };
@@ -798,6 +801,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.0f);
                 timeline->beat.soundDelay[snd] =
                     std::clamp(std::strtof(tokens[6].c_str(), nullptr), 0.0f, 1.0f);
+            }
+            if (tokens.size() >= 8) {
+                timeline->beat.soundBus[snd] = std::clamp(
+                    static_cast<int>(std::strtol(tokens[7].c_str(), nullptr, 10)),
+                    -1, kMaxBuses);
             }
         }
     }
@@ -1569,7 +1577,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     // those returns are rendered. The dry beat is added after the ducking pass
     // so the sidechain pump ducks tracks and returns but never the beat itself.
     float* beatBuf = clipScratch;
+    // trackScratch is free once the track loop has finished; reuse it for
+    // drums that route straight to Master (bypassing the Beat strip).
+    float* beatDirectBuf = trackScratch;
     bool beatRendered = false;
+    bool beatRouted = false;
+    bool beatDirectActive = false;
+    bool beatBusDeferred[kMaxBuses] = {};
     {
         Timeline::Beat& beat = timeline->beat;
         const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
@@ -1577,6 +1591,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const int64_t cycleFrames = patternFrames * chainLen;
         if (beat.enabled && patternFrames > 0 && cycleFrames > 0) {
             std::fill_n(beatBuf, samples, 0.0f);
+            std::fill_n(beatDirectBuf, samples, 0.0f);
             int maxHit = 0;
             for (int snd = 0; snd < drums::kSoundCount; ++snd) {
                 maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
@@ -1616,6 +1631,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                                 std::clamp(beat.soundReverb[snd], 0.0f, 1.0f);
                             const float dDly =
                                 std::clamp(beat.soundDelay[snd], 0.0f, 1.0f);
+                            const int drumDest =
+                                std::clamp(beat.soundBus[snd], -1, timeline->busCount);
                             for (int st = 0; st < beat.steps; ++st) {
                                 const float vel = beat.velocity[pat][snd][st];
                                 if (vel <= 0.0f) {
@@ -1641,15 +1658,38 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                                         static_cast<size_t>(tf - blockStartFrame) * 2;
                                     const float sl = v * gl;
                                     const float sr = v * gr;
-                                    beatBuf[di] += sl;
-                                    beatBuf[di + 1] += sr;
-                                    if (dRev > 0.0f) {
-                                        reverbIn[di] += sl * dRev;
-                                        reverbIn[di + 1] += sr * dRev;
+                                    bool drumAudible = true;
+                                    if (drumDest < 0) {
+                                        beatBuf[di] += sl;
+                                        beatBuf[di + 1] += sr;
+                                    } else if (drumDest == 0) {
+                                        beatDirectBuf[di] += sl;
+                                        beatDirectBuf[di + 1] += sr;
+                                        beatDirectActive = true;
+                                    } else {
+                                        const int b = drumDest - 1;
+                                        const Timeline::BusMix& destBus = timeline->buses[b];
+                                        const bool busAudible = !destBus.muted &&
+                                            !(anyBusSolo && !destBus.solo);
+                                        if (busAudible) {
+                                            float* target =
+                                                busScratch + static_cast<size_t>(b) * samples;
+                                            target[di] += sl;
+                                            target[di + 1] += sr;
+                                            beatBusDeferred[b] = true;
+                                        } else {
+                                            drumAudible = false;
+                                        }
                                     }
-                                    if (dDly > 0.0f) {
-                                        delayIn[di] += sl * dDly;
-                                        delayIn[di + 1] += sr * dDly;
+                                    if (drumAudible) {
+                                        if (dRev > 0.0f) {
+                                            reverbIn[di] += sl * dRev;
+                                            reverbIn[di + 1] += sr * dRev;
+                                        }
+                                        if (dDly > 0.0f) {
+                                            delayIn[di] += sl * dDly;
+                                            delayIn[di + 1] += sr * dDly;
+                                        }
                                     }
                                 }
                             }
@@ -1691,8 +1731,6 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
     }
 
-    int beatBusDeferred = -1;
-    bool beatRouted = false;
     if (beatRendered) {
         float beatPeakValue = 0.0f;
         for (size_t i = 0; i < samples; ++i) {
@@ -1720,7 +1758,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 for (size_t i = 0; i < samples; ++i) {
                     routed[i] += beatBuf[i];
                 }
-                beatBusDeferred = beatBusIdx - 1;
+                beatBusDeferred[beatBusIdx - 1] = true;
             }
         }
     }
@@ -1743,7 +1781,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const float gl = gain * std::cos(angle) * kCentreGain;
         const float gr = gain * std::sin(angle) * kCentreGain;
         float busPeakValue = 0.0f;
-        if (b == beatBusDeferred) {
+        if (beatBusDeferred[b]) {
             // The bus carrying the beat is held back until after the ducking
             // pass so the sidechain pump never ducks the drums themselves.
             for (size_t i = 0; i < samples; i += 2) {
@@ -1826,13 +1864,20 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             }
         }
     }
-    if (beatBusDeferred >= 0 && beatBusDeferred < timeline->busCount) {
-        const float* routed =
-            busScratch + static_cast<size_t>(beatBusDeferred) * samples;
-        for (size_t i = 0; i < samples; ++i) {
-            dst[i] += routed[i];
+    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+        if (beatBusDeferred[b]) {
+            const float* routed = busScratch + static_cast<size_t>(b) * samples;
+            for (size_t i = 0; i < samples; ++i) {
+                dst[i] += routed[i];
+            }
         }
-    } else if (beatRendered && !beatRouted) {
+    }
+    if (beatDirectActive) {
+        for (size_t i = 0; i < samples; ++i) {
+            dst[i] += beatDirectBuf[i];
+        }
+    }
+    if (beatRendered && !beatRouted) {
         for (size_t i = 0; i < samples; ++i) {
             dst[i] += beatBuf[i];
         }

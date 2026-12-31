@@ -112,6 +112,10 @@ import com.studio.data.model.GATE_DEFAULT_THRESHOLD_DB
 import com.studio.data.model.GATE_MAX_DB
 import com.studio.data.model.GATE_MIN_DB
 import com.studio.data.model.MAX_MARKERS
+import com.studio.data.model.SOUND_BUS_MASTER
+import com.studio.data.model.busIndexForBeatSound
+import com.studio.data.model.soundBusRoute
+import com.studio.data.model.withBeatSoundBus
 import com.studio.data.model.MASTER_LIMITER_CEILING_MAX_DB
 import com.studio.data.model.addMarker
 import com.studio.data.model.markerById
@@ -469,6 +473,25 @@ fun EditorScreen(
         } else {
             "Beat routed to Master."
         }
+    }
+
+    fun assignDrumBus(sound: Int, route: String) {
+        val current = project ?: return
+        if (recording || exporting) {
+            status = "Stop recording or exporting before rerouting a drum."
+            return
+        }
+        if (sound !in 0 until BEAT_SOUNDS) return
+        if (current.beat.soundBusRoute(sound) == route) return
+        val next = current.withBeatSoundBus(sound, route)
+        if (next == current) return
+        commit(next)
+        val target = when {
+            route.isEmpty() -> "the Beat strip"
+            route == SOUND_BUS_MASTER -> "Master"
+            else -> current.buses.firstOrNull { it.id == route }?.name ?: "Master"
+        }
+        status = "Drum " + (sound + 1) + " routed to " + target + "."
     }
 
     fun renameBus(index: Int, rawName: String) {
@@ -3220,7 +3243,10 @@ fun EditorScreen(
                     onPan = { sound, value -> changeDrumPan(sound, value) },
                     onReverb = { sound, value -> changeDrumReverb(sound, value) },
                     onDelay = { sound, value -> changeDrumDelay(sound, value) },
+                    buses = current.buses,
+                    beatBusId = current.beat.busId,
                     onMute = { sound -> toggleDrumMute(sound) },
+                    onRoute = { sound, route -> assignDrumBus(sound, route) },
                     onDismiss = { drumMixerOpen = false },
                 )
             }
@@ -3816,7 +3842,10 @@ private fun projectStructureKey(project: Project): String = buildString {
         .append(',').append(project.beat.duckAmount)
         .append(',').append(project.beat.duckReleaseMs)
         .append(',').append(project.busIndexForBeat())
-     for (pat in 0..1) {
+    for (snd in 0 until BEAT_SOUNDS) {
+        append(',').append(project.busIndexForBeatSound(snd))
+    }
+    for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {
             for (step in 0 until beatStepsFor(project.beat.bars)) {
                 append(',').append(project.beat.velocityAt(snd, step, pat))
@@ -3918,7 +3947,8 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
         sb.append(if (beat.soundMutedAt(snd)) '1' else '0').append('\t')
         sb.append(beat.soundPan(snd)).append('\t')
         sb.append(beat.soundReverbSend(snd)).append('\t')
-        sb.append(beat.soundDelaySend(snd)).append('\n')
+        sb.append(beat.soundDelaySend(snd)).append('\t')
+        sb.append(project.busIndexForBeatSound(snd)).append('\n')
     }
     for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {

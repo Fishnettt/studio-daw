@@ -79,6 +79,8 @@ data class BeatPattern(
     val soundReverbSends: List<Float> = List(BEAT_SOUNDS) { 0f },
     /** Per-drum post-fader send into the shared delay return (8 entries, 0..1). */
     val soundDelaySends: List<Float> = List(BEAT_SOUNDS) { 0f },
+    /** Per-drum output routing: "" follows the Beat strip/bus, __master__ is direct to Master, else a bus id. Empty = all follow. */
+    val soundBusIds: List<String> = emptyList(),
     /** Beat bus pan on the mixer strip (-1 left .. 1 right). */
     val pan: Float = 0f,
     /** Beat bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */
@@ -260,6 +262,24 @@ fun BeatPattern.withSoundDelaySend(sound: Int, send: Float): BeatPattern {
     return copy(
         soundDelaySends = List(BEAT_SOUNDS) { i ->
             if (i == sound) send.coerceIn(0f, 1f) else soundDelaySend(i)
+        },
+    )
+}
+
+const val SOUND_BUS_FOLLOW = ""
+const val SOUND_BUS_MASTER = "__master__"
+
+/** Raw per-drum output route: "" follows the Beat strip, __master__ = direct Master, else a bus id. */
+fun BeatPattern.soundBusRoute(sound: Int): String =
+    soundBusIds.getOrNull(sound).orEmpty()
+
+/** Returns a copy with one drum's output route changed ("" follow, __master__, or bus id). */
+fun BeatPattern.withSoundBusRoute(sound: Int, route: String): BeatPattern {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    val clean = if (route == SOUND_BUS_MASTER) SOUND_BUS_MASTER else route.trim()
+    return copy(
+        soundBusIds = List(BEAT_SOUNDS) { i ->
+            if (i == sound) clean else soundBusRoute(i)
         },
     )
 }

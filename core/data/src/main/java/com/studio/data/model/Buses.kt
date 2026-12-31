@@ -79,14 +79,47 @@ fun Project.withBeatBus(busId: String?): Project {
     return copy(beat = beat.copy(busId = busId))
 }
 
-/** Removes a bus and sends its tracks and beat back to Master; other routing is untouched. */
+/** Resolved per-drum output route: -1 follows the Beat strip/bus, 0 = direct Master, 1.. = bus index + 1. */
+fun Project.busIndexForBeatSound(sound: Int): Int {
+    val route = beat.soundBusRoute(sound)
+    if (route.isEmpty()) return -1
+    if (route == SOUND_BUS_MASTER) return 0
+    val idx = buses.indexOfFirst { it.id == route }
+    return if (idx >= 0) idx + 1 else 0
+}
+
+/** Routes one drum: "" follows the Beat strip, SOUND_BUS_MASTER = direct Master, else an existing bus id. */
+fun Project.withBeatSoundBus(sound: Int, route: String): Project {
+    if (sound !in 0 until BEAT_SOUNDS) return this
+    val clean = when {
+        route.isEmpty() -> SOUND_BUS_FOLLOW
+        route == SOUND_BUS_MASTER -> SOUND_BUS_MASTER
+        buses.any { it.id == route } -> route
+        else -> return this
+    }
+    if (beat.soundBusRoute(sound) == clean) return this
+    return copy(beat = beat.withSoundBusRoute(sound, clean))
+}
+
+/** Removes a bus and sends its tracks, beat and per-drum routes back to Master/follow; other routing is untouched. */
 fun Project.removeBusAt(index: Int): Project {
     if (index !in buses.indices) return this
     val removed = buses[index]
+    val updatedBeat = beat.copy(
+        busId = if (beat.busId == removed.id) null else beat.busId,
+        soundBusIds = if (beat.soundBusIds.any { it == removed.id }) {
+            List(BEAT_SOUNDS) { snd ->
+                if (beat.soundBusRoute(snd) == removed.id) SOUND_BUS_FOLLOW
+                else beat.soundBusRoute(snd)
+            }
+        } else {
+            beat.soundBusIds
+        },
+    )
     return copy(
         buses = buses.filterIndexed { i, _ -> i != index },
         tracks = tracks.map { if (it.busId == removed.id) it.copy(busId = null) else it },
-        beat = if (beat.busId == removed.id) beat.copy(busId = null) else beat,
+        beat = updatedBeat,
     )
 }
 
