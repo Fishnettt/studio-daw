@@ -279,6 +279,16 @@ struct Timeline {
         float eqHighDb = 0.0f;
         bool eqActive = false;
         Biquad eq[3];
+        float reverbSend = 0.0f;
+        float delaySend = 0.0f;
+        bool compEnabled = false;
+        float compThresholdDb = -18.0f;
+        float compRatio = 4.0f;
+        float compAttackMs = 10.0f;
+        float compReleaseMs = 140.0f;
+        float compKneeDb = 0.0f;
+        float compMakeupDb = 0.0f;
+        StudioCompressor comp;
     };
     struct Clip {
         int trackIndex = 0;
@@ -505,6 +515,27 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 bus.eqLowDb = std::clamp(std::strtof(tokens[5].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
                 bus.eqMidDb = std::clamp(std::strtof(tokens[6].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
                 bus.eqHighDb = std::clamp(std::strtof(tokens[7].c_str(), nullptr), -kEqMaxDb, kEqMaxDb);
+                if (tokens.size() >= 10) {
+                    bus.reverbSend = std::clamp(
+                        std::strtof(tokens[8].c_str(), nullptr), 0.0f, 1.0f);
+                    bus.delaySend = std::clamp(
+                        std::strtof(tokens[9].c_str(), nullptr), 0.0f, 1.0f);
+                }
+                if (tokens.size() >= 17) {
+                    bus.compEnabled = std::strtol(tokens[10].c_str(), nullptr, 10) != 0;
+                    bus.compThresholdDb = std::clamp(
+                        std::strtof(tokens[11].c_str(), nullptr), -60.0f, 0.0f);
+                    bus.compRatio = std::clamp(
+                        std::strtof(tokens[12].c_str(), nullptr), 1.0f, 20.0f);
+                    bus.compAttackMs = std::clamp(
+                        std::strtof(tokens[13].c_str(), nullptr), 0.5f, 100.0f);
+                    bus.compReleaseMs = std::clamp(
+                        std::strtof(tokens[14].c_str(), nullptr), 20.0f, 1000.0f);
+                    bus.compKneeDb = std::clamp(
+                        std::strtof(tokens[15].c_str(), nullptr), 0.0f, 24.0f);
+                    bus.compMakeupDb = std::clamp(
+                        std::strtof(tokens[16].c_str(), nullptr), 0.0f, 24.0f);
+                }
                 configureBusEq(bus);
             }
         } else if (tokens[0] == "MASTER") {
@@ -1224,6 +1255,31 @@ bool AudioEngine::setBusSolo(int index, bool solo) {
     return pushCommand(CommandType::SetBusSolo, index, solo ? 1.0f : 0.0f);
 }
 
+bool AudioEngine::setBusComp(int index, bool enabled, float thresholdDb, float ratio) {
+    return pushCommand(CommandType::SetBusComp, index, enabled ? 1.0f : 0.0f, 0,
+                       std::clamp(thresholdDb, -60.0f, 0.0f),
+                       std::clamp(ratio, 1.0f, 20.0f));
+}
+
+bool AudioEngine::setBusCompTiming(int index, float attackMs, float releaseMs,
+                                   float kneeDb) {
+    return pushCommand(CommandType::SetBusCompTiming, index,
+                       std::clamp(attackMs, 0.5f, 100.0f), 0,
+                       std::clamp(releaseMs, 20.0f, 1000.0f),
+                       std::clamp(kneeDb, 0.0f, 24.0f));
+}
+
+bool AudioEngine::setBusCompMakeup(int index, float makeupDb) {
+    return pushCommand(CommandType::SetBusCompMakeup, index,
+                       std::clamp(makeupDb, 0.0f, 24.0f));
+}
+
+bool AudioEngine::setBusSends(int index, float reverbSend, float delaySend) {
+    return pushCommand(CommandType::SetBusSends, index,
+                       std::clamp(reverbSend, 0.0f, 1.0f), 0,
+                       std::clamp(delaySend, 0.0f, 1.0f));
+}
+
 bool AudioEngine::setBusEq(int index, float lowDb, float midDb, float highDb) {
     return pushCommand(CommandType::SetBusEq, index,
                        std::clamp(lowDb, -kEqMaxDb, kEqMaxDb), 0,
@@ -1838,11 +1894,18 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     bus.eq[1].process(bus.eq[0].process(buf[i + 1], 1), 1), 1);
             }
         }
+        if (bus.compEnabled) {
+            bus.comp.process(buf, frames, true, bus.compThresholdDb, bus.compRatio,
+                             bus.compAttackMs, bus.compReleaseMs, bus.compKneeDb,
+                             bus.compMakeupDb);
+        }
         const float gain = std::clamp(bus.gain, 0.0f, 2.0f);
         const float pan = std::clamp(bus.pan, -1.0f, 1.0f);
         const float angle = (pan + 1.0f) * kQuarterPi;
         const float gl = gain * std::cos(angle) * kCentreGain;
         const float gr = gain * std::sin(angle) * kCentreGain;
+        const float revSend = std::clamp(bus.reverbSend, 0.0f, 1.0f);
+        const float dlySend = std::clamp(bus.delaySend, 0.0f, 1.0f);
         float busPeakValue = 0.0f;
         if (beatBusDeferred[b]) {
             // The bus carrying the beat is held back until after the ducking
@@ -1852,6 +1915,14 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 const float r = buf[i + 1] * gr;
                 buf[i] = l;
                 buf[i + 1] = r;
+                if (revSend > 0.0f) {
+                    reverbIn[i] += l * revSend;
+                    reverbIn[i + 1] += r * revSend;
+                }
+                if (dlySend > 0.0f) {
+                    delayIn[i] += l * dlySend;
+                    delayIn[i + 1] += r * dlySend;
+                }
                 busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
             }
         } else {
@@ -1860,6 +1931,14 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 const float r = buf[i + 1] * gr;
                 dst[i] += l;
                 dst[i + 1] += r;
+                if (revSend > 0.0f) {
+                    reverbIn[i] += l * revSend;
+                    reverbIn[i + 1] += r * revSend;
+                }
+                if (dlySend > 0.0f) {
+                    delayIn[i] += l * dlySend;
+                    delayIn[i + 1] += r * dlySend;
+                }
                 busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
             }
         }
@@ -2195,6 +2274,53 @@ void AudioEngine::renderLoop() {
                     bus.eqMidDb = std::clamp(command.value2, -kEqMaxDb, kEqMaxDb);
                     bus.eqHighDb = std::clamp(command.value3, -kEqMaxDb, kEqMaxDb);
                     configureBusEq(bus);
+                    break;
+                }
+                case CommandType::SetBusComp: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    Timeline::BusMix& bus = mRenderTimeline->buses[command.index];
+                    const bool on = command.value > 0.5f;
+                    bus.compEnabled = on;
+                    bus.compThresholdDb = std::clamp(command.value2, -60.0f, 0.0f);
+                    bus.compRatio = std::clamp(command.value3, 1.0f, 20.0f);
+                    if (!on) bus.comp.reset();
+                    break;
+                }
+                case CommandType::SetBusCompTiming: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    Timeline::BusMix& bus = mRenderTimeline->buses[command.index];
+                    bus.compAttackMs = std::clamp(command.value, 0.5f, 100.0f);
+                    bus.compReleaseMs = std::clamp(command.value2, 20.0f, 1000.0f);
+                    bus.compKneeDb = std::clamp(command.value3, 0.0f, 24.0f);
+                    break;
+                }
+                case CommandType::SetBusCompMakeup: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    mRenderTimeline->buses[command.index].compMakeupDb =
+                        std::clamp(command.value, 0.0f, 24.0f);
+                    break;
+                }
+                case CommandType::SetBusSends: {
+                    if (!mRenderTimeline || command.index < 0 ||
+                        command.index >= mRenderTimeline->busCount ||
+                        command.index >= kMaxBuses) {
+                        break;
+                    }
+                    Timeline::BusMix& bus = mRenderTimeline->buses[command.index];
+                    bus.reverbSend = std::clamp(command.value, 0.0f, 1.0f);
+                    bus.delaySend = std::clamp(command.value2, 0.0f, 1.0f);
                     break;
                 }
                 case CommandType::SetDrumLevel: {

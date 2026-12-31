@@ -604,6 +604,37 @@ fun EditorScreen(
         AudioEngine.setBusEq(index, l, m, h)
     }
 
+    fun updateBusFx(index: Int, updated: Bus) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val clean = updated.copy(
+            reverbSend = updated.reverbSend.coerceIn(0f, 1f),
+            delaySend = updated.delaySend.coerceIn(0f, 1f),
+            compThresholdDb = updated.compThresholdDb.coerceIn(-60f, 0f),
+            compRatio = updated.compRatio.coerceIn(1f, 20f),
+            compAttackMs = updated.compAttackMs.coerceIn(COMP_ATTACK_MIN_MS, COMP_ATTACK_MAX_MS),
+            compReleaseMs = updated.compReleaseMs.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS),
+            compKneeDb = updated.compKneeDb.coerceIn(0f, COMP_KNEE_MAX_DB),
+            compMakeupDb = updated.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB),
+        )
+        if (clean == bus) return
+        project = store.saveProject(current.updateBus(bus.id) { clean })
+        AudioEngine.setBusComp(
+            index,
+            clean.compEnabled,
+            clean.compThresholdDb,
+            clean.compRatio,
+        )
+        AudioEngine.setBusCompTiming(
+            index,
+            clean.compAttackMs,
+            clean.compReleaseMs,
+            clean.compKneeDb,
+        )
+        AudioEngine.setBusCompMakeup(index, clean.compMakeupDb)
+        AudioEngine.setBusSends(index, clean.reverbSend, clean.delaySend)
+    }
+
     fun saveUserPreset(index: Int, rawName: String): Boolean {
         val current = project ?: return false
         val track = current.tracks.getOrNull(index) ?: return false
@@ -2768,6 +2799,7 @@ fun EditorScreen(
                         onBusToggleMute = { index -> toggleBusMute(index) },
                         onBusToggleSolo = { index -> toggleBusSolo(index) },
                         onBusEqChange = { index, low, mid, high -> changeBusEq(index, low, mid, high) },
+                        onBusFxChange = { index, updated -> updateBusFx(index, updated) },
                         onBusRename = { index, name -> renameBus(index, name) },
                         onBusDelete = { index -> deleteBus(index) },
                         locked = recording || exporting,
@@ -3928,7 +3960,16 @@ private fun appendBusLines(sb: StringBuilder, project: Project) {
         sb.append(if (bus.solo) '1' else '0').append('\t')
         sb.append(bus.eqLowDb.coerceIn(-12f, 12f)).append('\t')
         sb.append(bus.eqMidDb.coerceIn(-12f, 12f)).append('\t')
-        sb.append(bus.eqHighDb.coerceIn(-12f, 12f)).append('\n')
+        sb.append(bus.eqHighDb.coerceIn(-12f, 12f)).append('\t')
+        sb.append(bus.reverbSend.coerceIn(0f, 1f)).append('\t')
+        sb.append(bus.delaySend.coerceIn(0f, 1f)).append('\t')
+        sb.append(if (bus.compEnabled) '1' else '0').append('\t')
+        sb.append(bus.compThresholdDb.coerceIn(-60f, 0f)).append('\t')
+        sb.append(bus.compRatio.coerceIn(1f, 20f)).append('\t')
+        sb.append(bus.compAttackMs.coerceIn(COMP_ATTACK_MIN_MS, COMP_ATTACK_MAX_MS)).append('\t')
+        sb.append(bus.compReleaseMs.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS)).append('\t')
+        sb.append(bus.compKneeDb.coerceIn(0f, COMP_KNEE_MAX_DB)).append('\t')
+        sb.append(bus.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB)).append('\n')
     }
 }
 

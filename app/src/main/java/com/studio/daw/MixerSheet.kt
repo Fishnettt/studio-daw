@@ -156,6 +156,7 @@ fun MixerPanel(
     onBusToggleMute: (Int) -> Unit = {},
     onBusToggleSolo: (Int) -> Unit = {},
     onBusEqChange: (Int, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onBusFxChange: (Int, Bus) -> Unit = { _, _ -> },
     onBusRename: (Int, String) -> Unit = { _, _ -> },
     onBusDelete: (Int) -> Unit = {},
     locked: Boolean = false,
@@ -172,6 +173,7 @@ fun MixerPanel(
     var compIndex by remember { mutableStateOf<Int?>(null) }
     var presetIndex by remember { mutableStateOf<Int?>(null) }
     var busEqIndex by remember { mutableStateOf<Int?>(null) }
+    var busFxIndex by remember { mutableStateOf<Int?>(null) }
     var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
     var beatRouteOpen by remember { mutableStateOf(false) }
     var masterEqOpen by remember { mutableStateOf(false) }
@@ -304,6 +306,7 @@ fun MixerPanel(
                         onToggleMute = { onBusToggleMute(index) },
                         onToggleSolo = { onBusToggleSolo(index) },
                         onOpenEq = { busEqIndex = index },
+                        onOpenFx = { busFxIndex = index },
                         onOpenOptions = { busOptionsIndex = index },
                     )
                 }
@@ -417,6 +420,17 @@ fun MixerPanel(
             onFinished = {},
             onReset = { onBusEqChange(busEqAt, 0f, 0f, 0f) },
             onDismiss = { busEqIndex = null },
+        )
+    }
+    val busFxAt = busFxIndex
+    val busFxBus = busFxAt?.let { buses.getOrNull(it) }
+    if (busFxAt != null && busFxBus != null) {
+        BusFxDialog(
+            index = busFxAt,
+            bus = busFxBus,
+            locked = locked,
+            onChange = { updated -> onBusFxChange(busFxAt, updated) },
+            onDismiss = { busFxIndex = null },
         )
     }
     val busOptionsAt = busOptionsIndex
@@ -541,6 +555,7 @@ private fun BusStrip(
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
     onOpenEq: () -> Unit,
+    onOpenFx: () -> Unit,
     onOpenOptions: () -> Unit,
 ) {
     val color = trackColor((3 + index) % TrackColors.size)
@@ -609,6 +624,17 @@ private fun BusStrip(
                 bipolar = true,
                 size = 42.dp,
                 onFinished = {},
+            )
+            Spacer(Modifier.height(4.dp))
+            val fxActive = bus.compEnabled || bus.reverbSend > 0.005f || bus.delaySend > 0.005f
+            BarButton(
+                text = "FX",
+                onClick = onOpenFx,
+                active = fxActive,
+                accent = fxActive,
+                height = 24.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentDescription = "Bus FX for " + name + if (fxActive) ", active" else "",
             )
         } else {
             Spacer(Modifier.height(70.dp))
@@ -1560,7 +1586,7 @@ private fun CompDialog(
 }
 
 @Composable
-private fun CompSlider(
+internal fun CompSlider(
     label: String,
     valueText: String,
     value: Float,

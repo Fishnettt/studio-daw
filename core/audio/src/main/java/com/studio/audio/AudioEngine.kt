@@ -112,6 +112,10 @@ object AudioEngine {
     external fun setBusMuted(index: Int, muted: Boolean): Boolean
     external fun setBusSolo(index: Int, solo: Boolean): Boolean
     external fun setBusEq(index: Int, lowDb: Float, midDb: Float, highDb: Float): Boolean
+    external fun setBusComp(index: Int, enabled: Boolean, thresholdDb: Float, ratio: Float): Boolean
+    external fun setBusCompTiming(index: Int, attackMs: Float, releaseMs: Float, kneeDb: Float): Boolean
+    external fun setBusCompMakeup(index: Int, makeupDb: Float): Boolean
+    external fun setBusSends(index: Int, reverbSend: Float, delaySend: Float): Boolean
 
     /** Auditions one synthesized drum hit (0..7) at [velocity] (0..1); works while stopped. */
     external fun previewHit(sound: Int, velocity: Float): Boolean

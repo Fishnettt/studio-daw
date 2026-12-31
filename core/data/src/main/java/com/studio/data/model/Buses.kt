@@ -14,6 +14,15 @@ data class Bus(
     val eqLowDb: Float = 0f,
     val eqMidDb: Float = 0f,
     val eqHighDb: Float = 0f,
+    val reverbSend: Float = 0f,
+    val delaySend: Float = 0f,
+    val compEnabled: Boolean = false,
+    val compThresholdDb: Float = -18f,
+    val compRatio: Float = 4f,
+    val compAttackMs: Float = COMP_ATTACK_DEFAULT_MS,
+    val compReleaseMs: Float = COMP_RELEASE_DEFAULT_MS,
+    val compKneeDb: Float = COMP_KNEE_DEFAULT_DB,
+    val compMakeupDb: Float = COMP_MAKEUP_DEFAULT_DB,
 )
 
 const val MAX_BUSES = 4

@@ -77,6 +77,10 @@ enum class CommandType : uint8_t {
     SetBusMuted,   // index = bus, value > 0.5 = muted
     SetBusSolo,    // index = bus, value > 0.5 = solo
     SetBusEq,      // index = bus, value/value2/value3 = low/mid/high dB
+    SetBusComp,    // index = bus, value = enabled, value2 = threshold dB, value3 = ratio
+    SetBusCompTiming, // index = bus, value = attack ms, value2 = release ms, value3 = knee dB
+    SetBusCompMakeup, // index = bus, value = makeup dB
+    SetBusSends,   // index = bus, value = reverb send, value2 = delay send
     SetMetronome,  // index = enabled, value = bpm, value2 = beats per bar
     SetTimeline,   // ptr = ownership of a heap Timeline built on the control thread
     StartCountIn,  // index = bars, value = bpm, value2 = beats per bar

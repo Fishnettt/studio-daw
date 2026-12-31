@@ -114,6 +114,10 @@ public:
     bool setBusMuted(int index, bool muted);
     bool setBusSolo(int index, bool solo);
     bool setBusEq(int index, float lowDb, float midDb, float highDb);
+    bool setBusComp(int index, bool enabled, float thresholdDb, float ratio);
+    bool setBusCompTiming(int index, float attackMs, float releaseMs, float kneeDb);
+    bool setBusCompMakeup(int index, float makeupDb);
+    bool setBusSends(int index, float reverbSend, float delaySend);
 
     // Auditions one synthesized drum hit on the output stream (works while the
     // transport is stopped; the Beat tab uses it when a pad is edited).

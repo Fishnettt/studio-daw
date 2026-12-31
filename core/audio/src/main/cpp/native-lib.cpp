@@ -298,6 +298,42 @@ Java_com_studio_audio_AudioEngine_setBusSolo(JNIEnv* /*env*/, jobject /*thiz*/, 
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusComp(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                             jboolean enabled, jfloat thresholdDb, jfloat ratio) {
+    return engine().setBusComp(static_cast<int>(index), enabled == JNI_TRUE,
+                               static_cast<float>(thresholdDb), static_cast<float>(ratio))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusCompTiming(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                                   jfloat attackMs, jfloat releaseMs,
+                                                   jfloat kneeDb) {
+    return engine().setBusCompTiming(static_cast<int>(index), static_cast<float>(attackMs),
+                                     static_cast<float>(releaseMs), static_cast<float>(kneeDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusCompMakeup(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                                   jfloat makeupDb) {
+    return engine().setBusCompMakeup(static_cast<int>(index), static_cast<float>(makeupDb))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_setBusSends(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
+                                              jfloat reverbSend, jfloat delaySend) {
+    return engine().setBusSends(static_cast<int>(index), static_cast<float>(reverbSend),
+                                static_cast<float>(delaySend))
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setBusEq(JNIEnv* /*env*/, jobject /*thiz*/, jint index,
                                            jfloat lowDb, jfloat midDb, jfloat highDb) {
     return engine().setBusEq(static_cast<int>(index), static_cast<float>(lowDb),
