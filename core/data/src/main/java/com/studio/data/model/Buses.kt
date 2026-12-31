@@ -25,6 +25,12 @@ data class Bus(
     val compMakeupDb: Float = COMP_MAKEUP_DEFAULT_DB,
     /** Fader-ride volume automation (0..1.5); empty = the bus fader value. */
     val automation: List<AutomationPoint> = emptyList(),
+    /** Pan automation (-1..1); empty = the bus pan value. */
+    val panAutomation: List<AutomationPoint> = emptyList(),
+    /** Reverb-send automation (0..1); empty = the bus reverb send. */
+    val reverbAutomation: List<AutomationPoint> = emptyList(),
+    /** Delay-send automation (0..1); empty = the bus delay send. */
+    val delayAutomation: List<AutomationPoint> = emptyList(),
 )
 
 const val MAX_BUSES = 4

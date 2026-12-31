@@ -1097,16 +1097,36 @@ fun EditorScreen(
         }
     }
 
-    fun setBusAutomation(index: Int, raw: List<AutomationPoint>) {
+    fun setBusAutomation(index: Int, lane: AutoLane, raw: List<AutomationPoint>) {
         val current = project ?: return
         val bus = current.buses.getOrNull(index) ?: return
-        val points = raw.normalizedAutomation(0f, 1.5f)
-        if (points == bus.automation) return
-        project = store.saveProject(current.updateBus(bus.id) { it.copy(automation = points) })
+        val points = when (lane) {
+            AutoLane.Volume -> raw.normalizedAutomation(0f, 1.5f)
+            AutoLane.Pan -> raw.normalizedAutomation(-1f, 1f)
+            AutoLane.Reverb, AutoLane.Delay -> raw.normalizedAutomation(0f, 1f)
+        }
+        val existing = when (lane) {
+            AutoLane.Volume -> bus.automation
+            AutoLane.Pan -> bus.panAutomation
+            AutoLane.Reverb -> bus.reverbAutomation
+            AutoLane.Delay -> bus.delayAutomation
+        }
+        if (points == existing) return
+        project = store.saveProject(
+            current.updateBus(bus.id) {
+                when (lane) {
+                    AutoLane.Volume -> it.copy(automation = points)
+                    AutoLane.Pan -> it.copy(panAutomation = points)
+                    AutoLane.Reverb -> it.copy(reverbAutomation = points)
+                    AutoLane.Delay -> it.copy(delayAutomation = points)
+                }
+            },
+        )
+        val label = bus.name.ifBlank { "Bus " + (index + 1) }
         status = if (points.isEmpty()) {
-            "Bus automation cleared on " + bus.name.ifBlank { "Bus " + (index + 1) } + "."
+            "Bus automation cleared on " + label + " · " + lane.title + "."
         } else {
-            "Automation: " + points.size + " points · " + bus.name.ifBlank { "Bus " + (index + 1) } + "."
+            "Automation: " + points.size + " points · " + lane.title.lowercase() + " · " + label + "."
         }
     }
 
@@ -2744,7 +2764,7 @@ fun EditorScreen(
                         onBusToggleSolo = { index -> toggleBusSolo(index) },
                         onBusEqChange = { index, low, mid, high -> changeBusEq(index, low, mid, high) },
                         onBusFxChange = { index, updated -> updateBusFx(index, updated) },
-                        onBusAutomationChange = { index, points -> setBusAutomation(index, points) },
+                        onBusAutomationChange = { index, lane, points -> setBusAutomation(index, lane, points) },
                         playheadMs = playheadMs,
                         projectDurationMs = projectTransportMs(current),
                         onBusRename = { index, name -> renameBus(index, name) },
@@ -3857,8 +3877,16 @@ private fun projectStructureKey(project: Project): String = buildString {
     append("|busids:")
     project.buses.take(MAX_BUSES).forEach { bus ->
         append(bus.id).append(',')
-        bus.automation.forEach { point ->
-            append(point.timeMs).append(':').append(point.gain).append(';')
+        listOf(
+            bus.automation,
+            bus.panAutomation,
+            bus.reverbAutomation,
+            bus.delayAutomation,
+        ).forEachIndexed { laneIndex, lane ->
+            append('|').append(laneIndex).append(':')
+            lane.forEach { point ->
+                append(point.timeMs).append(':').append(point.gain).append(';')
+            }
         }
     }
     append("|mtrim:").append(project.masteringGainDb)
@@ -3924,6 +3952,18 @@ private fun appendBusLines(sb: StringBuilder, project: Project) {
         sb.append(bus.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB)).append('\n')
         bus.automation.normalizedAutomation(0f, 1.5f).forEach { point ->
             sb.append("BUS_AUTO\t").append(index).append('\t')
+                .append(point.timeMs).append('\t').append(point.gain).append('\n')
+        }
+        bus.panAutomation.normalizedAutomation(-1f, 1f).forEach { point ->
+            sb.append("BUS_PAN\t").append(index).append('\t')
+                .append(point.timeMs).append('\t').append(point.gain).append('\n')
+        }
+        bus.reverbAutomation.normalizedAutomation(0f, 1f).forEach { point ->
+            sb.append("BUS_REV\t").append(index).append('\t')
+                .append(point.timeMs).append('\t').append(point.gain).append('\n')
+        }
+        bus.delayAutomation.normalizedAutomation(0f, 1f).forEach { point ->
+            sb.append("BUS_DLY\t").append(index).append('\t')
                 .append(point.timeMs).append('\t').append(point.gain).append('\n')
         }
     }

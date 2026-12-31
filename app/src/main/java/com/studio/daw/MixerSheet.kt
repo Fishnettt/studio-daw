@@ -158,7 +158,7 @@ fun MixerPanel(
     onBusToggleSolo: (Int) -> Unit = {},
     onBusEqChange: (Int, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onBusFxChange: (Int, Bus) -> Unit = { _, _ -> },
-    onBusAutomationChange: (Int, List<AutomationPoint>) -> Unit = { _, _ -> },
+    onBusAutomationChange: (Int, AutoLane, List<AutomationPoint>) -> Unit = { _, _, _ -> },
     playheadMs: Long = 0L,
     projectDurationMs: Long = 60000L,
     onBusRename: (Int, String) -> Unit = { _, _ -> },
@@ -448,18 +448,37 @@ fun MixerPanel(
         AutomationDialog(
             name = busAutoBus.name.ifBlank { "Bus " + (busAutoAt + 1) },
             color = trackColor((3 + busAutoAt) % TrackColors.size),
-            lanes = listOf(AutoLane.Volume),
-            pointsFor = { busAutoBus.automation },
-            emptyValueFor = { busAutoBus.volume.coerceIn(0f, 1f) },
+            lanes = listOf(AutoLane.Volume, AutoLane.Pan, AutoLane.Reverb, AutoLane.Delay),
+            pointsFor = { lane ->
+                when (lane) {
+                    AutoLane.Volume -> busAutoBus.automation
+                    AutoLane.Pan -> busAutoBus.panAutomation
+                    AutoLane.Reverb -> busAutoBus.reverbAutomation
+                    AutoLane.Delay -> busAutoBus.delayAutomation
+                }
+            },
+            emptyValueFor = { lane ->
+                when (lane) {
+                    AutoLane.Volume -> busAutoBus.volume.coerceIn(0f, 1f)
+                    AutoLane.Pan -> busAutoBus.pan.coerceIn(-1f, 1f)
+                    AutoLane.Reverb -> busAutoBus.reverbSend.coerceIn(0f, 1f)
+                    AutoLane.Delay -> busAutoBus.delaySend.coerceIn(0f, 1f)
+                }
+            },
             volumeHint = "Rides the bus fader after EQ, compressor and pan, including its sends. Holds the first and last point; empty lane = the bus fader.",
             durationMs = maxOf(
                 projectDurationMs,
-                busAutoBus.automation.maxOfOrNull { it.timeMs } ?: 0L,
+                listOf(
+                    busAutoBus.automation,
+                    busAutoBus.panAutomation,
+                    busAutoBus.reverbAutomation,
+                    busAutoBus.delayAutomation,
+                ).maxOfOrNull { lane -> lane.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L,
                 4000L,
             ),
             playheadMs = playheadMs,
             locked = locked,
-            onChange = { _, points -> onBusAutomationChange(busAutoAt, points) },
+            onChange = { lane, points -> onBusAutomationChange(busAutoAt, lane, points) },
             onDismiss = { busAutoIndex = null },
         )
     }

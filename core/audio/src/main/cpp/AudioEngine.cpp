@@ -290,6 +290,9 @@ struct Timeline {
         float compMakeupDb = 0.0f;
         StudioCompressor comp;
         std::vector<std::pair<int64_t, float>> automation;
+        std::vector<std::pair<int64_t, float>> panAuto;
+        std::vector<std::pair<int64_t, float>> revAuto;
+        std::vector<std::pair<int64_t, float>> dlyAuto;
     };
     struct Clip {
         int trackIndex = 0;
@@ -593,6 +596,29 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     timeline->buses[busIndex].automation.emplace_back(
                         static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)),
                         gain);
+                }
+            }
+        } else if (tokens[0] == "BUS_PAN" || tokens[0] == "BUS_REV" || tokens[0] == "BUS_DLY") {
+            // BUS_PAN/BUS_REV/BUS_DLY, busIndex, timeMs, value: bus lane breakpoint.
+            if (tokens.size() >= 4 && timeline->busCount > 0) {
+                const long busIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+                if (busIndex >= 0 && busIndex < timeline->busCount) {
+                    const double timeMs = std::strtod(tokens[2].c_str(), nullptr);
+                    const int64_t frame = static_cast<int64_t>(
+                        std::llround(timeMs * 0.001 * kTimelineRate));
+                    if (tokens[0] == "BUS_PAN") {
+                        const float v = std::clamp(
+                            std::strtof(tokens[3].c_str(), nullptr), -1.0f, 1.0f);
+                        timeline->buses[busIndex].panAuto.emplace_back(frame, v);
+                    } else {
+                        const float v = std::clamp(
+                            std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.0f);
+                        if (tokens[0] == "BUS_REV") {
+                            timeline->buses[busIndex].revAuto.emplace_back(frame, v);
+                        } else {
+                            timeline->buses[busIndex].dlyAuto.emplace_back(frame, v);
+                        }
+                    }
                 }
             }
         } else if (tokens[0] == "AUTO") {
@@ -907,6 +933,9 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
     sortLane(timeline->masterAuto);
     for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
         sortLane(timeline->buses[b].automation);
+        sortLane(timeline->buses[b].panAuto);
+        sortLane(timeline->buses[b].revAuto);
+        sortLane(timeline->buses[b].dlyAuto);
     }
     for (int t = 0; t < timeline->trackCount; ++t) {
         sortLane(timeline->tracks[t].automation);
@@ -1924,12 +1953,33 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const float revSend = std::clamp(bus.reverbSend, 0.0f, 1.0f);
         const float dlySend = std::clamp(bus.delaySend, 0.0f, 1.0f);
         const bool busAutoOn = !bus.automation.empty();
+        const bool busPanAutoOn = !bus.panAuto.empty();
+        const bool busRevAutoOn = !bus.revAuto.empty();
+        const bool busDlyAutoOn = !bus.dlyAuto.empty();
         const float busA0 = busAutoOn
             ? std::clamp(automationGainAt(bus.automation, blockStartFrame), 0.0f, 1.5f)
             : 1.0f;
         const float busA1 = busAutoOn
             ? std::clamp(automationGainAt(bus.automation, blockEndFrame), 0.0f, 1.5f)
             : 1.0f;
+        const float busP0 = busPanAutoOn
+            ? std::clamp(automationGainAt(bus.panAuto, blockStartFrame), -1.0f, 1.0f)
+            : pan;
+        const float busP1 = busPanAutoOn
+            ? std::clamp(automationGainAt(bus.panAuto, blockEndFrame), -1.0f, 1.0f)
+            : pan;
+        const float busR0 = busRevAutoOn
+            ? std::clamp(automationGainAt(bus.revAuto, blockStartFrame), 0.0f, 1.0f)
+            : revSend;
+        const float busR1 = busRevAutoOn
+            ? std::clamp(automationGainAt(bus.revAuto, blockEndFrame), 0.0f, 1.0f)
+            : revSend;
+        const float busD0 = busDlyAutoOn
+            ? std::clamp(automationGainAt(bus.dlyAuto, blockStartFrame), 0.0f, 1.0f)
+            : dlySend;
+        const float busD1 = busDlyAutoOn
+            ? std::clamp(automationGainAt(bus.dlyAuto, blockEndFrame), 0.0f, 1.0f)
+            : dlySend;
         const float invBusFrames = frames > 0 ? 1.0f / static_cast<float>(frames) : 0.0f;
         const bool deferred = beatBusDeferred[b];
         float busPeakValue = 0.0f;
@@ -1937,11 +1987,20 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         // pass so the sidechain pump never ducks the drums themselves.
         for (uint32_t k = 0; k < frames; ++k) {
             const size_t i = static_cast<size_t>(k) * 2;
-            const float ag = busAutoOn
-                ? busA0 + (busA1 - busA0) * (static_cast<float>(k) * invBusFrames)
-                : 1.0f;
-            const float bgl = gl * ag;
-            const float bgr = gr * ag;
+            const float u = static_cast<float>(k) * invBusFrames;
+            const float ag = busAutoOn ? busA0 + (busA1 - busA0) * u : 1.0f;
+            float bgl;
+            float bgr;
+            if (busPanAutoOn) {
+                const float p = busP0 + (busP1 - busP0) * u;
+                const float angled = (p + 1.0f) * kQuarterPi;
+                const float pg = gain * ag * kCentreGain;
+                bgl = pg * std::cos(angled);
+                bgr = pg * std::sin(angled);
+            } else {
+                bgl = gl * ag;
+                bgr = gr * ag;
+            }
             const float l = buf[i] * bgl;
             const float r = buf[i + 1] * bgr;
             if (deferred) {
@@ -1951,13 +2010,15 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 dst[i] += l;
                 dst[i + 1] += r;
             }
-            if (revSend > 0.0f) {
-                reverbIn[i] += l * revSend;
-                reverbIn[i + 1] += r * revSend;
+            const float bRev = busRevAutoOn ? busR0 + (busR1 - busR0) * u : revSend;
+            const float bDly = busDlyAutoOn ? busD0 + (busD1 - busD0) * u : dlySend;
+            if (bRev > 0.0f) {
+                reverbIn[i] += l * bRev;
+                reverbIn[i + 1] += r * bRev;
             }
-            if (dlySend > 0.0f) {
-                delayIn[i] += l * dlySend;
-                delayIn[i + 1] += r * dlySend;
+            if (bDly > 0.0f) {
+                delayIn[i] += l * bDly;
+                delayIn[i + 1] += r * bDly;
             }
             busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
         }

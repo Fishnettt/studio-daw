@@ -564,7 +564,12 @@ fun Project.automationEndMs(): Long {
     } ?: 0L
     val masterMax = masterAutomation.maxOfOrNull { it.timeMs } ?: 0L
     val busMax = buses.maxOfOrNull { bus ->
-        bus.automation.maxOfOrNull { it.timeMs } ?: 0L
+        listOf(
+            bus.automation,
+            bus.panAutomation,
+            bus.reverbAutomation,
+            bus.delayAutomation,
+        ).maxOfOrNull { lane -> lane.maxOfOrNull { it.timeMs } ?: 0L } ?: 0L
     } ?: 0L
     return maxOf(trackMax, masterMax, busMax)
 }

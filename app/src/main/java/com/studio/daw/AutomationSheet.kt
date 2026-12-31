@@ -101,7 +101,7 @@ private fun autoSpec(lane: AutoLane, emptyValue: Float, volumeHint: String): Aut
         empty = emptyValue.coerceIn(-1f, 1f),
         lines = listOf(-1f, 0f, 1f),
         axisLabel = "R top · C middle · L bottom",
-        hint = "Moves the track left/right with constant-power panning. Empty lane = the Pan knob value.",
+        hint = "Moves the channel left/right with constant-power panning. Empty lane = the Pan knob value.",
         readout = { panLabel(it) + " pan" },
     )
     AutoLane.Reverb -> AutoSpec(
