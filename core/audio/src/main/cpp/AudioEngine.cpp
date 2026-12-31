@@ -124,16 +124,22 @@ void configureBiquad(Biquad& q, FilterKind kind, float f0, float qValue, float d
 // P4 click track: deterministic from the absolute project frame, so clicks
 // stay on the beat across blocks and need no per-block state in the render
 // thread. Accents beat 1 of each bar.
-void addMetronome(float* dst, int64_t startFrame, uint32_t frames, int bpm, int beatsPerBar) noexcept {
+void addMetronome(float* dst, int64_t startFrame, uint32_t frames, int bpm, int beatsPerBar,
+                  int denominator = 4) noexcept {
     if (bpm <= 0 || frames == 0) {
         return;
     }
     if (beatsPerBar <= 0) {
         beatsPerBar = 4;
     }
+    if (denominator != 8) {
+        denominator = 4;
+    }
     constexpr double kPi = 3.14159265358979323846;
     const double sr = kTimelineRate;
-    const double beatFrames = 60.0 * sr / static_cast<double>(bpm);
+    const double beatFrames = (60.0 * sr / static_cast<double>(bpm)) *
+                              (denominator == 8 ? 0.5 : 1.0);
+    const int accentEvery = (denominator == 8 && beatsPerBar % 3 == 0) ? 3 : beatsPerBar;
     const int64_t clickFrames = static_cast<int64_t>(std::llround(0.05 * sr));
     const int64_t blockEnd = startFrame + static_cast<int64_t>(frames);
     int64_t beat = static_cast<int64_t>(std::floor(static_cast<double>(startFrame) / beatFrames));
@@ -146,7 +152,7 @@ void addMetronome(float* dst, int64_t startFrame, uint32_t frames, int bpm, int 
         if (beatStart + clickFrames <= startFrame) {
             continue;
         }
-        const bool accent = ((beat % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+        const bool accent = ((beat % accentEvery) + accentEvery) % accentEvery == 0;
         const double freq = accent ? 1500.0 : 1000.0;
         const double amp = accent ? 0.65 : 0.45;
         const int64_t from = std::max<int64_t>(beatStart, startFrame);
@@ -309,7 +315,8 @@ struct Timeline {
         float delaySend = 0.0f;
         int64_t stepFrames = 0;
         // [pattern 0 = A, 1 = B][sound][step] velocities; 0 = off.
-        float velocity[2][drums::kSoundCount][32]{};
+        int stepsPerBar = 16;
+        float velocity[2][drums::kSoundCount][64]{};
         // Chain of pattern slots (A=0, B=1), looping; 1..8 entries.
         int chainLength = 1;
         int chain[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -710,7 +717,15 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                                   0, drums::kKitCount - 1);
             const int bars = std::clamp(static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10)),
                                         1, 2);
-            beat.steps = bars * 16;
+            beat.stepsPerBar = 16;
+            if (tokens.size() >= 19) {
+                const int num = static_cast<int>(std::strtol(tokens[17].c_str(), nullptr, 10));
+                const int den = static_cast<int>(std::strtol(tokens[18].c_str(), nullptr, 10));
+                if (den == 4 || den == 8) {
+                    beat.stepsPerBar = std::clamp(num * (16 / den), 4, 32);
+                }
+            }
+            beat.steps = bars * beat.stepsPerBar;
             beat.swing = std::clamp(std::strtod(tokens[4].c_str(), nullptr), 0.0, 0.5);
             beat.gain = std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.5f);
             beat.enabled = std::strtol(tokens[6].c_str(), nullptr, 10) != 0;
@@ -769,7 +784,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 beat.stepFrames = 1;
             }
             std::fill(&beat.velocity[0][0][0], &beat.velocity[0][0][0] +
-                      2 * drums::kSoundCount * 32, 0.0f);
+                      2 * drums::kSoundCount * 64, 0.0f);
             for (int snd = 0; snd < drums::kSoundCount; ++snd) {
                 beat.hit[snd].assign(drums::kMaxHitFrames, 0.0f);
                 const int frames = drums::renderHit(beat.kit, snd, beat.hit[snd].data(),
@@ -785,7 +800,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             const int snd = static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10));
             const int step = static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10));
             if (pat < 0 || pat > 1 || snd < 0 || snd >= drums::kSoundCount ||
-                step < 0 || step >= 32) {
+                step < 0 || step >= 64) {
                 continue;
             }
             timeline->beat.velocity[pat][snd][step] =
@@ -1233,11 +1248,13 @@ float AudioEngine::masterGainReductionDb() const noexcept {
     return mMasterGrDb.load(std::memory_order_relaxed);
 }
 
-bool AudioEngine::setMetronome(bool enabled, int bpm, int beatsPerBar) {
+bool AudioEngine::setMetronome(bool enabled, int bpm, int beatsPerBar, int denominator) {
     const int clampedBpm = std::clamp(bpm, 40, 240);
     const int beats = beatsPerBar > 0 ? beatsPerBar : 4;
+    const int den = denominator == 8 ? 8 : 4;
     return pushCommand(CommandType::SetMetronome, enabled ? 1 : 0,
-                       static_cast<float>(clampedBpm), 0, static_cast<float>(beats));
+                       static_cast<float>(clampedBpm), 0, static_cast<float>(beats),
+                       static_cast<float>(den));
 }
 
 float AudioEngine::trackPeak(int index) const noexcept {
@@ -2007,9 +2024,11 @@ void AudioEngine::renderLoop() {
     bool metronomeEnabled = false;
     int metronomeBpm = 120;
     int metronomeBeats = 4;
+    int metronomeDen = 4;
     bool countingIn = false;
     int countInBpm = 120;
     int countInBeats = 4;
+    int countInDen = 4;
     int64_t countInFrame = 0;
     int64_t countInTotalFrames = 0;
     // Drum pad audition (works while the transport is stopped): one hit is
@@ -2233,8 +2252,11 @@ void AudioEngine::renderLoop() {
                     countInBeats = command.value2 > 0.5f
                         ? std::clamp(static_cast<int>(std::lround(command.value2)), 1, 12)
                         : 4;
-                    const double beatFrames = 60.0 * static_cast<double>(mSampleRate) /
-                                              static_cast<double>(countInBpm);
+                    countInDen = command.value3 > 0.5f &&
+                                         std::lround(command.value3) == 8 ? 8 : 4;
+                    const double beatFrames = (60.0 * static_cast<double>(mSampleRate) /
+                                               static_cast<double>(countInBpm)) *
+                                              (countInDen == 8 ? 0.5 : 1.0);
                     countInTotalFrames = static_cast<int64_t>(std::llround(
                         static_cast<double>(bars * countInBeats) * beatFrames));
                     countInFrame = 0;
@@ -2257,6 +2279,7 @@ void AudioEngine::renderLoop() {
                     metronomeBpm = std::clamp(static_cast<int>(std::lround(command.value)), 40, 240);
                     const int beats = static_cast<int>(std::lround(command.value2));
                     metronomeBeats = beats > 0 ? beats : 4;
+                    metronomeDen = std::lround(command.value3) == 8 ? 8 : 4;
                     break;
                 }
                 case CommandType::SetTrackSends: {
@@ -2423,7 +2446,8 @@ void AudioEngine::renderLoop() {
                 countingIn = false;
             } else {
                 std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
-                addMetronome(block.data(), countInFrame, frames, countInBpm, countInBeats);
+                addMetronome(block.data(), countInFrame, frames, countInBpm, countInBeats,
+                             countInDen);
                 mRing.write(block.data(), frames);
                 countInFrame += static_cast<int64_t>(frames);
                 mCountInRemainingUs.store(
@@ -2560,7 +2584,8 @@ void AudioEngine::renderLoop() {
         mixBlock(block.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
                  delayIn.data(), busScratch.data(), fx.get(), timeline, renderFrame, frames, true);
         if (metronomeEnabled) {
-            addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats);
+            addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats,
+                         metronomeDen);
         }
         mRing.write(block.data(), frames);
         const auto renderEnd = std::chrono::steady_clock::now();
@@ -2796,13 +2821,15 @@ bool AudioEngine::startRecordingInternal(const std::string& wavPath, bool armed)
     return true;
 }
 
-bool AudioEngine::startCountIn(int bpm, int beatsPerBar, int bars) {
+bool AudioEngine::startCountIn(int bpm, int beatsPerBar, int bars, int denominator) {
     const int clampedBpm = std::clamp(bpm, 40, 240);
     const int beats = beatsPerBar > 0 ? beatsPerBar : 4;
+    const int den = denominator == 8 ? 8 : 4;
     const int clampedBars = std::clamp(bars, 1, 4);
     mCountingIn.store(true, std::memory_order_release);
     if (!pushCommand(CommandType::StartCountIn, clampedBars,
-                     static_cast<float>(clampedBpm), 0, static_cast<float>(beats))) {
+                     static_cast<float>(clampedBpm), 0, static_cast<float>(beats),
+                     static_cast<float>(den))) {
         mCountingIn.store(false, std::memory_order_release);
         return false;
     }

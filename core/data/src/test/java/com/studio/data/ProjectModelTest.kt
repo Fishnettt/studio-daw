@@ -3,6 +3,7 @@ package com.studio.data
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.studio.data.model.AutomationPoint
+import com.studio.data.model.BEAT_MAX_STEPS
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Clip
 import com.studio.data.model.Project
@@ -85,7 +86,7 @@ class ProjectModelTest {
         assertEquals(0f, project.beat.eqHighDb)
         assertEquals(0f, project.beat.reverbSend)
         assertEquals(0f, project.beat.delaySend)
-        assertEquals(8 * 32, project.beat.steps.size)
+        assertEquals(8 * BEAT_MAX_STEPS, project.beat.steps.size)
         assertEquals(0.92f, project.beat.velocityAt(0, 0))
         assertEquals(0f, project.beat.velocityAt(7, 31))
     }
@@ -106,7 +107,7 @@ class ProjectModelTest {
         assertEquals(4000L, com.studio.data.model.beatPatternMs(120, 2))
         assertEquals(4000L, com.studio.data.model.beatPatternMs(60, 1))
         // Pattern B is edited independently; chain helpers clamp and default.
-        assertEquals(8 * 32, beat.altSteps.size)
+        assertEquals(8 * BEAT_MAX_STEPS, beat.altSteps.size)
         assertTrue(beat.altSteps.any { it > 0f })
         val withB = beat.withStep(0, 0, 0f, pattern = 1).withStep(1, 2, 0.8f, pattern = 1)
         assertEquals(0f, withB.velocityAt(0, 0, pattern = 1))
@@ -153,7 +154,7 @@ class ProjectModelTest {
         assertTrue(presets.size >= 5)
         assertEquals("STARTER", presets[0].name)
         for (preset in presets) {
-            assertEquals(8 * 32, preset.steps.size)
+            assertEquals(8 * BEAT_MAX_STEPS, preset.steps.size)
             assertTrue(preset.swing in 0f..0.5f)
             assertTrue(preset.steps.any { it > 0f })
         }

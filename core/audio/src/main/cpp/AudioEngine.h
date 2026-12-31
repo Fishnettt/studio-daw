@@ -61,7 +61,7 @@ public:
     bool startRecordingDeferred(const std::string& wavPath);
     // Plays a click-only count-in for bars * beatsPerBar beats, then starts
     // the transport at the last seek position and lets the take record.
-    bool startCountIn(int bpm, int beatsPerBar, int bars);
+    bool startCountIn(int bpm, int beatsPerBar, int bars, int denominator = 4);
     bool isCountingIn() const noexcept;
     long long countInRemainingMs() const noexcept;
     // Measured input + output latency (ms) captured when recording opened.
@@ -125,7 +125,7 @@ public:
 
     // Metronome (click) while the transport runs: synthesized in the render
     // thread, accents beat 1 of each bar. bpm is clamped to 40..240.
-    bool setMetronome(bool enabled, int bpm, int beatsPerBar);
+    bool setMetronome(bool enabled, int bpm, int beatsPerBar, int denominator = 4);
 
     // Post-fader peak levels (0..1) for the mixer meters. Decayed in the
     // render thread; control-path reads are lock-free.

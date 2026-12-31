@@ -34,7 +34,7 @@ object AudioEngine {
     external fun startRecordingDeferred(wavPath: String): Boolean
 
     /** Click-only pre-roll (bars * beatsPerBar) then transport starts at the last seek position. */
-    external fun startCountIn(bpm: Int, beatsPerBar: Int, bars: Int): Boolean
+    external fun startCountIn(bpm: Int, beatsPerBar: Int, bars: Int, denominator: Int = 4): Boolean
 
     external fun isCountingIn(): Boolean
     external fun getCountInRemainingMs(): Long
@@ -123,7 +123,12 @@ object AudioEngine {
     external fun getMasterGainReductionDb(): Float
 
     /** Click track while the transport runs; accents the first beat of each bar. */
-    external fun setMetronome(enabled: Boolean, bpm: Int, beatsPerBar: Int): Boolean
+    external fun setMetronome(
+        enabled: Boolean,
+        bpm: Int,
+        beatsPerBar: Int,
+        denominator: Int = 4,
+    ): Boolean
 
     /** Post-fader track peak level 0..1 for mixer meters (index 0..7). */
     external fun getTrackPeak(index: Int): Float

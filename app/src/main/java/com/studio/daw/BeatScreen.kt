@@ -97,6 +97,8 @@ private class PaintDrag(
 internal fun BeatPanel(
     beat: BeatPattern,
     bpm: Int,
+    timeSigNum: Int = 4,
+    timeSigDen: Int = 4,
     playing: Boolean,
     playheadMs: Long,
     locked: Boolean,
@@ -113,7 +115,8 @@ internal fun BeatPanel(
     val patternLetter = if (editPattern == 1) "B" else "A"
     val presets = remember { beatPresets() }
     val bars = if (beat.bars >= 2) 2 else 1
-    val patternSteps = beatStepsFor(bars)
+    val patternSteps = beatStepsFor(bars, timeSigNum, timeSigDen)
+    val stepsPerBeat = if (timeSigDen == 8) 2 else 4
     val stepMs = 15_000.0 / bpm.coerceIn(40, 240)
     val currentStep = if (playing) {
         ((playheadMs / stepMs).toLong() % patternSteps.toLong()).toInt()
@@ -584,16 +587,16 @@ internal fun BeatPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     for (step in 0 until patternSteps) {
-                        if (step > 0 && step % 4 == 0) Spacer(Modifier.width(groupGap))
-                        val activeBeat = currentStep >= 0 && currentStep / 4 == step / 4
+                        if (step > 0 && step % stepsPerBeat == 0) Spacer(Modifier.width(groupGap))
+                        val activeBeat = currentStep >= 0 && currentStep / stepsPerBeat == step / stepsPerBeat
                         Box(
                             modifier = Modifier
                                 .width(cellWidth),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (step % 4 == 0) {
+                            if (step % stepsPerBeat == 0) {
                                 Text(
-                                    text = (step / 4 + 1).toString(),
+                                    text = (step / stepsPerBeat + 1).toString(),
                                     style = StudioReadoutSmall.copy(fontSize = 8.sp),
                                     color = if (activeBeat) StudioTextPrimary else StudioTextMuted,
                                     maxLines = 1,
@@ -608,7 +611,7 @@ internal fun BeatPanel(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         for (step in 0 until patternSteps) {
-                            if (step > 0 && step % 4 == 0) Spacer(Modifier.width(groupGap))
+                            if (step > 0 && step % stepsPerBeat == 0) Spacer(Modifier.width(groupGap))
                             else if (step > 0) Spacer(Modifier.width(cellGap))
                             val shownBeat = dragBeatState.value ?: beat
                             val velocity = shownBeat.velocityAt(snd, step, editPattern)

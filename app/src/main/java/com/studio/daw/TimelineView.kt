@@ -115,10 +115,9 @@ internal val HeaderWidth = 134.dp
 internal const val MIN_DP_PER_SECOND = 12f
 internal const val MAX_DP_PER_SECOND = 240f
 private const val MIN_CLIP_MS = 200L
-private const val BEATS_PER_BAR = 4
-
-internal fun snapToBeat(ms: Long, bpm: Int): Long {
-    val beat = 60000.0 / bpm.coerceIn(40, 240)
+internal fun snapToBeat(ms: Long, bpm: Int, denominator: Int = 4): Long {
+    val quarter = 60000.0 / bpm.coerceIn(40, 240)
+    val beat = if (denominator == 8) quarter * 0.5 else quarter
     return ((ms / beat).roundToLong() * beat).toLong()
 }
 
@@ -132,6 +131,8 @@ internal fun snapToBeat(ms: Long, bpm: Int): Long {
 fun TimelineView(
     tracks: List<Track>,
     bpm: Int,
+    timeSigNum: Int = 4,
+    timeSigDen: Int = 4,
     durationMs: Long,
     playheadMs: Long,
     dpPerSecond: Float,
@@ -177,7 +178,7 @@ fun TimelineView(
     fun applyMoveDelta(ref: ClipRef, deltaMs: Long) {
         val clip = baseClip(ref) ?: return
         var start = clip.startMs + deltaMs
-        if (snapEnabled) start = snapToBeat(start, bpm)
+        if (snapEnabled) start = snapToBeat(start, bpm, timeSigDen)
         var delta = start - clip.startMs
         if (clip.groupId != null) {
             // Linked clips move together; never let one of them cross zero.
@@ -209,7 +210,7 @@ fun TimelineView(
         if (maxDelta < minDelta) return
         var delta = deltaMs.coerceIn(minDelta, maxDelta)
         if (snapEnabled) {
-            val snappedStart = snapToBeat(clip.startMs + delta, bpm)
+            val snappedStart = snapToBeat(clip.startMs + delta, bpm, timeSigDen)
             delta = (snappedStart - clip.startMs).coerceIn(minDelta, maxDelta)
         }
         preview = EditPreview(
@@ -227,7 +228,7 @@ fun TimelineView(
         val minDuration = minOf(MIN_CLIP_MS, maxDuration)
         var newDuration = (clip.durationMs + deltaMs).coerceIn(minDuration, maxDuration)
         if (snapEnabled) {
-            val snappedEnd = snapToBeat(clip.startMs + newDuration, bpm)
+            val snappedEnd = snapToBeat(clip.startMs + newDuration, bpm, timeSigDen)
             newDuration = (snappedEnd - clip.startMs).coerceIn(minDuration, maxDuration)
         }
         preview = EditPreview(ref, clip.startMs, newDuration, offset)
@@ -367,7 +368,12 @@ fun TimelineView(
                                 .height(contentHeight),
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                Ruler(bpm = bpm, dpPerSecond = dpPerSecond)
+                                Ruler(
+                                    bpm = bpm,
+                                    timeSigNum = timeSigNum,
+                                    timeSigDen = timeSigDen,
+                                    dpPerSecond = dpPerSecond,
+                                )
                                 if (markers.isNotEmpty()) {
                                     MarkerLane(
                                         markers = markers,
@@ -380,6 +386,8 @@ fun TimelineView(
                                         track = track,
                                         trackIndex = index,
                                         bpm = bpm,
+                                        timeSigNum = timeSigNum,
+                                        timeSigDen = timeSigDen,
                                         dpPerSecond = dpPerSecond,
                                         selectedClip = selectedClip,
                                         preview = preview,
@@ -443,12 +451,17 @@ fun TimelineView(
     }
 }
 
-private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
+private fun DrawScope.drawBeatGrid(
+    bpm: Int,
+    timeSigNum: Int,
+    timeSigDen: Int,
+    dpPerSecond: Float,
+) {
     val pxPerSec = dpPerSecond.dp.toPx()
     if (pxPerSec <= 0f) return
-    val beatMs = 60000.0 / bpm.coerceIn(40, 240)
+    val beatMs = (60000.0 / bpm.coerceIn(40, 240)) * (if (timeSigDen == 8) 0.5 else 1.0)
     val beatPx = (beatMs / 1000.0) * pxPerSec
-    val barPx = beatPx * BEATS_PER_BAR
+    val barPx = beatPx * timeSigNum.coerceAtLeast(1)
     if (beatPx <= 0f) return
     val hair = 1.dp.toPx()
     if (beatPx >= 8.dp.toPx()) {
@@ -456,7 +469,7 @@ private fun DrawScope.drawBeatGrid(bpm: Int, dpPerSecond: Float) {
         while (true) {
             val x = (beat * beatPx).toFloat()
             if (x > size.width) break
-            if (beat % BEATS_PER_BAR != 0) {
+            if (beat % timeSigNum.coerceAtLeast(1) != 0) {
                 drawLine(
                     color = StudioHairline,
                     start = Offset(x, 0f),
@@ -530,7 +543,7 @@ private fun MarkerLane(
 }
 
 @Composable
-private fun Ruler(bpm: Int, dpPerSecond: Float) {
+private fun Ruler(bpm: Int, timeSigNum: Int, timeSigDen: Int, dpPerSecond: Float) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = StudioReadoutSmall.copy(
         fontSize = 9.sp,
@@ -544,9 +557,9 @@ private fun Ruler(bpm: Int, dpPerSecond: Float) {
     ) {
         val pxPerSec = dpPerSecond.dp.toPx()
         if (pxPerSec <= 0f) return@Canvas
-        val beatMs = 60000.0 / bpm.coerceIn(40, 240)
+        val beatMs = (60000.0 / bpm.coerceIn(40, 240)) * (if (timeSigDen == 8) 0.5 else 1.0)
         val beatPx = (beatMs / 1000.0) * pxPerSec
-        val barPx = beatPx * BEATS_PER_BAR
+        val barPx = beatPx * timeSigNum.coerceAtLeast(1)
         if (barPx <= 0f) return@Canvas
         val labelEvery = maxOf(1, ceil(44.dp.toPx() / barPx).toInt())
         val tickEvery = maxOf(1, ceil(8.dp.toPx() / barPx).toInt())
@@ -556,7 +569,7 @@ private fun Ruler(bpm: Int, dpPerSecond: Float) {
             while (true) {
                 val x = (beat * beatPx).toFloat()
                 if (x > size.width) break
-                if (beat % BEATS_PER_BAR != 0) {
+                if (beat % timeSigNum.coerceAtLeast(1) != 0) {
                     drawLine(
                         color = StudioBorder.copy(alpha = 0.7f),
                         start = Offset(x, size.height * 0.72f),
@@ -596,6 +609,8 @@ private fun TrackLane(
     track: Track,
     trackIndex: Int,
     bpm: Int,
+    timeSigNum: Int,
+    timeSigDen: Int,
     dpPerSecond: Float,
     selectedClip: ClipRef?,
     preview: EditPreview?,
@@ -614,7 +629,12 @@ private fun TrackLane(
             .height(LaneHeight)
             .background(if (trackIndex % 2 == 0) StudioSurface else lerp(StudioSurface, StudioPanelRaised, 0.25f))
             .drawBehind {
-                drawBeatGrid(bpm = bpm, dpPerSecond = dpPerSecond)
+                drawBeatGrid(
+                    bpm = bpm,
+                    timeSigNum = timeSigNum,
+                    timeSigDen = timeSigDen,
+                    dpPerSecond = dpPerSecond,
+                )
                 drawLine(
                     color = StudioBorder,
                     start = Offset(0f, size.height - 1f),

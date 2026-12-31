@@ -55,6 +55,10 @@ import com.studio.data.ProjectVersion
 import com.studio.data.model.Bus
 import com.studio.data.model.MAX_BUSES
 import com.studio.data.model.MAX_TRACKS
+import com.studio.data.model.TIME_SIGNATURES
+import com.studio.data.model.normalizeTimeSignature
+import com.studio.data.model.stepsPerBar
+import com.studio.data.model.timeSignatureLabel
 import com.studio.data.model.Track
 import com.studio.design.Accent
 import com.studio.design.StudioBorder
@@ -438,11 +442,14 @@ fun TrackOptionsSheet(
 @Composable
 fun ProjectSettingsSheet(
     bpm: Int,
+    timeSigNum: Int,
+    timeSigDen: Int,
     snapEnabled: Boolean,
     metronomeEnabled: Boolean,
     countInBars: Int,
     recordOffsetMs: Int,
     onBpmChange: (Int) -> Unit,
+    onTimeSigChange: (Int, Int) -> Unit,
     onSnapChange: (Boolean) -> Unit,
     onMetronomeChange: (Boolean) -> Unit,
     onCountInChange: (Int) -> Unit,
@@ -450,6 +457,7 @@ fun ProjectSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val (numNow, denNow) = normalizeTimeSignature(timeSigNum, timeSigDen)
     var localBpm by remember { mutableFloatStateOf(bpm.toFloat()) }
     var localOffset by remember { mutableFloatStateOf(recordOffsetMs.toFloat()) }
     ModalBottomSheet(
@@ -473,7 +481,8 @@ fun ProjectSettingsSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Tempo", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
                     Text(
-                        text = "4/4 time · beats guide the grid and metronome",
+                        text = timeSignatureLabel(numNow, denNow) +
+                            " time · beats guide the grid and metronome",
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioTextSecondary,
                     )
@@ -522,6 +531,34 @@ fun ProjectSettingsSheet(
                     inactiveTickColor = Color.Transparent,
                 ),
             )
+            Spacer(Modifier.height(2.dp))
+            Text("Time signature", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+            Text(
+                text = "Grid and metronome follow the meter · " +
+                    stepsPerBar(numNow, denNow) + " sixteenth steps per bar",
+                style = MaterialTheme.typography.bodySmall,
+                color = StudioTextSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TIME_SIGNATURES.forEach { (num, den) ->
+                    BarButton(
+                        text = "$num/$den",
+                        onClick = { onTimeSigChange(num, den) },
+                        active = num == numNow && den == denNow,
+                        accent = num == numNow && den == denNow,
+                        height = 34.dp,
+                        modifier = Modifier.width(54.dp),
+                        contentDescription = "Time signature $num/$den" +
+                            if (num == numNow && den == denNow) ", selected" else "",
+                    )
+                }
+            }
             Spacer(Modifier.height(4.dp))
             SettingSwitchRow(
                 title = "Snap to beat",

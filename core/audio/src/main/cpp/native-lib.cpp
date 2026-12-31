@@ -174,9 +174,9 @@ Java_com_studio_audio_AudioEngine_startRecordingDeferred(JNIEnv* env, jobject /*
 
 JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_startCountIn(JNIEnv* /*env*/, jobject /*thiz*/, jint bpm,
-                                               jint beatsPerBar, jint bars) {
+                                               jint beatsPerBar, jint bars, jint denominator) {
     return engine().startCountIn(static_cast<int>(bpm), static_cast<int>(beatsPerBar),
-                                 static_cast<int>(bars))
+                                 static_cast<int>(bars), static_cast<int>(denominator))
                ? JNI_TRUE
                : JNI_FALSE;
 }
@@ -429,9 +429,9 @@ Java_com_studio_audio_AudioEngine_exportWavMinDuration(JNIEnv* env, jobject /*th
 
 JNIEXPORT jboolean JNICALL
 Java_com_studio_audio_AudioEngine_setMetronome(JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled,
-                                               jint bpm, jint beatsPerBar) {
+                                               jint bpm, jint beatsPerBar, jint denominator) {
     return engine().setMetronome(enabled == JNI_TRUE, static_cast<int>(bpm),
-                                 static_cast<int>(beatsPerBar))
+                                 static_cast<int>(beatsPerBar), static_cast<int>(denominator))
                ? JNI_TRUE
                : JNI_FALSE;
 }

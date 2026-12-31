@@ -144,8 +144,12 @@ import com.studio.data.model.Project
 import com.studio.data.model.Track
 import com.studio.data.model.TrackPreset
 import com.studio.data.model.withPreset
+import com.studio.data.model.TIME_SIGNATURES
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.normalizeTimeSignature
+import com.studio.data.model.stepsPerBar
+import com.studio.data.model.timeSignatureLabel
 import com.studio.data.model.automationEndMs
 import com.studio.data.model.MidiImportException
 import com.studio.data.model.beatToMidi
@@ -857,6 +861,19 @@ fun EditorScreen(
         val clamped = value.coerceIn(40, 240)
         if (clamped == current.bpm) return
         commit(current.copy(bpm = clamped))
+    }
+
+    fun setTimeSignature(numerator: Int, denominator: Int) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the time signature."
+            return
+        }
+        val (num, den) = normalizeTimeSignature(numerator, denominator)
+        if (num == current.timeSignatureNumerator && den == current.timeSignatureDenominator) return
+        commit(current.copy(timeSignatureNumerator = num, timeSignatureDenominator = den))
+        status = "Time signature " + timeSignatureLabel(num, den) + " — grid " +
+            stepsPerBar(num, den) + " steps per bar."
     }
 
     fun setSnap(enabled: Boolean) {
@@ -1779,7 +1796,13 @@ fun EditorScreen(
         val bluetooth = isBluetoothOutput(context)
         var countInActive = false
         if (bars > 0) {
-            if (AudioEngine.startCountIn(current.bpm, 4, bars)) {
+            if (AudioEngine.startCountIn(
+                    current.bpm,
+                    current.timeSignatureNumerator,
+                    bars,
+                    current.timeSignatureDenominator,
+                )
+            ) {
                 countInActive = true
                 status = "Count-in — " + bars + " " + (if (bars == 1) "bar" else "bars") +
                     ", then recording" + targetHint + "."
@@ -2003,7 +2026,11 @@ fun EditorScreen(
                 else -> {
                     val clipId = UUID.randomUUID().toString()
                     val startMs = if (current.snapEnabled) {
-                        snapToBeat(playheadMs.coerceAtLeast(0L), current.bpm)
+                        snapToBeat(
+                            playheadMs.coerceAtLeast(0L),
+                            current.bpm,
+                            current.timeSignatureDenominator,
+                        )
                     } else {
                         playheadMs.coerceAtLeast(0L)
                     }
@@ -2048,7 +2075,12 @@ fun EditorScreen(
             )
             AudioEngine.setTrackDeEss(index, track.deEssAmount)
         }
-        AudioEngine.setMetronome(target.metronomeEnabled, target.bpm, 4)
+        AudioEngine.setMetronome(
+            target.metronomeEnabled,
+            target.bpm,
+            target.timeSignatureNumerator,
+            target.timeSignatureDenominator,
+        )
         AudioEngine.setLoop(loopEnabled, projectTransportMs(target))
     }
 
@@ -2236,6 +2268,8 @@ fun EditorScreen(
     }
     val structureKey = projectStructureKey(current)
     val bpmNow = current.bpm
+    val timeSigNumNow = current.timeSignatureNumerator
+    val timeSigDenNow = current.timeSignatureDenominator
     val metronomeNow = current.metronomeEnabled
     val limiterNow = current.limiterEnabled
     val loopEndMs = current.totalDurationMs()
@@ -2258,8 +2292,10 @@ fun EditorScreen(
         if (engineReady) AudioEngine.setTimeline(buildTimelineDescriptor(current, store))
     }
 
-    LaunchedEffect(engineReady, bpmNow, metronomeNow) {
-        if (engineReady) AudioEngine.setMetronome(metronomeNow, bpmNow, 4)
+    LaunchedEffect(engineReady, bpmNow, metronomeNow, timeSigNumNow, timeSigDenNow) {
+        if (engineReady) {
+            AudioEngine.setMetronome(metronomeNow, bpmNow, timeSigNumNow, timeSigDenNow)
+        }
     }
 
     LaunchedEffect(engineReady, limiterNow) {
@@ -2388,7 +2424,7 @@ fun EditorScreen(
                             maxLines = 1,
                         )
                         Text(
-                            text = formatBarBeat(playheadMs, bpmNow),
+                            text = formatBarBeat(playheadMs, bpmNow, timeSigNumNow, timeSigDenNow),
                             style = StudioReadoutMedium.copy(fontSize = 14.sp),
                             color = StudioTextPrimary,
                             maxLines = 1,
@@ -2764,6 +2800,8 @@ fun EditorScreen(
                         TimelineView(
                             tracks = current.tracks,
                             bpm = bpmNow,
+                            timeSigNum = timeSigNumNow,
+                            timeSigDen = timeSigDenNow,
                             durationMs = loopEndMs,
                             playheadMs = playheadMs,
                             dpPerSecond = dpPerSecond,
@@ -3133,6 +3171,8 @@ fun EditorScreen(
                     BeatPanel(
                         beat = current.beat,
                         bpm = bpmNow,
+                        timeSigNum = timeSigNumNow,
+                        timeSigDen = timeSigDenNow,
                         playing = playing,
                         playheadMs = playheadMs,
                         locked = recording || exporting,
@@ -3408,11 +3448,14 @@ fun EditorScreen(
             if (settingsOpen) {
                 ProjectSettingsSheet(
                     bpm = bpmNow,
+                    timeSigNum = timeSigNumNow,
+                    timeSigDen = timeSigDenNow,
                     snapEnabled = current.snapEnabled,
                     metronomeEnabled = metronomeNow,
                     countInBars = current.countInBars,
                     recordOffsetMs = current.recordOffsetMs,
                     onBpmChange = { value -> setBpm(value) },
+                    onTimeSigChange = { num, den -> setTimeSignature(num, den) },
                     onSnapChange = { enabled -> setSnap(enabled) },
                     onMetronomeChange = { enabled -> setMetronomeEnabled(enabled) },
                     onCountInChange = { bars -> setCountInBars(bars) },
@@ -3759,12 +3802,13 @@ private fun DeckDivider() {
 
 // --- Helpers ---
 
-private fun formatBarBeat(ms: Long, bpm: Int): String {
+private fun formatBarBeat(ms: Long, bpm: Int, numerator: Int = 4, denominator: Int = 4): String {
     val safeMs = ms.coerceAtLeast(0L)
-    val msPerBeat = 60_000.0 / bpm.coerceIn(40, 240)
+    val (num, den) = normalizeTimeSignature(numerator, denominator)
+    val msPerBeat = (60_000.0 / bpm.coerceIn(40, 240)) * (if (den == 8) 0.5 else 1.0)
     val totalBeats = (safeMs / msPerBeat).toLong()
-    val bar = totalBeats / 4L + 1L
-    val beat = totalBeats % 4L + 1L
+    val bar = totalBeats / num + 1L
+    val beat = totalBeats % num + 1L
     return "$bar.$beat"
 }
 
@@ -3783,12 +3827,13 @@ private fun formatClipPitch(semitones: Float): String {
 private fun formatFade(ms: Long): String =
     if (ms <= 0L) "OFF" else String.format(Locale.US, "%.2f s", ms / 1000.0)
 
-private fun formatPosition(ms: Long, bpm: Int): String {
+private fun formatPosition(ms: Long, bpm: Int, numerator: Int = 4, denominator: Int = 4): String {
     val safeMs = ms.coerceAtLeast(0L)
-    val msPerBeat = 60_000.0 / bpm.coerceIn(40, 240)
+    val (num, den) = normalizeTimeSignature(numerator, denominator)
+    val msPerBeat = (60_000.0 / bpm.coerceIn(40, 240)) * (if (den == 8) 0.5 else 1.0)
     val totalBeats = (safeMs / msPerBeat).toLong()
-    val bar = totalBeats / 4L + 1L
-    val beat = totalBeats % 4L + 1L
+    val bar = totalBeats / num + 1L
+    val beat = totalBeats % num + 1L
     return "${formatTimer(safeMs)} · $bar.$beat"
 }
 
@@ -3840,6 +3885,8 @@ private fun projectStructureKey(project: Project): String = buildString {
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
         .append(',').append(project.beat.bars).append(',').append(project.beat.swing)
+        .append(',').append(project.timeSignatureNumerator)
+        .append(',').append(project.timeSignatureDenominator)
         .append(',').append(project.beat.duckAmount)
         .append(',').append(project.beat.duckReleaseMs)
         .append(',').append(project.busIndexForBeat())
@@ -3848,7 +3895,11 @@ private fun projectStructureKey(project: Project): String = buildString {
     }
     for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {
-            for (step in 0 until beatStepsFor(project.beat.bars)) {
+            for (step in 0 until beatStepsFor(
+                project.beat.bars,
+                project.timeSignatureNumerator,
+                project.timeSignatureDenominator,
+            )) {
                 append(',').append(project.beat.velocityAt(snd, step, pat))
             }
         }
@@ -3940,7 +3991,9 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append('\t').append(beat.eqHighDb.coerceIn(-12f, 12f))
     sb.append('\t').append(beat.reverbSend.coerceIn(0f, 1f))
     sb.append('\t').append(beat.delaySend.coerceIn(0f, 1f))
-    sb.append('\t').append((project.busIndexForBeat() + 1).coerceIn(0, MAX_BUSES)).append('\n')
+    sb.append('\t').append((project.busIndexForBeat() + 1).coerceIn(0, MAX_BUSES))
+    sb.append('\t').append(project.timeSignatureNumerator)
+    sb.append('\t').append(project.timeSignatureDenominator).append('\n')
     for (slot in 0 until chainLen) {
         sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
     }
@@ -3957,7 +4010,11 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     }
     for (pat in 0..1) {
         for (snd in 0 until BEAT_SOUNDS) {
-            for (step in 0 until beatStepsFor(bars)) {
+            for (step in 0 until beatStepsFor(
+                bars,
+                project.timeSignatureNumerator,
+                project.timeSignatureDenominator,
+            )) {
                 val velocity = beat.velocityAt(snd, step, pat)
                 if (velocity > 0f) {
                     sb.append("STEP\t").append(pat).append('\t').append(snd).append('\t')
@@ -3980,7 +4037,12 @@ private fun projectTransportMs(project: Project): Long {
     val autoMs = project.automationEndMs()
     val base = maxOf(clipsMs, autoMs)
     if (!project.beat.enabled) return base
-    val patternMs = beatPatternMs(project.bpm, project.beat.bars)
+    val patternMs = beatPatternMs(
+        project.bpm,
+        project.beat.bars,
+        project.timeSignatureNumerator,
+        project.timeSignatureDenominator,
+    )
     val cycleMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
     return maxOf(base, maxOf(if (clipsMs > 0L) patternMs else patternMs * 4L, cycleMs))
 }
@@ -4181,8 +4243,20 @@ private fun exportBeatMidi(
     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val out = File(dir, safeName + "_" + stamp + ".mid")
     return try {
-        out.writeBytes(beatToMidi(project.beat, project.bpm))
-        val patternMs = beatPatternMs(project.bpm, project.beat.bars)
+        out.writeBytes(
+            beatToMidi(
+                project.beat,
+                project.bpm,
+                project.timeSignatureNumerator,
+                project.timeSignatureDenominator,
+            ),
+        )
+        val patternMs = beatPatternMs(
+            project.bpm,
+            project.beat.bars,
+            project.timeSignatureNumerator,
+            project.timeSignatureDenominator,
+        )
         val durationMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
         ExportResult(
             file = out,

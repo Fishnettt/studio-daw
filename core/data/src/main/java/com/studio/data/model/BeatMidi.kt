@@ -16,9 +16,15 @@ private class MidiEvent(val tick: Long, val order: Int, val status: Int, val not
  * format 0, 480 PPQ, tempo from [bpm], drums on channel 10, velocities from
  * the step grid, swing applied to odd 16ths. Pure Kotlin, no Android deps.
  */
-fun beatToMidi(beat: BeatPattern, bpm: Int): ByteArray {
+fun beatToMidi(
+    beat: BeatPattern,
+    bpm: Int,
+    timeSigNumerator: Int = 4,
+    timeSigDenominator: Int = 4,
+): ByteArray {
     val bars = if (beat.bars >= 2) 2 else 1
-    val patternSteps = beatStepsFor(bars)
+    val (num, den) = normalizeTimeSignature(timeSigNumerator, timeSigDenominator)
+    val patternSteps = beatStepsFor(bars, num, den)
     val patternTicks = patternSteps * (MIDI_PPQ / 4)
     val chainLen = beat.chain.size.coerceIn(1, 8)
     val stepTicks = MIDI_PPQ / 4
@@ -51,8 +57,8 @@ fun beatToMidi(beat: BeatPattern, bpm: Int): ByteArray {
         out.write(mpqn and 0xFF)
     }
     writeMeta(track, 0x58, 4) { out ->
-        out.write(4)
-        out.write(2)
+        out.write(num)
+        out.write(if (den == 8) 3 else 2)
         out.write(24)
         out.write(8)
     }

@@ -1,8 +1,10 @@
 package com.studio.data
 
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.BEAT_MAX_STEPS
 import com.studio.data.model.MIDI_PPQ
 import com.studio.data.model.beatToMidi
+import com.studio.data.model.defaultBeatSteps
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +37,19 @@ class BeatMidiTest {
         // 500000 us/quarter = 07 A1 20
         assertTrue(text.contains("ff 51 3 7 a1 20"))
         assertTrue(text.contains("ff 58 4 4 2 18 8"))
+        val sixEight = beatToMidi(BeatPattern(), 120, 6, 8)
+        val sixText = sixEight.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertTrue(sixText.contains("ff 58 4 6 3 18 8"))
+    }
+
+    @Test
+    fun nonFourFourPatternUsesMeterSteps() {
+        val data3 = beatToMidi(BeatPattern(steps = defaultBeatSteps()), 120, 3, 4)
+        val data4 = beatToMidi(BeatPattern(steps = defaultBeatSteps()), 120, 4, 4)
+        // 3/4 ends at step 12, so the closed-hat hit at step 12/14 is not exported.
+        val h3 = countStatus(data3, 0x99)
+        val h4 = countStatus(data4, 0x99)
+        assertTrue(h3 < h4)
     }
 
     @Test
@@ -52,8 +67,8 @@ class BeatMidiTest {
     @Test
     fun emptyPatternStillProducesValidFile() {
         val silent = BeatPattern(
-            steps = List(8 * 32) { 0f },
-            altSteps = List(8 * 32) { 0f },
+            steps = List(8 * BEAT_MAX_STEPS) { 0f },
+            altSteps = List(8 * BEAT_MAX_STEPS) { 0f },
         )
         val data = beatToMidi(silent, 100)
         assertEquals(0, countStatus(data, 0x99))
@@ -63,7 +78,7 @@ class BeatMidiTest {
 
     @Test
     fun velocityIsScaledAndGhostIsQuieter() {
-        val empty = List(8 * 32) { 0f }
+        val empty = List(8 * BEAT_MAX_STEPS) { 0f }
         val accent = empty.toMutableList().also { it[0] = 1f }
         val ghost = empty.toMutableList().also { it[0] = 0.35f }
         val a = beatToMidi(BeatPattern(steps = accent, altSteps = empty), 120)

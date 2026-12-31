@@ -9,8 +9,12 @@ import com.squareup.moshi.JsonClass
 // the on-disk schema does not have to change between phases.
 const val MAX_TRACKS = 16
 const val BEAT_SOUNDS = 8
-const val BEAT_MAX_STEPS = 32
+const val BEAT_MAX_STEPS = 64
 const val BEAT_KITS = 3
+/** Supported global meters as numerator/denominator pairs (first is the default). */
+val TIME_SIGNATURES: List<Pair<Int, Int>> = listOf(
+    4 to 4, 3 to 4, 2 to 4, 5 to 4, 7 to 4, 6 to 8, 7 to 8, 9 to 8, 12 to 8,
+)
 
 @JsonClass(generateAdapter = false)
 data class Project(
@@ -19,6 +23,10 @@ data class Project(
     val createdAt: Long,
     val modifiedAt: Long,
     val bpm: Int = 120,
+    /** Global time signature numerator (beats per bar); see TIME_SIGNATURES. */
+    val timeSignatureNumerator: Int = 4,
+    /** Global time signature denominator (beat unit: 4 = quarter, 8 = eighth). */
+    val timeSignatureDenominator: Int = 4,
     /** Linear master gain, 0..1 on the mixer master fader. */
     val masterVolume: Float = 1.0f,
     /** Master bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */
@@ -59,7 +67,7 @@ data class BeatPattern(
     val enabled: Boolean = false,
     /** 0 = SUB, 1 = PUNCH, 2 = ROOM. */
     val kit: Int = 0,
-    /** Pattern length in bars of 4/4: 1 (16 steps) or 2 (32 steps). */
+    /** Pattern length in bars (1 or 2); each bar has stepsPerBar(num, den) 16th steps. */
     val bars: Int = 1,
     /** Swing amount as a fraction of a 16th step (0..0.5). */
     val swing: Float = 0f,
@@ -100,8 +108,28 @@ data class BeatPattern(
     val busId: String? = null,
 )
 
-/** Steps in a pattern of [bars] bars (16 steps per bar). */
-fun beatStepsFor(bars: Int): Int = if (bars >= 2) 32 else 16
+/** Returns a supported meter, falling back to 4/4 for unknown values. */
+fun normalizeTimeSignature(numerator: Int, denominator: Int): Pair<Int, Int> =
+    if (TIME_SIGNATURES.any { it.first == numerator && it.second == denominator }) {
+        numerator to denominator
+    } else {
+        4 to 4
+    }
+
+fun timeSignatureLabel(numerator: Int, denominator: Int): String {
+    val (n, d) = normalizeTimeSignature(numerator, denominator)
+    return "$n/$d"
+}
+
+/** 16th-note steps in one bar (e.g. 4/4 = 16, 3/4 = 12, 6/8 = 12, 7/8 = 14, 7/4 = 28). */
+fun stepsPerBar(numerator: Int, denominator: Int): Int {
+    val (n, d) = normalizeTimeSignature(numerator, denominator)
+    return n * (16 / d)
+}
+
+/** Steps in a pattern of [bars] bars for the given meter. */
+fun beatStepsFor(bars: Int, numerator: Int = 4, denominator: Int = 4): Int =
+    (if (bars >= 2) 2 else 1) * stepsPerBar(numerator, denominator)
 
 private fun buildSteps(block: (hit: (sound: Int, step: Int, velocity: Float) -> Unit) -> Unit): List<Float> {
     val s = FloatArray(BEAT_SOUNDS * BEAT_MAX_STEPS)
@@ -324,9 +352,9 @@ fun BeatPattern.withChainSlot(slot: Int, pattern: Int): BeatPattern {
     return withChain(slots)
 }
 
-/** Length of one beat loop in ms at [bpm] for a pattern of [bars] bars. */
-fun beatPatternMs(bpm: Int, bars: Int): Long =
-    beatStepsFor(bars) * 15_000L / bpm.coerceIn(40, 240)
+/** Length of one beat loop in ms at [bpm] for a pattern of [bars] bars in the given meter. */
+fun beatPatternMs(bpm: Int, bars: Int, numerator: Int = 4, denominator: Int = 4): Long =
+    beatStepsFor(bars, numerator, denominator) * 15_000L / bpm.coerceIn(40, 240)
 
 /** Noise gate threshold range in dBFS (-80..0). */
 const val GATE_MIN_DB = -80f
