@@ -39,6 +39,7 @@ internal fun BusFxDialog(
     bus: Bus,
     locked: Boolean,
     onChange: (Bus) -> Unit,
+    onOpenAutomation: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val color = trackColor((3 + index) % TrackColors.size)
@@ -226,6 +227,9 @@ internal fun BusFxDialog(
         },
         confirmButton = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onOpenAutomation) {
+                    Text("AUTO", color = StudioTextPrimary)
+                }
                 TextButton(
                     onClick = { onChange(cleanSends) },
                     enabled = !locked && dirty,

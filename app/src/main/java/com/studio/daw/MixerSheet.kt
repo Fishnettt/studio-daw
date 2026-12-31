@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.AutomationPoint
 import com.studio.data.model.Bus
 import com.studio.data.model.COMP_ATTACK_DEFAULT_MS
 import com.studio.data.model.COMP_ATTACK_MAX_MS
@@ -157,6 +158,9 @@ fun MixerPanel(
     onBusToggleSolo: (Int) -> Unit = {},
     onBusEqChange: (Int, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onBusFxChange: (Int, Bus) -> Unit = { _, _ -> },
+    onBusAutomationChange: (Int, List<AutomationPoint>) -> Unit = { _, _ -> },
+    playheadMs: Long = 0L,
+    projectDurationMs: Long = 60000L,
     onBusRename: (Int, String) -> Unit = { _, _ -> },
     onBusDelete: (Int) -> Unit = {},
     locked: Boolean = false,
@@ -174,6 +178,7 @@ fun MixerPanel(
     var presetIndex by remember { mutableStateOf<Int?>(null) }
     var busEqIndex by remember { mutableStateOf<Int?>(null) }
     var busFxIndex by remember { mutableStateOf<Int?>(null) }
+    var busAutoIndex by remember { mutableStateOf<Int?>(null) }
     var busOptionsIndex by remember { mutableStateOf<Int?>(null) }
     var beatRouteOpen by remember { mutableStateOf(false) }
     var masterEqOpen by remember { mutableStateOf(false) }
@@ -430,7 +435,32 @@ fun MixerPanel(
             bus = busFxBus,
             locked = locked,
             onChange = { updated -> onBusFxChange(busFxAt, updated) },
+            onOpenAutomation = {
+                busFxIndex = null
+                busAutoIndex = busFxAt
+            },
             onDismiss = { busFxIndex = null },
+        )
+    }
+    val busAutoAt = busAutoIndex
+    val busAutoBus = busAutoAt?.let { buses.getOrNull(it) }
+    if (busAutoAt != null && busAutoBus != null) {
+        AutomationDialog(
+            name = busAutoBus.name.ifBlank { "Bus " + (busAutoAt + 1) },
+            color = trackColor((3 + busAutoAt) % TrackColors.size),
+            lanes = listOf(AutoLane.Volume),
+            pointsFor = { busAutoBus.automation },
+            emptyValueFor = { busAutoBus.volume.coerceIn(0f, 1f) },
+            volumeHint = "Rides the bus fader after EQ, compressor and pan, including its sends. Holds the first and last point; empty lane = the bus fader.",
+            durationMs = maxOf(
+                projectDurationMs,
+                busAutoBus.automation.maxOfOrNull { it.timeMs } ?: 0L,
+                4000L,
+            ),
+            playheadMs = playheadMs,
+            locked = locked,
+            onChange = { _, points -> onBusAutomationChange(busAutoAt, points) },
+            onDismiss = { busAutoIndex = null },
         )
     }
     val busOptionsAt = busOptionsIndex

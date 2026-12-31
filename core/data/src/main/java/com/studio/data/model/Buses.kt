@@ -23,6 +23,8 @@ data class Bus(
     val compReleaseMs: Float = COMP_RELEASE_DEFAULT_MS,
     val compKneeDb: Float = COMP_KNEE_DEFAULT_DB,
     val compMakeupDb: Float = COMP_MAKEUP_DEFAULT_DB,
+    /** Fader-ride volume automation (0..1.5); empty = the bus fader value. */
+    val automation: List<AutomationPoint> = emptyList(),
 )
 
 const val MAX_BUSES = 4

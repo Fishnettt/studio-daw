@@ -2,6 +2,7 @@ package com.studio.data
 
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.studio.data.model.AutomationPoint
 import com.studio.data.model.Bus
 import com.studio.data.model.COMP_ATTACK_DEFAULT_MS
 import com.studio.data.model.COMP_KNEE_DEFAULT_DB
@@ -30,6 +31,7 @@ class BusFxTest {
         assertEquals(COMP_RELEASE_DEFAULT_MS, bus.compReleaseMs)
         assertEquals(COMP_KNEE_DEFAULT_DB, bus.compKneeDb)
         assertEquals(COMP_MAKEUP_DEFAULT_DB, bus.compMakeupDb)
+        assertEquals(emptyList<AutomationPoint>(), bus.automation)
     }
 
     @Test fun busFxRoundTrips() {
@@ -37,6 +39,7 @@ class BusFxTest {
             id = "b1", name = "Drums", reverbSend = 0.25f, delaySend = 0.4f,
             compEnabled = true, compThresholdDb = -24f, compRatio = 6f,
             compAttackMs = 2.5f, compReleaseMs = 300f, compKneeDb = 8f, compMakeupDb = 3.5f,
+            automation = listOf(AutomationPoint(0L, 1f), AutomationPoint(2000L, 0.25f)),
         )
         val p = Project(
             id = "p", name = "Mix", createdAt = 1, modifiedAt = 2, buses = listOf(bus),
@@ -44,5 +47,19 @@ class BusFxTest {
         val back = adapter.fromJson(adapter.toJson(p))!!
         assertEquals(bus, back.buses.first())
         assertEquals(p, back)
+    }
+
+    @Test fun busAutomationExtendsProjectAutomationEnd() {
+        val p = Project(
+            id = "p", name = "Mix", createdAt = 1, modifiedAt = 2,
+            buses = listOf(
+                Bus(
+                    id = "b1", name = "Drums",
+                    automation = listOf(AutomationPoint(500L, 1f), AutomationPoint(9000L, 0.5f)),
+                ),
+            ),
+            masterAutomation = listOf(AutomationPoint(1000L, 1f)),
+        )
+        assertEquals(9000L, p.automationEndMs())
     }
 }

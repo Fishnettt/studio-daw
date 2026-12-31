@@ -1097,6 +1097,19 @@ fun EditorScreen(
         }
     }
 
+    fun setBusAutomation(index: Int, raw: List<AutomationPoint>) {
+        val current = project ?: return
+        val bus = current.buses.getOrNull(index) ?: return
+        val points = raw.normalizedAutomation(0f, 1.5f)
+        if (points == bus.automation) return
+        project = store.saveProject(current.updateBus(bus.id) { it.copy(automation = points) })
+        status = if (points.isEmpty()) {
+            "Bus automation cleared on " + bus.name.ifBlank { "Bus " + (index + 1) } + "."
+        } else {
+            "Automation: " + points.size + " points · " + bus.name.ifBlank { "Bus " + (index + 1) } + "."
+        }
+    }
+
     fun renameTrack(index: Int, newName: String) {
         val current = project ?: return
         val track = current.tracks.getOrNull(index) ?: return
@@ -2731,6 +2744,9 @@ fun EditorScreen(
                         onBusToggleSolo = { index -> toggleBusSolo(index) },
                         onBusEqChange = { index, low, mid, high -> changeBusEq(index, low, mid, high) },
                         onBusFxChange = { index, updated -> updateBusFx(index, updated) },
+                        onBusAutomationChange = { index, points -> setBusAutomation(index, points) },
+                        playheadMs = playheadMs,
+                        projectDurationMs = projectTransportMs(current),
                         onBusRename = { index, name -> renameBus(index, name) },
                         onBusDelete = { index -> deleteBus(index) },
                         locked = recording || exporting,
@@ -3839,7 +3855,12 @@ private fun projectStructureKey(project: Project): String = buildString {
         }
     }
     append("|busids:")
-    project.buses.take(MAX_BUSES).forEach { bus -> append(bus.id).append(',') }
+    project.buses.take(MAX_BUSES).forEach { bus ->
+        append(bus.id).append(',')
+        bus.automation.forEach { point ->
+            append(point.timeMs).append(':').append(point.gain).append(';')
+        }
+    }
     append("|mtrim:").append(project.masteringGainDb)
     append("|mauto")
     project.masterAutomation.forEach { point ->
@@ -3884,7 +3905,7 @@ private fun safeExportName(project: Project): String = project.name.trim().lower
     .take(32)
 
 private fun appendBusLines(sb: StringBuilder, project: Project) {
-    project.buses.take(MAX_BUSES).forEach { bus ->
+    project.buses.take(MAX_BUSES).forEachIndexed { index, bus ->
         sb.append("BUS\t").append(bus.volume.coerceIn(0f, 1f)).append('\t')
         sb.append(bus.pan.coerceIn(-1f, 1f)).append('\t')
         sb.append(if (bus.muted) '1' else '0').append('\t')
@@ -3901,6 +3922,10 @@ private fun appendBusLines(sb: StringBuilder, project: Project) {
         sb.append(bus.compReleaseMs.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS)).append('\t')
         sb.append(bus.compKneeDb.coerceIn(0f, COMP_KNEE_MAX_DB)).append('\t')
         sb.append(bus.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB)).append('\n')
+        bus.automation.normalizedAutomation(0f, 1.5f).forEach { point ->
+            sb.append("BUS_AUTO\t").append(index).append('\t')
+                .append(point.timeMs).append('\t').append(point.gain).append('\n')
+        }
     }
 }
 

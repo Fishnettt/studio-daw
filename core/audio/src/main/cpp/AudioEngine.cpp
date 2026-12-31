@@ -289,6 +289,7 @@ struct Timeline {
         float compKneeDb = 0.0f;
         float compMakeupDb = 0.0f;
         StudioCompressor comp;
+        std::vector<std::pair<int64_t, float>> automation;
     };
     struct Clip {
         int trackIndex = 0;
@@ -580,6 +581,19 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 const float gain = std::clamp(std::strtof(tokens[2].c_str(), nullptr), 0.0f, 2.0f);
                 timeline->masterAuto.emplace_back(
                     static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)), gain);
+            }
+        } else if (tokens[0] == "BUS_AUTO") {
+            // BUS_AUTO, busIndex, timeMs, gain: one bus fader breakpoint.
+            if (tokens.size() >= 4 && timeline->busCount > 0) {
+                const long busIndex = std::strtol(tokens[1].c_str(), nullptr, 10);
+                if (busIndex >= 0 && busIndex < timeline->busCount) {
+                    const double timeMs = std::strtod(tokens[2].c_str(), nullptr);
+                    const float gain = std::clamp(
+                        std::strtof(tokens[3].c_str(), nullptr), 0.0f, 1.5f);
+                    timeline->buses[busIndex].automation.emplace_back(
+                        static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)),
+                        gain);
+                }
             }
         } else if (tokens[0] == "AUTO") {
             // AUTO, trackIndex, timeMs, gain: one volume-automation breakpoint.
@@ -891,6 +905,9 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
         }
     };
     sortLane(timeline->masterAuto);
+    for (int b = 0; b < timeline->busCount && b < kMaxBuses; ++b) {
+        sortLane(timeline->buses[b].automation);
+    }
     for (int t = 0; t < timeline->trackCount; ++t) {
         sortLane(timeline->tracks[t].automation);
         sortLane(timeline->tracks[t].panAuto);
@@ -1906,41 +1923,43 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const float gr = gain * std::sin(angle) * kCentreGain;
         const float revSend = std::clamp(bus.reverbSend, 0.0f, 1.0f);
         const float dlySend = std::clamp(bus.delaySend, 0.0f, 1.0f);
+        const bool busAutoOn = !bus.automation.empty();
+        const float busA0 = busAutoOn
+            ? std::clamp(automationGainAt(bus.automation, blockStartFrame), 0.0f, 1.5f)
+            : 1.0f;
+        const float busA1 = busAutoOn
+            ? std::clamp(automationGainAt(bus.automation, blockEndFrame), 0.0f, 1.5f)
+            : 1.0f;
+        const float invBusFrames = frames > 0 ? 1.0f / static_cast<float>(frames) : 0.0f;
+        const bool deferred = beatBusDeferred[b];
         float busPeakValue = 0.0f;
-        if (beatBusDeferred[b]) {
-            // The bus carrying the beat is held back until after the ducking
-            // pass so the sidechain pump never ducks the drums themselves.
-            for (size_t i = 0; i < samples; i += 2) {
-                const float l = buf[i] * gl;
-                const float r = buf[i + 1] * gr;
+        // The bus carrying the beat is held back until after the ducking
+        // pass so the sidechain pump never ducks the drums themselves.
+        for (uint32_t k = 0; k < frames; ++k) {
+            const size_t i = static_cast<size_t>(k) * 2;
+            const float ag = busAutoOn
+                ? busA0 + (busA1 - busA0) * (static_cast<float>(k) * invBusFrames)
+                : 1.0f;
+            const float bgl = gl * ag;
+            const float bgr = gr * ag;
+            const float l = buf[i] * bgl;
+            const float r = buf[i + 1] * bgr;
+            if (deferred) {
                 buf[i] = l;
                 buf[i + 1] = r;
-                if (revSend > 0.0f) {
-                    reverbIn[i] += l * revSend;
-                    reverbIn[i + 1] += r * revSend;
-                }
-                if (dlySend > 0.0f) {
-                    delayIn[i] += l * dlySend;
-                    delayIn[i + 1] += r * dlySend;
-                }
-                busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
-            }
-        } else {
-            for (size_t i = 0; i < samples; i += 2) {
-                const float l = buf[i] * gl;
-                const float r = buf[i + 1] * gr;
+            } else {
                 dst[i] += l;
                 dst[i + 1] += r;
-                if (revSend > 0.0f) {
-                    reverbIn[i] += l * revSend;
-                    reverbIn[i + 1] += r * revSend;
-                }
-                if (dlySend > 0.0f) {
-                    delayIn[i] += l * dlySend;
-                    delayIn[i + 1] += r * dlySend;
-                }
-                busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
             }
+            if (revSend > 0.0f) {
+                reverbIn[i] += l * revSend;
+                reverbIn[i + 1] += r * revSend;
+            }
+            if (dlySend > 0.0f) {
+                delayIn[i] += l * dlySend;
+                delayIn[i + 1] += r * dlySend;
+            }
+            busPeakValue = std::max(busPeakValue, std::max(std::fabs(l), std::fabs(r)));
         }
         if (writeMeters) {
             const float prev = mBusPeak[b].load(std::memory_order_relaxed);
