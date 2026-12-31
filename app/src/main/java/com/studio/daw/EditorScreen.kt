@@ -101,6 +101,13 @@ import com.studio.data.model.cleanPresetName
 import com.studio.data.model.toPreset
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.BEAT_SOUNDS
+import com.studio.data.model.COMP_ATTACK_DEFAULT_MS
+import com.studio.data.model.COMP_ATTACK_MAX_MS
+import com.studio.data.model.COMP_ATTACK_MIN_MS
+import com.studio.data.model.COMP_KNEE_MAX_DB
+import com.studio.data.model.COMP_MAKEUP_MAX_DB
+import com.studio.data.model.COMP_RELEASE_MAX_MS
+import com.studio.data.model.COMP_RELEASE_MIN_MS
 import com.studio.data.model.GATE_ATTACK_MAX_MS
 import com.studio.data.model.GATE_ATTACK_MIN_MS
 import com.studio.data.model.GATE_DEFAULT_RANGE_DB
@@ -342,6 +349,33 @@ fun EditorScreen(
             it.copy(compEnabled = enabled, compThresholdDb = t, compRatio = r)
         }
         AudioEngine.setTrackComp(index, enabled, t, r)
+    }
+
+    fun changeCompAttack(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(COMP_ATTACK_MIN_MS, COMP_ATTACK_MAX_MS)
+        mutateTrack(index) { it.copy(compAttackMs = v) } ?: return
+        AudioEngine.setTrackCompTiming(index, v, track.compReleaseMs, track.compKneeDb)
+    }
+
+    fun changeCompRelease(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS)
+        mutateTrack(index) { it.copy(compReleaseMs = v) } ?: return
+        AudioEngine.setTrackCompTiming(index, track.compAttackMs, v, track.compKneeDb)
+    }
+
+    fun changeCompKnee(index: Int, value: Float) {
+        val track = project?.tracks?.getOrNull(index) ?: return
+        val v = value.coerceIn(0f, COMP_KNEE_MAX_DB)
+        mutateTrack(index) { it.copy(compKneeDb = v) } ?: return
+        AudioEngine.setTrackCompTiming(index, track.compAttackMs, track.compReleaseMs, v)
+    }
+
+    fun changeCompMakeup(index: Int, value: Float) {
+        val v = value.coerceIn(0f, COMP_MAKEUP_MAX_DB)
+        mutateTrack(index) { it.copy(compMakeupDb = v) } ?: return
+        AudioEngine.setTrackCompMakeup(index, v)
     }
 
     fun changeCompEnabled(index: Int, enabled: Boolean) {
@@ -2715,6 +2749,10 @@ fun EditorScreen(
                         onCompEnabledChange = { index, enabled -> changeCompEnabled(index, enabled) },
                         onCompThresholdChange = { index, value -> changeCompThreshold(index, value) },
                         onCompRatioChange = { index, value -> changeCompRatio(index, value) },
+                        onCompAttackChange = { index, value -> changeCompAttack(index, value) },
+                        onCompReleaseChange = { index, value -> changeCompRelease(index, value) },
+                        onCompKneeChange = { index, value -> changeCompKnee(index, value) },
+                        onCompMakeupChange = { index, value -> changeCompMakeup(index, value) },
                         limiterEnabled = current.limiterEnabled,
                         limiterCeilingDb = current.limiterCeilingDb,
                         limiterReleaseMs = current.limiterReleaseMs,
@@ -3896,7 +3934,11 @@ private fun appendTrackLine(sb: StringBuilder, track: Track, busIndex: Int = 0) 
     sb.append(track.gateRangeDb.coerceIn(GATE_MIN_DB, GATE_MAX_DB)).append('\t')
     sb.append(track.gateAttackMs.coerceIn(GATE_ATTACK_MIN_MS, GATE_ATTACK_MAX_MS)).append('\t')
     sb.append(track.gateHoldMs.coerceIn(GATE_HOLD_MIN_MS, GATE_HOLD_MAX_MS)).append('\t')
-    sb.append(track.gateReleaseMs.coerceIn(GATE_RELEASE_MIN_MS, GATE_RELEASE_MAX_MS)).append('\n')
+    sb.append(track.gateReleaseMs.coerceIn(GATE_RELEASE_MIN_MS, GATE_RELEASE_MAX_MS)).append('\t')
+    sb.append(track.compAttackMs.coerceIn(COMP_ATTACK_MIN_MS, COMP_ATTACK_MAX_MS)).append('\t')
+    sb.append(track.compReleaseMs.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS)).append('\t')
+    sb.append(track.compKneeDb.coerceIn(0f, COMP_KNEE_MAX_DB)).append('\t')
+    sb.append(track.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB)).append('\n')
 }
 
 private fun appendTrackClips(

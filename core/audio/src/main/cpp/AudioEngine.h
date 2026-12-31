@@ -102,6 +102,8 @@ public:
     bool setTrackGateEnabled(int index, bool enabled);
     bool setTrackGate(int index, float thresholdDb, float rangeDb);
     bool setTrackGateTiming(int index, float attackMs, float holdMs, float releaseMs);
+    bool setTrackCompTiming(int index, float attackMs, float releaseMs, float kneeDb);
+    bool setTrackCompMakeup(int index, float makeupDb);
     bool setTrackDeEss(int index, float amount);
     bool setLimiterEnabled(bool enabled);
     /** Sets the master limiter ceiling (-6..0 dBFS) and release (20..500 ms). */

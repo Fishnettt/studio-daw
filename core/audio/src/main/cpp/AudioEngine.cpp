@@ -237,6 +237,10 @@ struct Timeline {
         bool compEnabled = false;
         float compThresholdDb = -18.0f;
         float compRatio = 4.0f;
+        float compAttackMs = 10.0f;
+        float compReleaseMs = 140.0f;
+        float compKneeDb = 0.0f;
+        float compMakeupDb = 0.0f;
         StudioCompressor comp;
         // Pre-compressor de-esser insert (0 = bypass, 1 = full sibilance taming).
         float deEssAmount = 0.0f;
@@ -441,6 +445,17 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 mix.compEnabled = std::strtol(tokens[10].c_str(), nullptr, 10) != 0;
                 mix.compThresholdDb = std::clamp(std::strtof(tokens[11].c_str(), nullptr), -60.0f, 0.0f);
                 mix.compRatio = std::clamp(std::strtof(tokens[12].c_str(), nullptr), 1.0f, 20.0f);
+            }
+            if (tokens.size() >= 25) {
+                // Compressor timing/tone: attack ms / release ms / knee dB / makeup dB.
+                mix.compAttackMs = std::clamp(
+                    std::strtof(tokens[21].c_str(), nullptr), 0.5f, 100.0f);
+                mix.compReleaseMs = std::clamp(
+                    std::strtof(tokens[22].c_str(), nullptr), 20.0f, 1000.0f);
+                mix.compKneeDb = std::clamp(
+                    std::strtof(tokens[23].c_str(), nullptr), 0.0f, 24.0f);
+                mix.compMakeupDb = std::clamp(
+                    std::strtof(tokens[24].c_str(), nullptr), 0.0f, 24.0f);
             }
             if (tokens.size() >= 14) {
                 // Vocal chain format adds the de-esser amount after the compressor.
@@ -1134,6 +1149,25 @@ bool AudioEngine::setTrackGateTiming(int index, float attackMs, float holdMs,
                        std::clamp(releaseMs, 20.0f, 1000.0f));
 }
 
+bool AudioEngine::setTrackCompTiming(int index, float attackMs, float releaseMs,
+                                     float kneeDb) {
+    if (index < 0 || index >= kMaxTracks) {
+        return false;
+    }
+    return pushCommand(CommandType::SetTrackCompTiming, index,
+                       std::clamp(attackMs, 0.5f, 100.0f), 0,
+                       std::clamp(releaseMs, 20.0f, 1000.0f),
+                       std::clamp(kneeDb, 0.0f, 24.0f));
+}
+
+bool AudioEngine::setTrackCompMakeup(int index, float makeupDb) {
+    if (index < 0 || index >= kMaxTracks) {
+        return false;
+    }
+    return pushCommand(CommandType::SetTrackCompMakeup, index,
+                       std::clamp(makeupDb, 0.0f, 24.0f));
+}
+
 bool AudioEngine::setTrackDeEss(int index, float amount) {
     return pushCommand(CommandType::SetTrackDeEss, index,
                        std::clamp(amount, 0.0f, 1.0f));
@@ -1479,7 +1513,9 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             mix.deEss.process(trackScratch, frames, mix.deEssAmount);
         }
         if (mix.compEnabled) {
-            mix.comp.process(trackScratch, frames, true, mix.compThresholdDb, mix.compRatio);
+            mix.comp.process(trackScratch, frames, true, mix.compThresholdDb, mix.compRatio,
+                             mix.compAttackMs, mix.compReleaseMs, mix.compKneeDb,
+                             mix.compMakeupDb);
         }
         const float gL = gainL[t];
         const float gR = gainR[t];
@@ -2301,6 +2337,24 @@ void AudioEngine::renderLoop() {
                         mix.gateHoldMs = std::clamp(command.value2, 0.0f, 500.0f);
                         mix.gateReleaseMs = std::clamp(command.value3, 20.0f, 1000.0f);
                         if (!mix.gateEnabled) mix.gate.reset();
+                    }
+                    break;
+                }
+                case CommandType::SetTrackCompTiming: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        Timeline::TrackMix& mix = tl->tracks[command.index];
+                        mix.compAttackMs = std::clamp(command.value, 0.5f, 100.0f);
+                        mix.compReleaseMs = std::clamp(command.value2, 20.0f, 1000.0f);
+                        mix.compKneeDb = std::clamp(command.value3, 0.0f, 24.0f);
+                    }
+                    break;
+                }
+                case CommandType::SetTrackCompMakeup: {
+                    Timeline* tl = mRenderTimeline;
+                    if (tl && command.index >= 0 && command.index < tl->trackCount) {
+                        tl->tracks[command.index].compMakeupDb =
+                            std::clamp(command.value, 0.0f, 24.0f);
                     }
                     break;
                 }

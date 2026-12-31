@@ -112,17 +112,22 @@ struct StudioCompressor {
     }
 
     void process(float* io, uint32_t frames, bool enabled, float thresholdDb,
-                 float ratio) noexcept {
+                 float ratio, float attackMs = 10.0f, float releaseMs = 140.0f,
+                 float kneeDb = 0.0f, float makeupDb = 0.0f) noexcept {
         if (!enabled) {
             reset();
             return;
         }
         constexpr float kSampleRate = 48000.0f;
         const float chunkSec = static_cast<float>(kChunk) / kSampleRate;
-        const float envAttack = std::exp(-chunkSec / 0.008f);
-        const float envRelease = std::exp(-chunkSec / 0.080f);
-        const float gainAttack = std::exp(-chunkSec / 0.010f);
-        const float gainRelease = std::exp(-chunkSec / 0.140f);
+        const float attack = std::clamp(attackMs, 0.5f, 100.0f);
+        const float release = std::clamp(releaseMs, 20.0f, 1000.0f);
+        const float knee = std::clamp(kneeDb, 0.0f, 24.0f);
+        const float makeup = std::clamp(makeupDb, 0.0f, 24.0f);
+        const float envAttack = std::exp(-chunkSec / (attack * 0.001f));
+        const float envRelease = std::exp(-chunkSec / (release * 0.001f));
+        const float gainAttack = envAttack;
+        const float gainRelease = envRelease;
         const float invRatio = 1.0f / std::max(1.0f, ratio);
         for (uint32_t start = 0; start < frames; start += kChunk) {
             const uint32_t n = std::min(static_cast<uint32_t>(kChunk), frames - start);
@@ -135,10 +140,20 @@ struct StudioCompressor {
             envelope = envCoeff * envelope + (1.0f - envCoeff) * peak;
             const float envDb = 20.0f * std::log10(std::max(envelope, 1e-5f));
             const float over = envDb - thresholdDb;
-            const float targetDb = over > 0.0f ? -over * (1.0f - invRatio) : 0.0f;
+            float targetDb = 0.0f;
+            if (knee <= 0.0f) {
+                targetDb = over > 0.0f ? -over * (1.0f - invRatio) : 0.0f;
+            } else if (2.0f * over < -knee) {
+                targetDb = 0.0f;
+            } else if (2.0f * std::fabs(over) <= knee) {
+                const float x = over + knee * 0.5f;
+                targetDb = -(1.0f - invRatio) * x * x / (2.0f * knee);
+            } else {
+                targetDb = -over * (1.0f - invRatio);
+            }
             const float gainCoeff = targetDb < gainDb ? gainAttack : gainRelease;
             gainDb = gainCoeff * gainDb + (1.0f - gainCoeff) * targetDb;
-            const float g = std::pow(10.0f, gainDb / 20.0f);
+            const float g = std::pow(10.0f, (gainDb + makeup) / 20.0f);
             for (uint32_t k = 0; k < n; ++k) {
                 const size_t i = static_cast<size_t>(start + k) * 2;
                 io[i] *= g;

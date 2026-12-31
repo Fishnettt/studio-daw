@@ -215,6 +215,34 @@ int main() {
         comp.reset();
         comp.process(bypass.data(), frames, false, -18.0f, 4.0f);
         CHECK(std::fabs(bypass[(frames - 1) * 2] - 0.5f) < 1e-6f);
+
+        // Makeup gain scales the compressed output without changing detection.
+        std::vector<float> flat(frames * 2, 0.5f);
+        std::vector<float> lifted(frames * 2, 0.5f);
+        comp.reset();
+        comp.process(flat.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 0.0f, 0.0f);
+        comp.reset();
+        comp.process(lifted.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 0.0f, 6.0f);
+        const float ratio = lifted[(frames - 1) * 2] / flat[(frames - 1) * 2];
+        CHECK(std::fabs(ratio - 1.995f) < 0.05f);
+
+        // Soft knee reduces gain reduction just above threshold.
+        std::vector<float> hard(frames * 2, 0.2f);
+        std::vector<float> soft(frames * 2, 0.2f);
+        comp.reset();
+        comp.process(hard.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 0.0f, 0.0f);
+        comp.reset();
+        comp.process(soft.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 12.0f, 0.0f);
+        CHECK(std::fabs(soft[(frames - 1) * 2]) > std::fabs(hard[(frames - 1) * 2]));
+
+        // Faster attack clamps a step sooner than a slow attack.
+        std::vector<float> fast(frames * 2, 0.5f);
+        std::vector<float> slow(frames * 2, 0.5f);
+        comp.reset();
+        comp.process(fast.data(), frames, true, -18.0f, 4.0f, 1.0f, 140.0f, 0.0f, 0.0f);
+        comp.reset();
+        comp.process(slow.data(), frames, true, -18.0f, 4.0f, 100.0f, 140.0f, 0.0f, 0.0f);
+        CHECK(std::fabs(fast[(frames - 1) * 2]) < std::fabs(slow[(frames - 1) * 2]));
     }
 
     // Independent pitch shift: time preserved, octave up, identity at 1.0,

@@ -52,6 +52,16 @@ import androidx.compose.ui.unit.sp
 import com.studio.audio.AudioEngine
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Bus
+import com.studio.data.model.COMP_ATTACK_DEFAULT_MS
+import com.studio.data.model.COMP_ATTACK_MAX_MS
+import com.studio.data.model.COMP_ATTACK_MIN_MS
+import com.studio.data.model.COMP_KNEE_DEFAULT_DB
+import com.studio.data.model.COMP_KNEE_MAX_DB
+import com.studio.data.model.COMP_MAKEUP_DEFAULT_DB
+import com.studio.data.model.COMP_MAKEUP_MAX_DB
+import com.studio.data.model.COMP_RELEASE_DEFAULT_MS
+import com.studio.data.model.COMP_RELEASE_MAX_MS
+import com.studio.data.model.COMP_RELEASE_MIN_MS
 import com.studio.data.model.MAX_BUSES
 import com.studio.data.model.MAX_TRACKS
 import com.studio.data.model.Track
@@ -114,6 +124,10 @@ fun MixerPanel(
     onCompEnabledChange: (Int, Boolean) -> Unit,
     onCompThresholdChange: (Int, Float) -> Unit,
     onCompRatioChange: (Int, Float) -> Unit,
+    onCompAttackChange: (Int, Float) -> Unit = { _, _ -> },
+    onCompReleaseChange: (Int, Float) -> Unit = { _, _ -> },
+    onCompKneeChange: (Int, Float) -> Unit = { _, _ -> },
+    onCompMakeupChange: (Int, Float) -> Unit = { _, _ -> },
     onGateEnabledChange: (Int, Boolean) -> Unit = { _, _ -> },
     onGateThresholdChange: (Int, Float) -> Unit = { _, _ -> },
     onGateRangeChange: (Int, Float) -> Unit = { _, _ -> },
@@ -366,6 +380,10 @@ fun MixerPanel(
             onEnabledChange = { enabled -> onCompEnabledChange(compingIndex, enabled) },
             onThresholdChange = { value -> onCompThresholdChange(compingIndex, value) },
             onRatioChange = { value -> onCompRatioChange(compingIndex, value) },
+            onAttackChange = { value -> onCompAttackChange(compingIndex, value) },
+            onReleaseChange = { value -> onCompReleaseChange(compingIndex, value) },
+            onKneeChange = { value -> onCompKneeChange(compingIndex, value) },
+            onMakeupChange = { value -> onCompMakeupChange(compingIndex, value) },
             onDeEssChange = { value -> onDeEssChange(compingIndex, value) },
             onGateEnabledChange = { enabled -> onGateEnabledChange(compingIndex, enabled) },
             onGateThresholdChange = { value -> onGateThresholdChange(compingIndex, value) },
@@ -1230,6 +1248,10 @@ private fun CompDialog(
     onEnabledChange: (Boolean) -> Unit,
     onThresholdChange: (Float) -> Unit,
     onRatioChange: (Float) -> Unit,
+    onAttackChange: (Float) -> Unit,
+    onReleaseChange: (Float) -> Unit,
+    onKneeChange: (Float) -> Unit,
+    onMakeupChange: (Float) -> Unit,
     onDeEssChange: (Float) -> Unit,
     onGateEnabledChange: (Boolean) -> Unit,
     onGateThresholdChange: (Float) -> Unit,
@@ -1397,7 +1419,7 @@ private fun CompDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (track.compEnabled) {
-                        "Threshold sets where compression starts, ratio how far loud peaks are turned down. Attack 10 ms, release 140 ms. The fader stays your level control."
+                        "Threshold sets where compression starts and ratio how far loud peaks turn down. Attack and release set how fast it clamps and lets go, knee softens the onset, makeup restores level after compression."
                     } else {
                         "Switch on to shape the level. Threshold and ratio are remembered while off."
                     },
@@ -1428,6 +1450,54 @@ private fun CompDialog(
                     desc = "Compressor ratio ${String.format(Locale.US, "%.1f", track.compRatio)} to one",
                     onChange = onRatioChange,
                 )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Attack",
+                    valueText = if (track.compAttackMs < 10f) String.format(Locale.US, "%.1f ms", track.compAttackMs) else track.compAttackMs.roundToInt().toString() + " ms",
+                    value = track.compAttackMs.coerceIn(COMP_ATTACK_MIN_MS, COMP_ATTACK_MAX_MS),
+                    range = COMP_ATTACK_MIN_MS..COMP_ATTACK_MAX_MS,
+                    steps = 198,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor attack ${track.compAttackMs.roundToInt()} milliseconds",
+                    onChange = onAttackChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Release",
+                    valueText = track.compReleaseMs.roundToInt().toString() + " ms",
+                    value = track.compReleaseMs.coerceIn(COMP_RELEASE_MIN_MS, COMP_RELEASE_MAX_MS),
+                    range = COMP_RELEASE_MIN_MS..COMP_RELEASE_MAX_MS,
+                    steps = 97,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor release ${track.compReleaseMs.roundToInt()} milliseconds",
+                    onChange = onReleaseChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Knee",
+                    valueText = track.compKneeDb.roundToInt().toString() + " dB",
+                    value = track.compKneeDb.coerceIn(0f, COMP_KNEE_MAX_DB),
+                    range = 0f..COMP_KNEE_MAX_DB,
+                    steps = 23,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor knee ${track.compKneeDb.roundToInt()} decibels",
+                    onChange = onKneeChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                CompSlider(
+                    label = "Makeup",
+                    valueText = String.format(Locale.US, "%.1f dB", track.compMakeupDb),
+                    value = track.compMakeupDb.coerceIn(0f, COMP_MAKEUP_MAX_DB),
+                    range = 0f..COMP_MAKEUP_MAX_DB,
+                    steps = 47,
+                    color = color,
+                    enabled = track.compEnabled,
+                    desc = "Compressor makeup ${String.format(Locale.US, "%.1f", track.compMakeupDb)} decibels",
+                    onChange = onMakeupChange,
+                )
                 Spacer(Modifier.height(12.dp))
                 CompSlider(
                     label = "De-ess",
@@ -1457,6 +1527,10 @@ private fun CompDialog(
                 TextButton(onClick = {
                     onThresholdChange(-18f)
                     onRatioChange(4f)
+                    onAttackChange(COMP_ATTACK_DEFAULT_MS)
+                    onReleaseChange(COMP_RELEASE_DEFAULT_MS)
+                    onKneeChange(COMP_KNEE_DEFAULT_DB)
+                    onMakeupChange(COMP_MAKEUP_DEFAULT_DB)
                     onDeEssChange(0f)
                 }) {
                     Text(

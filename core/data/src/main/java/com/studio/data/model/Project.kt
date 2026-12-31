@@ -341,6 +341,16 @@ const val GATE_DEFAULT_HOLD_MS = 0f
 const val GATE_RELEASE_MIN_MS = 20f
 const val GATE_RELEASE_MAX_MS = 1000f
 const val GATE_DEFAULT_RELEASE_MS = 120f
+const val COMP_ATTACK_MIN_MS = 0.5f
+const val COMP_ATTACK_MAX_MS = 100f
+const val COMP_ATTACK_DEFAULT_MS = 10f
+const val COMP_RELEASE_MIN_MS = 20f
+const val COMP_RELEASE_MAX_MS = 1000f
+const val COMP_RELEASE_DEFAULT_MS = 140f
+const val COMP_KNEE_MAX_DB = 24f
+const val COMP_KNEE_DEFAULT_DB = 0f
+const val COMP_MAKEUP_MAX_DB = 24f
+const val COMP_MAKEUP_DEFAULT_DB = 0f
 
 @JsonClass(generateAdapter = false)
 data class Track(
@@ -363,6 +373,10 @@ data class Track(
     val compEnabled: Boolean = false,
     val compThresholdDb: Float = -18f,
     val compRatio: Float = 4f,
+    val compAttackMs: Float = COMP_ATTACK_DEFAULT_MS,
+    val compReleaseMs: Float = COMP_RELEASE_DEFAULT_MS,
+    val compKneeDb: Float = COMP_KNEE_DEFAULT_DB,
+    val compMakeupDb: Float = COMP_MAKEUP_DEFAULT_DB,
     /** When frozen, playback/export uses the rendered mixdown instead of the live chain. */
     val frozen: Boolean = false,
     /** Project-relative path of the frozen mixdown WAV, when frozen. */
