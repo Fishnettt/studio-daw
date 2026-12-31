@@ -275,10 +275,12 @@ int main() {
             truePeak[n * 2] = truePeak[n * 2 + 1] = v;
         }
         StudioLimiter a, b;
-        a.process(samplePeak.data(), frames, true, 0.8f, 0.9999f, false, 0.0f);
-        b.process(truePeak.data(), frames, true, 0.8f, 0.9999f, true, 0.0f);
-        CHECK(std::fabs(samplePeak[(frames - 1) * 2]) > 0.70f);
-        CHECK(std::fabs(truePeak[(frames - 1) * 2]) < 0.70f);
+        // Sample peaks are 0.5 while the inter-sample peak is ~0.707; a 0.55 ceiling
+        // is above every sample yet below the true peak.
+        a.process(samplePeak.data(), frames, true, 0.55f, 0.9999f, false, 0.0f);
+        b.process(truePeak.data(), frames, true, 0.55f, 0.9999f, true, 0.0f);
+        CHECK(std::fabs(samplePeak[(frames - 1) * 2]) > 0.49f);
+        CHECK(std::fabs(truePeak[(frames - 1) * 2]) < 0.49f);
     }
 
     // Independent pitch shift: time preserved, octave up, identity at 1.0,
