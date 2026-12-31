@@ -2326,122 +2326,31 @@ fun EditorScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // --- Top bar: back, project name, undo/redo, overflow menu ---
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .background(StudioSurface)
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StudioIconButton(
-                        kind = StudioIconKind.Back,
-                        contentDescription = "Back to projects",
-                        onClick = { leaveEditor() },
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(enabled = !recording) { renameProjectOpen = true }
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = current.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = StudioTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LedDot(
-                                color = when {
-                                    countingIn -> StudioMeterMid
-                                    recording -> Accent
-                                    else -> StudioMeterLow
-                                },
-                                size = 4.dp,
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = when {
-                                    countingIn -> "COUNT-IN"
-                                    recording -> "RECORDING"
-                                    else -> "SAVED"
-                                },
-                                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
-                                color = when {
-                                    countingIn -> StudioMeterMid
-                                    recording -> Accent
-                                    else -> StudioTextSecondary
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    StudioIconButton(
-                        kind = StudioIconKind.Undo,
-                        contentDescription = "Undo",
-                        onClick = { undo() },
-                        enabled = undoStack.isNotEmpty() && !recording,
-                    )
-                    StudioIconButton(
-                        kind = StudioIconKind.Redo,
-                        contentDescription = "Redo",
-                        onClick = { redo() },
-                        enabled = redoStack.isNotEmpty() && !recording,
-                    )
-                    Box {
-                        StudioIconButton(
-                            kind = StudioIconKind.More,
-                            contentDescription = "Project menu",
-                            onClick = { menuOpen = true },
-                        )
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                            containerColor = StudioPanelRaised,
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Export audio…", color = StudioTextPrimary) },
-                                onClick = { menuOpen = false; exportOptionsOpen = true },
-                                enabled = !recording && !exporting,
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Version history", color = StudioTextPrimary) },
-                                enabled = !recording && !exporting,
-                                onClick = {
-                                    menuOpen = false
-                                    historyVersions = store.listVersions(current.id)
-                                    historyOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add track", color = StudioTextPrimary) },
-                                enabled = current.tracks.size < MAX_TRACKS && !recording,
-                                onClick = { menuOpen = false; newTrackOpen = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Project settings", color = StudioTextPrimary) },
-                                onClick = { menuOpen = false; settingsOpen = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Rename project", color = StudioTextPrimary) },
-                                enabled = !recording,
-                                onClick = { menuOpen = false; renameProjectOpen = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Help & tips", color = StudioTextPrimary) },
-                                onClick = { menuOpen = false; helpOpen = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Close project", color = StudioTextPrimary) },
-                                onClick = { menuOpen = false; leaveEditor() },
-                            )
-                        }
-                    }
-                }
+                EditorTopBar(
+                    projectName = current.name,
+                    countingIn = countingIn,
+                    recording = recording,
+                    exporting = exporting,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                    canAddTrack = current.tracks.size < MAX_TRACKS,
+                    menuOpen = menuOpen,
+                    onBack = { leaveEditor() },
+                    onRename = { renameProjectOpen = true },
+                    onUndo = { undo() },
+                    onRedo = { redo() },
+                    onMenuOpen = { menuOpen = true },
+                    onMenuDismiss = { menuOpen = false },
+                    onExport = { exportOptionsOpen = true },
+                    onHistory = {
+                        historyVersions = store.listVersions(current.id)
+                        historyOpen = true
+                    },
+                    onAddTrack = { newTrackOpen = true },
+                    onSettings = { settingsOpen = true },
+                    onHelp = { helpOpen = true },
+                    onClose = { leaveEditor() },
+                )
                 Hairline()
 
                 // --- Deck readout: position, bar/beat, tempo ---
@@ -4453,3 +4362,141 @@ internal fun importWav(
 private fun nextTrackColor(tracks: List<Track>): Int =
     (0 until TrackColors.size).firstOrNull { c -> tracks.none { it.colorIndex == c } }
         ?: (tracks.size % TrackColors.size)
+
+@Composable
+private fun EditorTopBar(
+    projectName: String,
+    countingIn: Boolean,
+    recording: Boolean,
+    exporting: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    canAddTrack: Boolean,
+    menuOpen: Boolean,
+    onBack: () -> Unit,
+    onRename: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onMenuOpen: () -> Unit,
+    onMenuDismiss: () -> Unit,
+    onExport: () -> Unit,
+    onHistory: () -> Unit,
+    onAddTrack: () -> Unit,
+    onSettings: () -> Unit,
+    onHelp: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .background(StudioSurface)
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StudioIconButton(
+            kind = StudioIconKind.Back,
+            contentDescription = "Back to projects",
+            onClick = onBack,
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(enabled = !recording) { onRename() }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = projectName,
+                style = MaterialTheme.typography.titleSmall,
+                color = StudioTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LedDot(
+                    color = when {
+                        countingIn -> StudioMeterMid
+                        recording -> Accent
+                        else -> StudioMeterLow
+                    },
+                    size = 4.dp,
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = when {
+                        countingIn -> "COUNT-IN"
+                        recording -> "RECORDING"
+                        else -> "SAVED"
+                    },
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.2.sp),
+                    color = when {
+                        countingIn -> StudioMeterMid
+                        recording -> Accent
+                        else -> StudioTextSecondary
+                    },
+                    maxLines = 1,
+                )
+            }
+        }
+        StudioIconButton(
+            kind = StudioIconKind.Undo,
+            contentDescription = "Undo",
+            onClick = onUndo,
+            enabled = canUndo && !recording,
+        )
+        StudioIconButton(
+            kind = StudioIconKind.Redo,
+            contentDescription = "Redo",
+            onClick = onRedo,
+            enabled = canRedo && !recording,
+        )
+        Box {
+            StudioIconButton(
+                kind = StudioIconKind.More,
+                contentDescription = "Project menu",
+                onClick = onMenuOpen,
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = onMenuDismiss,
+                containerColor = StudioPanelRaised,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Export audio…", color = StudioTextPrimary) },
+                    onClick = { onMenuDismiss(); onExport() },
+                    enabled = !recording && !exporting,
+                )
+                DropdownMenuItem(
+                    text = { Text("Version history", color = StudioTextPrimary) },
+                    enabled = !recording && !exporting,
+                    onClick = { onMenuDismiss(); onHistory() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Add track", color = StudioTextPrimary) },
+                    enabled = canAddTrack && !recording,
+                    onClick = { onMenuDismiss(); onAddTrack() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Project settings", color = StudioTextPrimary) },
+                    onClick = { onMenuDismiss(); onSettings() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Rename project", color = StudioTextPrimary) },
+                    enabled = !recording,
+                    onClick = { onMenuDismiss(); onRename() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Help & tips", color = StudioTextPrimary) },
+                    onClick = { onMenuDismiss(); onHelp() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Close project", color = StudioTextPrimary) },
+                    onClick = { onMenuDismiss(); onClose() },
+                )
+            }
+        }
+    }
+
+}
