@@ -226,14 +226,14 @@ int main() {
         const float ratio = lifted[(frames - 1) * 2] / flat[(frames - 1) * 2];
         CHECK(std::fabs(ratio - 1.995f) < 0.05f);
 
-        // Soft knee reduces gain reduction just above threshold.
-        std::vector<float> hard(frames * 2, 0.2f);
-        std::vector<float> soft(frames * 2, 0.2f);
+        // Soft knee starts gentle gain reduction below threshold where hard knee does nothing.
+        std::vector<float> hard(frames * 2, 0.1f);
+        std::vector<float> soft(frames * 2, 0.1f);
         comp.reset();
         comp.process(hard.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 0.0f, 0.0f);
         comp.reset();
         comp.process(soft.data(), frames, true, -18.0f, 4.0f, 10.0f, 140.0f, 12.0f, 0.0f);
-        CHECK(std::fabs(soft[(frames - 1) * 2]) > std::fabs(hard[(frames - 1) * 2]));
+        CHECK(std::fabs(soft[(frames - 1) * 2]) < std::fabs(hard[(frames - 1) * 2]));
 
         // Faster attack clamps a step sooner than a slow attack.
         std::vector<float> fast(frames * 2, 0.5f);
