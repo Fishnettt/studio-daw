@@ -29,6 +29,7 @@ import com.studio.data.model.COMP_RELEASE_MIN_MS
 import com.studio.design.StudioPanelRaised
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
+import com.studio.design.TrackColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
