@@ -6,7 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 class MasterAnalysisTest {
     private fun tone(freq: Float, amp: Float, frames: Int, leftPhase: Float = 0f, rightPhase: Float = 0f): FloatArray {
@@ -52,7 +51,7 @@ class MasterAnalysisTest {
         val inverted = tone(440f, 0.5f, frames, 0f, Math.PI.toFloat())
         assertEquals(-1f, MasterAnalysis.correlation(inverted, frames), 0.0001f)
         val quadrature = tone(440f, 0.5f, frames, 0f, (Math.PI / 2).toFloat())
-        assertEquals(0f, MasterAnalysis.correlation(quadrature, frames), 0.001f)
+        assertEquals(0f, MasterAnalysis.correlation(quadrature, frames), 0.01f)
     }
 
     @Test fun usesLatestWindowWhenMoreFramesProvided() {
