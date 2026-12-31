@@ -2421,83 +2421,14 @@ fun EditorScreen(
                 Hairline()
 
                 // --- Deck readout: position, bar/beat, tempo ---
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .background(StudioPanelSunken),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp),
-                    ) {
-                        Text(
-                            text = "POSITION",
-                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
-                            color = StudioTextSecondary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = formatTimer(playheadMs),
-                            style = StudioReadoutLarge.copy(fontSize = 21.sp, lineHeight = 24.sp),
-                            color = if (recording) Accent else StudioTextPrimary,
-                            maxLines = 1,
-                        )
-                    }
-                    DeckDivider()
-                    Column(modifier = Modifier.width(58.dp).padding(horizontal = 8.dp)) {
-                        Text(
-                            text = "BAR",
-                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
-                            color = StudioTextSecondary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = formatBarBeat(playheadMs, bpmNow, timeSigNumNow, timeSigDenNow),
-                            style = StudioReadoutMedium.copy(fontSize = 14.sp),
-                            color = StudioTextPrimary,
-                            maxLines = 1,
-                        )
-                    }
-                    DeckDivider()
-                    Column(
-                        modifier = Modifier
-                            .width(66.dp)
-                            .fillMaxHeight()
-                            .clickable { settingsOpen = true }
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = "Tempo $bpmNow BPM. Open project settings"
-                            }
-                            .padding(horizontal = 8.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = "TEMPO",
-                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
-                            color = StudioTextSecondary,
-                            maxLines = 1,
-                        )
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = "$bpmNow",
-                                style = StudioReadoutMedium.copy(fontSize = 14.sp),
-                                color = StudioTextPrimary,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "BPM",
-                                style = StudioReadoutSmall.copy(fontSize = 8.sp),
-                                color = StudioTextMuted,
-                                maxLines = 1,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
-                        }
-                    }
-                }
+                EditorDeckReadout(
+                    positionMs = playheadMs,
+                    isRecording = recording,
+                    bpm = bpmNow,
+                    timeSigNum = timeSigNumNow,
+                    timeSigDen = timeSigDenNow,
+                    onOpenSettings = { settingsOpen = true },
+                )
                 Hairline()
 
                 // --- Section tabs (Record / Mix) + Simple / Pro mode key ---
@@ -4609,6 +4540,95 @@ private fun EditorTopBar(
                 DropdownMenuItem(
                     text = { Text("Close project", color = StudioTextPrimary) },
                     onClick = { onMenuDismiss(); onClose() },
+                )
+            }
+        }
+    }
+
+}
+
+@Composable
+private fun EditorDeckReadout(
+    positionMs: Long,
+    isRecording: Boolean,
+    bpm: Int,
+    timeSigNum: Int,
+    timeSigDen: Int,
+    onOpenSettings: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .background(StudioPanelSunken),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                text = "POSITION",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            Text(
+                text = formatTimer(positionMs),
+                style = StudioReadoutLarge.copy(fontSize = 21.sp, lineHeight = 24.sp),
+                color = if (isRecording) Accent else StudioTextPrimary,
+                maxLines = 1,
+            )
+        }
+        DeckDivider()
+        Column(modifier = Modifier.width(58.dp).padding(horizontal = 8.dp)) {
+            Text(
+                text = "BAR",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            Text(
+                text = formatBarBeat(positionMs, bpm, timeSigNum, timeSigDen),
+                style = StudioReadoutMedium.copy(fontSize = 14.sp),
+                color = StudioTextPrimary,
+                maxLines = 1,
+            )
+        }
+        DeckDivider()
+        Column(
+            modifier = Modifier
+                .width(66.dp)
+                .fillMaxHeight()
+                .clickable { onOpenSettings() }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Tempo $bpm BPM. Open project settings"
+                }
+                .padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "TEMPO",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = "$bpm",
+                    style = StudioReadoutMedium.copy(fontSize = 14.sp),
+                    color = StudioTextPrimary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "BPM",
+                    style = StudioReadoutSmall.copy(fontSize = 8.sp),
+                    color = StudioTextMuted,
+                    maxLines = 1,
+                    modifier = Modifier.padding(bottom = 2.dp),
                 )
             }
         }
