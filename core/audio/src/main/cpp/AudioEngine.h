@@ -137,6 +137,9 @@ public:
     float beatPeak() const noexcept;
     float busPeak(int index) const noexcept;
     float masterPeak() const noexcept;
+    /** Copies the most recent master-output frames (interleaved stereo) for
+     *  the live analyzer; returns the number of frames copied (up to maxFrames). */
+    size_t readMasterScope(float* outStereo, size_t maxFrames) const noexcept;
 
     // Offline mixdown (P3): renders the descriptor timeline (same mixer, EQ,
     // pan, mute/solo and master gain as live playback) to a 48 kHz stereo
@@ -243,4 +246,8 @@ private:
     static constexpr int kMeterBuses = 4;
     std::atomic<float> mBusPeak[kMeterBuses]{};
     std::atomic<float> mMasterPeak{0.0f};
+    // Master scope ring for the live analyzer: audio thread writes, UI copies.
+    static constexpr size_t kScopeFrames = 8192; // ~170 ms at 48 kHz
+    std::array<float, kScopeFrames * 2> mScope{};
+    std::atomic<uint64_t> mScopeWritten{0};
 };

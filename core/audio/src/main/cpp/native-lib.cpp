@@ -519,6 +519,27 @@ Java_com_studio_audio_AudioEngine_getMasterPeak(JNIEnv* /*env*/, jobject /*thiz*
     return static_cast<jfloat>(engine().masterPeak());
 }
 
+JNIEXPORT jint JNICALL
+Java_com_studio_audio_AudioEngine_getMasterScope(JNIEnv* env, jobject /*thiz*/, jfloatArray out) {
+    if (out == nullptr) {
+        return 0;
+    }
+    const jsize len = env->GetArrayLength(out);
+    const size_t frameCapacity = static_cast<size_t>(len) / 2;
+    if (frameCapacity == 0) {
+        return 0;
+    }
+    static std::vector<float> scratch;
+    if (scratch.size() < frameCapacity * 2) {
+        scratch.resize(frameCapacity * 2);
+    }
+    const size_t frames = engine().readMasterScope(scratch.data(), frameCapacity);
+    if (frames > 0) {
+        env->SetFloatArrayRegion(out, 0, static_cast<jsize>(frames * 2), scratch.data());
+    }
+    return static_cast<jint>(frames);
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_studio_audio_AudioEngine_getPositionMs(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jlong>(engine().positionMs());

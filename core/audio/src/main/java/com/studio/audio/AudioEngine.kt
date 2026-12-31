@@ -145,6 +145,12 @@ object AudioEngine {
     external fun getMasterPeak(): Float
 
     /**
+     * Copies the most recent master output into [out] as interleaved stereo
+     * floats (L,R,L,R...). Returns the number of frames copied.
+     */
+    external fun getMasterScope(out: FloatArray): Int
+
+    /**
      * Offline mixdown: renders the timeline [descriptor] with the same mixer,
      * EQ, pan, sends, limiter and master gain as playback into a 48 kHz stereo
      * WAV at [outPath], 16 or 24 bit. Synchronous; call from a background

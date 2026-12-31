@@ -1381,6 +1381,22 @@ float AudioEngine::masterPeak() const noexcept {
     return mMasterPeak.load(std::memory_order_relaxed);
 }
 
+size_t AudioEngine::readMasterScope(float* outStereo, size_t maxFrames) const noexcept {
+    if (outStereo == nullptr || maxFrames == 0) {
+        return 0;
+    }
+    const uint64_t written = mScopeWritten.load(std::memory_order_acquire);
+    const size_t available = static_cast<size_t>(std::min<uint64_t>(written, kScopeFrames));
+    const size_t count = std::min(available, maxFrames);
+    const uint64_t start = written - count;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t src = static_cast<size_t>((start + i) % kScopeFrames) * 2;
+        outStereo[i * 2] = mScope[src];
+        outStereo[i * 2 + 1] = mScope[src + 1];
+    }
+    return count;
+}
+
 bool AudioEngine::play() {
     return pushCommand(CommandType::Play);
 }
@@ -2789,6 +2805,15 @@ void AudioEngine::renderLoop() {
         std::fill_n(block.data(), static_cast<size_t>(frames) * 2, 0.0f);
         mixBlock(block.data(), trackScratch.data(), clipScratch.data(), reverbIn.data(),
                  delayIn.data(), busScratch.data(), fx.get(), timeline, renderFrame, frames, true);
+        {
+            uint64_t written = mScopeWritten.load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < frames; ++i) {
+                const size_t pos = static_cast<size_t>((written + i) % kScopeFrames) * 2;
+                mScope[pos] = block[static_cast<size_t>(i) * 2];
+                mScope[pos + 1] = block[static_cast<size_t>(i) * 2 + 1];
+            }
+            mScopeWritten.store(written + frames, std::memory_order_release);
+        }
         if (metronomeEnabled) {
             addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats,
                          metronomeDen);
