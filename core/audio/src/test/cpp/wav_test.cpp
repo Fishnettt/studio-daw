@@ -245,6 +245,42 @@ int main() {
         CHECK(std::fabs(fast[(frames - 1) * 2]) < std::fabs(slow[(frames - 1) * 2]));
     }
 
+    // Master limiter: lookahead starts gain reduction before a sudden peak.
+    {
+        constexpr uint32_t frames = 2000;
+        std::vector<float> none(frames * 2, 0.0f);
+        std::vector<float> lead(frames * 2, 0.0f);
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float v = n < 480 ? 0.1f : 0.5f;
+            none[n * 2] = none[n * 2 + 1] = v;
+            lead[n * 2] = lead[n * 2 + 1] = v;
+        }
+        StudioLimiter a, b;
+        a.process(none.data(), frames, true, 0.25f, 0.9997f, false, 0.0f);
+        b.process(lead.data(), frames, true, 0.25f, 0.9997f, false, 2.0f);
+        CHECK(std::fabs(none[479 * 2] - 0.1f) < 1e-4f);
+        CHECK(std::fabs(lead[479 * 2]) < 0.09f);
+        CHECK(std::fabs(lead[(frames - 1) * 2]) <= 0.2501f);
+    }
+
+    // True-peak mode catches inter-sample peaks that sample-peak mode misses.
+    {
+        constexpr uint32_t frames = 4800;
+        std::vector<float> samplePeak(frames * 2, 0.0f);
+        std::vector<float> truePeak(frames * 2, 0.0f);
+        for (uint32_t n = 0; n < frames; ++n) {
+            const float v = 0.70710678f * std::sin(1.57079633f * static_cast<float>(n) +
+                                                    0.78539816f);
+            samplePeak[n * 2] = samplePeak[n * 2 + 1] = v;
+            truePeak[n * 2] = truePeak[n * 2 + 1] = v;
+        }
+        StudioLimiter a, b;
+        a.process(samplePeak.data(), frames, true, 0.8f, 0.9999f, false, 0.0f);
+        b.process(truePeak.data(), frames, true, 0.8f, 0.9999f, true, 0.0f);
+        CHECK(std::fabs(samplePeak[(frames - 1) * 2]) > 0.70f);
+        CHECK(std::fabs(truePeak[(frames - 1) * 2]) < 0.70f);
+    }
+
     // Independent pitch shift: time preserved, octave up, identity at 1.0,
     // and block-split invariance (stateless absolute-frame reading).
     const std::string pitchPath = "/tmp/studio_wav_test_pitch.wav";

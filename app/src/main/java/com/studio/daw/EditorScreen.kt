@@ -132,7 +132,11 @@ import com.studio.data.model.removeMarker
 import com.studio.data.model.renameMarker
 import com.studio.data.model.MASTER_LIMITER_CEILING_MIN_DB
 import com.studio.data.model.MASTER_LIMITER_DEFAULT_CEILING_DB
+import com.studio.data.model.MASTER_LIMITER_DEFAULT_LOOKAHEAD_MS
 import com.studio.data.model.MASTER_LIMITER_DEFAULT_RELEASE_MS
+import com.studio.data.model.MASTER_LIMITER_DEFAULT_TRUE_PEAK
+import com.studio.data.model.MASTER_LIMITER_LOOKAHEAD_MAX_MS
+import com.studio.data.model.MASTER_LIMITER_LOOKAHEAD_MIN_MS
 import com.studio.data.model.MASTER_LIMITER_RELEASE_MAX_MS
 import com.studio.data.model.MASTER_LIMITER_RELEASE_MIN_MS
 import com.studio.data.model.BeatPattern
@@ -727,7 +731,12 @@ fun EditorScreen(
         )
         if (ceiling == current.limiterCeilingDb) return
         project = store.saveProject(current.copy(limiterCeilingDb = ceiling))
-        AudioEngine.setLimiterSettings(ceiling, current.limiterReleaseMs)
+        AudioEngine.setLimiterSettings(
+            ceiling,
+            current.limiterReleaseMs,
+            current.limiterLookaheadMs,
+            current.limiterTruePeak,
+        )
     }
 
     fun changeLimiterRelease(value: Float) {
@@ -738,25 +747,64 @@ fun EditorScreen(
         )
         if (release == current.limiterReleaseMs) return
         project = store.saveProject(current.copy(limiterReleaseMs = release))
-        AudioEngine.setLimiterSettings(current.limiterCeilingDb, release)
+        AudioEngine.setLimiterSettings(
+            current.limiterCeilingDb,
+            release,
+            current.limiterLookaheadMs,
+            current.limiterTruePeak,
+        )
+    }
+
+    fun changeLimiterLookahead(value: Float) {
+        val current = project ?: return
+        val lookahead = value.coerceIn(
+            MASTER_LIMITER_LOOKAHEAD_MIN_MS,
+            MASTER_LIMITER_LOOKAHEAD_MAX_MS,
+        )
+        if (lookahead == current.limiterLookaheadMs) return
+        project = store.saveProject(current.copy(limiterLookaheadMs = lookahead))
+        AudioEngine.setLimiterSettings(
+            current.limiterCeilingDb,
+            current.limiterReleaseMs,
+            lookahead,
+            current.limiterTruePeak,
+        )
+    }
+
+    fun changeLimiterTruePeak(enabled: Boolean) {
+        val current = project ?: return
+        if (enabled == current.limiterTruePeak) return
+        project = store.saveProject(current.copy(limiterTruePeak = enabled))
+        AudioEngine.setLimiterSettings(
+            current.limiterCeilingDb,
+            current.limiterReleaseMs,
+            current.limiterLookaheadMs,
+            enabled,
+        )
     }
 
     fun resetLimiterSettings() {
         val current = project ?: return
         if (current.limiterCeilingDb == MASTER_LIMITER_DEFAULT_CEILING_DB &&
-            current.limiterReleaseMs == MASTER_LIMITER_DEFAULT_RELEASE_MS
+            current.limiterReleaseMs == MASTER_LIMITER_DEFAULT_RELEASE_MS &&
+            current.limiterLookaheadMs == MASTER_LIMITER_DEFAULT_LOOKAHEAD_MS &&
+            current.limiterTruePeak == MASTER_LIMITER_DEFAULT_TRUE_PEAK
         ) return
         commit(
             current.copy(
                 limiterCeilingDb = MASTER_LIMITER_DEFAULT_CEILING_DB,
                 limiterReleaseMs = MASTER_LIMITER_DEFAULT_RELEASE_MS,
+                limiterLookaheadMs = MASTER_LIMITER_DEFAULT_LOOKAHEAD_MS,
+                limiterTruePeak = MASTER_LIMITER_DEFAULT_TRUE_PEAK,
             ),
         )
         AudioEngine.setLimiterSettings(
             MASTER_LIMITER_DEFAULT_CEILING_DB,
             MASTER_LIMITER_DEFAULT_RELEASE_MS,
+            MASTER_LIMITER_DEFAULT_LOOKAHEAD_MS,
+            MASTER_LIMITER_DEFAULT_TRUE_PEAK,
         )
-        status = "Limiter reset to -0.5 dB ceiling, 70 ms release."
+        status = "Limiter reset to -0.5 dB ceiling, 70 ms release, 2 ms lookahead, true peak on."
     }
 
     fun toggleLimiter() {
@@ -2756,6 +2804,8 @@ fun EditorScreen(
                         limiterEnabled = current.limiterEnabled,
                         limiterCeilingDb = current.limiterCeilingDb,
                         limiterReleaseMs = current.limiterReleaseMs,
+                        limiterTruePeak = current.limiterTruePeak,
+                        limiterLookaheadMs = current.limiterLookaheadMs,
                         onOpenLimiter = { limiterOpen = true },
                         onReverbSendChange = { index, value -> changeReverbSend(index, value) },
                         onDelaySendChange = { index, value -> changeDelaySend(index, value) },
@@ -3393,10 +3443,14 @@ fun EditorScreen(
                     enabled = current.limiterEnabled,
                     ceilingDb = current.limiterCeilingDb,
                     releaseMs = current.limiterReleaseMs,
+                    lookaheadMs = current.limiterLookaheadMs,
+                    truePeak = current.limiterTruePeak,
                     locked = recording || exporting,
                     onEnabledChange = { toggleLimiter() },
                     onCeilingChange = { value -> changeLimiterCeiling(value) },
                     onReleaseChange = { value -> changeLimiterRelease(value) },
+                    onLookaheadChange = { value -> changeLimiterLookahead(value) },
+                    onTruePeakChange = { enabled -> changeLimiterTruePeak(enabled) },
                     onReset = { resetLimiterSettings() },
                     onDismiss = { limiterOpen = false },
                 )
@@ -4065,6 +4119,13 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
             MASTER_LIMITER_RELEASE_MAX_MS,
         ),
     )
+    append('\t').append(
+        project.limiterLookaheadMs.coerceIn(
+            MASTER_LIMITER_LOOKAHEAD_MIN_MS,
+            MASTER_LIMITER_LOOKAHEAD_MAX_MS,
+        ),
+    )
+    append('\t').append(if (project.limiterTruePeak) '1' else '0')
     append('\n')
     for (point in project.masterAutomation.normalizedAutomation(0f, 1f)) {
         append("MASTER_AUTO\t").append(point.timeMs).append('\t').append(point.gain).append('\n')

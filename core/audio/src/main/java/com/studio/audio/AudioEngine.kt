@@ -101,7 +101,12 @@ object AudioEngine {
     external fun setTrackCompMakeup(index: Int, makeupDb: Float): Boolean
     external fun setTrackDeEss(index: Int, amount: Float): Boolean
     external fun setLimiterEnabled(enabled: Boolean): Boolean
-    external fun setLimiterSettings(ceilingDb: Float, releaseMs: Float): Boolean
+    external fun setLimiterSettings(
+        ceilingDb: Float,
+        releaseMs: Float,
+        lookaheadMs: Float,
+        truePeak: Boolean,
+    ): Boolean
     external fun setBusGain(index: Int, gain: Float): Boolean
     external fun setBusPan(index: Int, pan: Float): Boolean
     external fun setBusMuted(index: Int, muted: Boolean): Boolean

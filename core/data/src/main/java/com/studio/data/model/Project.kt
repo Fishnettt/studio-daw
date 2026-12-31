@@ -42,6 +42,8 @@ data class Project(
     val limiterCeilingDb: Float = MASTER_LIMITER_DEFAULT_CEILING_DB,
     /** Master limiter release time in ms (20..500). */
     val limiterReleaseMs: Float = MASTER_LIMITER_DEFAULT_RELEASE_MS,
+    val limiterLookaheadMs: Float = MASTER_LIMITER_DEFAULT_LOOKAHEAD_MS,
+    val limiterTruePeak: Boolean = MASTER_LIMITER_DEFAULT_TRUE_PEAK,
     /** Count-in bars before recording starts (0 = off). */
     val countInBars: Int = 0,
     /** Manual record calibration added to the measured latency, in ms (-100..100). */

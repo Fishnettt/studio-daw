@@ -137,6 +137,8 @@ fun MixerPanel(
     limiterEnabled: Boolean,
     limiterCeilingDb: Float = -0.5f,
     limiterReleaseMs: Float = 70f,
+    limiterTruePeak: Boolean = true,
+    limiterLookaheadMs: Float = 2f,
     onOpenLimiter: () -> Unit = {},
     onReverbSendChange: (Int, Float) -> Unit,
     onDelaySendChange: (Int, Float) -> Unit,
@@ -271,6 +273,8 @@ fun MixerPanel(
                     onFinished = onMasterVolumeFinished,
                     limiterCeilingDb = limiterCeilingDb,
                     limiterReleaseMs = limiterReleaseMs,
+                    limiterTruePeak = limiterTruePeak,
+                    limiterLookaheadMs = limiterLookaheadMs,
                     onOpenLimiter = onOpenLimiter,
                 )
                 if (beat.enabled) {
@@ -698,6 +702,8 @@ private fun MasterStrip(
     limiterEnabled: Boolean,
     limiterCeilingDb: Float,
     limiterReleaseMs: Float,
+    limiterTruePeak: Boolean,
+    limiterLookaheadMs: Float,
     grDb: Float,
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
@@ -803,7 +809,9 @@ private fun MasterStrip(
             contentDescription = if (limiterEnabled) {
                 "Master limiter on at " + String.format(Locale.US, "%.1f dB", limiterCeilingDb) +
                     ", release " + limiterReleaseMs.roundToInt() +
-                    " ms. Open limiter settings"
+                    " ms, " + String.format(Locale.US, "%.1f", limiterLookaheadMs) +
+                    " ms lookahead, true peak " + (if (limiterTruePeak) "on" else "off") +
+                    ". Open limiter settings"
             } else {
                 "Master limiter off. Open limiter settings"
             },

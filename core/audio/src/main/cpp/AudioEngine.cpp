@@ -355,6 +355,8 @@ struct Timeline {
     // historical fixed -0.5 dBFS ceiling and ~70 ms release.
     float limiterCeiling = 0.945f;
     float limiterReleaseCoef = 0.9997f;
+    float limiterLookaheadMs = 2.0f;
+    bool limiterTruePeak = true;
     // Master bus 3-band EQ (MASTER tokens 5..7, dB); applied after fader/trim, before limiter.
     float masterEqLowDb = 0.0f;
     float masterEqMidDb = 0.0f;
@@ -527,6 +529,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 timeline->limiterCeiling = std::pow(10.0f, ceilingDb / 20.0f);
                 timeline->limiterReleaseCoef = std::exp(
                     -1.0f / (releaseMs * 0.001f * 48000.0f));
+            }
+            if (tokens.size() >= 11) {
+                timeline->limiterLookaheadMs = std::clamp(
+                    std::strtof(tokens[9].c_str(), nullptr), 0.0f, 10.0f);
+                timeline->limiterTruePeak = tokens[10] != "0";
             }
         } else if (tokens[0] == "MASTER_AUTO") {
             // MASTER_AUTO, timeMs, gain: one master fader breakpoint.
@@ -1177,10 +1184,13 @@ bool AudioEngine::setLimiterEnabled(bool enabled) {
     return pushCommand(CommandType::SetLimiter, enabled ? 1 : 0);
 }
 
-bool AudioEngine::setLimiterSettings(float ceilingDb, float releaseMs) {
+bool AudioEngine::setLimiterSettings(float ceilingDb, float releaseMs,
+                                     float lookaheadMs, bool truePeak) {
     const float ceiling = std::clamp(ceilingDb, -6.0f, 0.0f);
     const float release = std::clamp(releaseMs, 20.0f, 500.0f);
-    return pushCommand(CommandType::SetLimiterSettings, 0, ceiling, 0, release);
+    const float lookahead = std::clamp(lookaheadMs, 0.0f, 10.0f);
+    return pushCommand(CommandType::SetLimiterSettings, truePeak ? 1 : 0, ceiling, 0,
+                       release, lookahead);
 }
 
 bool AudioEngine::setBusGain(int index, float gain) {
@@ -1955,7 +1965,8 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     }
     const float reductionDb = fx ? fx->limiter.process(
                                        dst, frames, timeline->limiterEnabled,
-                                       timeline->limiterCeiling, timeline->limiterReleaseCoef)
+                                       timeline->limiterCeiling, timeline->limiterReleaseCoef,
+                                       timeline->limiterTruePeak, timeline->limiterLookaheadMs)
                                  : 0.0f;
     float masterPeakValue = 0.0f;
     for (size_t i = 0; i < samples; ++i) {
@@ -2033,6 +2044,7 @@ void AudioEngine::renderLoop() {
                     Timeline* next = reinterpret_cast<Timeline*>(command.ptr);
                     delete mRenderTimeline;
                     mRenderTimeline = next;
+                    fx->limiter.reset();
                     previewActive = false;
                     break;
                 }
@@ -2384,6 +2396,8 @@ void AudioEngine::renderLoop() {
                         tl->limiterCeiling = std::pow(10.0f, ceilingDb / 20.0f);
                         tl->limiterReleaseCoef = std::exp(
                             -1.0f / (releaseMs * 0.001f * 48000.0f));
+                        tl->limiterLookaheadMs = std::clamp(command.value3, 0.0f, 10.0f);
+                        tl->limiterTruePeak = command.index != 0;
                     }
                     break;
                 }

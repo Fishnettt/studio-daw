@@ -166,31 +166,89 @@ struct StudioCompressor {
 struct StudioLimiter {
     static constexpr float kThreshold = 0.945f;
     static constexpr float kReleaseCoef = 0.9997f;
+    static constexpr int kBlock = 512;
     float gain = 1.0f;
+    float histL[3] = {0.0f, 0.0f, 0.0f};
+    float histR[3] = {0.0f, 0.0f, 0.0f};
+
+    void reset() noexcept {
+        gain = 1.0f;
+        for (int i = 0; i < 3; ++i) {
+            histL[i] = 0.0f;
+            histR[i] = 0.0f;
+        }
+    }
+
+    static float cubic(float p0, float p1, float p2, float p3, float t) noexcept {
+        const float t2 = t * t;
+        const float t3 = t2 * t;
+        return 0.5f * ((2.0f * p1) + (-p0 + p2) * t +
+                       (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+                       (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
+    }
+
+    float estimatePeak(float x, float* hist, bool truePeak) noexcept {
+        float peak = std::fabs(x);
+        if (truePeak) {
+            const float p0 = hist[0], p1 = hist[1], p2 = hist[2], p3 = x;
+            for (int k = 1; k <= 3; ++k) {
+                const float t = static_cast<float>(k) * 0.25f;
+                peak = std::max(peak, std::fabs(cubic(p0, p1, p2, p3, t)));
+            }
+        }
+        hist[0] = hist[1];
+        hist[1] = hist[2];
+        hist[2] = x;
+        return peak;
+    }
 
     // Returns the largest gain reduction in dB this block (0 when untouched).
+    // True-peak uses causal cubic interpolation between samples; lookahead
+    // shapes gain before upcoming peaks inside the block without adding latency.
     float process(float* io, uint32_t frames, bool enabled,
-                  float ceiling = kThreshold, float releaseCoef = kReleaseCoef) noexcept {
+                  float ceiling = kThreshold, float releaseCoef = kReleaseCoef,
+                  bool truePeak = true, float lookaheadMs = 2.0f) noexcept {
         if (!enabled) {
-            gain = 1.0f;
+            reset();
             return 0.0f;
         }
         const float threshold = std::clamp(ceiling, 0.05f, 1.0f);
         const float release = std::clamp(releaseCoef, 0.5f, 0.99999f);
+        const int lookahead = static_cast<int>(std::lround(
+            std::clamp(lookaheadMs, 0.0f, 10.0f) * 0.001f * 48000.0f));
         float minGain = 1.0f;
-        for (uint32_t n = 0; n < frames; ++n) {
-            const float l = io[n * 2];
-            const float r = io[n * 2 + 1];
-            const float peak = std::max(std::fabs(l), std::fabs(r));
-            const float desired = peak > threshold ? threshold / peak : 1.0f;
-            if (desired < gain) {
-                gain = desired;
-            } else {
-                gain = release * gain + (1.0f - release) * desired;
+        float desired[kBlock];
+        float ahead[kBlock];
+        for (uint32_t base = 0; base < frames; base += kBlock) {
+            const uint32_t count = std::min(static_cast<uint32_t>(kBlock), frames - base);
+            for (uint32_t n = 0; n < count; ++n) {
+                const size_t i = static_cast<size_t>(base + n) * 2;
+                const float l = io[i];
+                const float r = io[i + 1];
+                const float peak = std::max(estimatePeak(l, histL, truePeak),
+                                            estimatePeak(r, histR, truePeak));
+                desired[n] = peak > threshold ? threshold / peak : 1.0f;
             }
-            io[n * 2] = std::clamp(l * gain, -1.0f, 1.0f);
-            io[n * 2 + 1] = std::clamp(r * gain, -1.0f, 1.0f);
-            minGain = std::min(minGain, gain);
+            for (uint32_t n = 0; n < count; ++n) {
+                float m = desired[n];
+                const uint32_t last = std::min<uint32_t>(
+                    count, n + 1 + static_cast<uint32_t>(lookahead));
+                for (uint32_t k = n + 1; k < last; ++k) {
+                    m = std::min(m, desired[k]);
+                }
+                ahead[n] = m;
+            }
+            for (uint32_t n = 0; n < count; ++n) {
+                const size_t i = static_cast<size_t>(base + n) * 2;
+                if (ahead[n] < gain) {
+                    gain = ahead[n];
+                } else {
+                    gain = release * gain + (1.0f - release) * ahead[n];
+                }
+                io[i] = std::clamp(io[i] * gain, -threshold, threshold);
+                io[i + 1] = std::clamp(io[i + 1] * gain, -threshold, threshold);
+                minGain = std::min(minGain, gain);
+            }
         }
         return minGain < 0.9999f ? -20.0f * std::log10(minGain) : 0.0f;
     }
