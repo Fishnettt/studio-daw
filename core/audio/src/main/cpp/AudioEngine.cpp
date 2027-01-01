@@ -328,6 +328,8 @@ struct Timeline {
         float reverbSend = 0.0f;
         float delaySend = 0.0f;
         int64_t stepFrames = 0;
+        // Base tempo from BEAT token 1; tempo changes come from TEMPO lines.
+        double bpm = 120.0;
         // [pattern 0 = A, 1 = B][sound][step] velocities; 0 = off.
         int stepsPerBar = 16;
         float velocity[2][drums::kSoundCount][64]{};
@@ -384,7 +386,40 @@ struct Timeline {
     float masterEqHighDb = 0.0f;
     bool masterEqActive = false;
     Biquad masterEq[3];
+    // Tempo map: BPM changes at bar boundaries. Each segment starts at an
+    // absolute 16th-step position (startStep) and its matching timeline frame.
+    struct TempoSeg {
+        int bar = 0;
+        int64_t startFrame = 0;
+        double bpm = 120.0;
+        double startStep = 0.0;
+    };
+    std::vector<TempoSeg> tempoSegs;
+    std::vector<std::pair<int, double>> tempoMarks;
+    double stepToFrame(double step) const noexcept {
+        if (tempoSegs.empty()) return 0.0;
+        const TempoSeg* seg = &tempoSegs[0];
+        for (const TempoSeg& cand : tempoSegs) {
+            if (cand.startStep <= step + 1e-9) seg = &cand;
+            else break;
+        }
+        const double bpm = seg->bpm > 1.0 ? seg->bpm : 120.0;
+        return static_cast<double>(seg->startFrame) +
+               (step - seg->startStep) * 720000.0 / bpm;
+    }
+    double frameToStep(double frame) const noexcept {
+        if (frame <= 0.0 || tempoSegs.empty()) return 0.0;
+        const TempoSeg* seg = &tempoSegs[0];
+        for (const TempoSeg& cand : tempoSegs) {
+            if (static_cast<double>(cand.startFrame) <= frame + 1e-9) seg = &cand;
+            else break;
+        }
+        const double bpm = seg->bpm > 1.0 ? seg->bpm : 120.0;
+        return seg->startStep +
+               (frame - static_cast<double>(seg->startFrame)) * bpm / 720000.0;
+    }
 };
+
 
 namespace {
 void configureTrackEq(Timeline::TrackMix& mix) {
@@ -418,6 +453,60 @@ void configureMasterEq(Timeline& timeline) {
     timeline.masterEqActive = std::fabs(timeline.masterEqLowDb) >= 0.05f ||
                               std::fabs(timeline.masterEqMidDb) >= 0.05f ||
                               std::fabs(timeline.masterEqHighDb) >= 0.05f;
+}
+} // namespace
+
+namespace {
+// Tempo-map metronome: clicks sit on musical denominator beats mapped through
+// the timeline's tempo segments, with the same accent pattern as the fixed
+// tempo click track (3+3 for 6/8, 9/8, 12/8).
+void addMetronomeMapped(float* dst, int64_t startFrame, uint32_t frames,
+                        const Timeline& timeline, int beatsPerBar, int denominator) noexcept {
+    if (frames == 0) {
+        return;
+    }
+    if (timeline.tempoSegs.empty() || beatsPerBar <= 0) {
+        return;
+    }
+    if (denominator != 8) {
+        denominator = 4;
+    }
+    constexpr double kPi = 3.14159265358979323846;
+    const double sr = kTimelineRate;
+    const double beatStep = denominator == 8 ? 2.0 : 4.0;
+    const int accentEvery = (denominator == 8 && beatsPerBar % 3 == 0) ? 3 : beatsPerBar;
+    const int64_t clickFrames = static_cast<int64_t>(std::llround(0.05 * sr));
+    const int64_t blockEnd = startFrame + static_cast<int64_t>(frames);
+    const double startStep = timeline.frameToStep(static_cast<double>(startFrame));
+    int64_t beat = static_cast<int64_t>(std::floor(startStep / beatStep));
+    if (beat < 0) {
+        beat = 0;
+    }
+    for (;; ++beat) {
+        const int64_t beatStart = static_cast<int64_t>(
+            std::llround(timeline.stepToFrame(static_cast<double>(beat) * beatStep)));
+        if (beatStart >= blockEnd) {
+            break;
+        }
+        if (beatStart + clickFrames <= startFrame) {
+            continue;
+        }
+        const bool accent = ((beat % accentEvery) + accentEvery) % accentEvery == 0;
+        const double freq = accent ? 1500.0 : 1000.0;
+        const double amp = accent ? 0.65 : 0.45;
+        const int64_t from = std::max<int64_t>(beatStart, startFrame);
+        const int64_t to = std::min<int64_t>(beatStart + clickFrames, blockEnd);
+        for (int64_t fr = from; fr < to; ++fr) {
+            const double t = static_cast<double>(fr - beatStart) / sr;
+            const double attack = std::min(1.0, t / 0.001);
+            const double env = attack * std::exp(-t / 0.012);
+            const float click =
+                static_cast<float>(std::sin(2.0 * kPi * freq * t) * env * amp);
+            const size_t idx = static_cast<size_t>(fr - startFrame) * 2;
+            dst[idx] += click;
+            dst[idx + 1] += click;
+        }
+    }
 }
 } // namespace
 
@@ -584,6 +673,15 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 const float gain = std::clamp(std::strtof(tokens[2].c_str(), nullptr), 0.0f, 2.0f);
                 timeline->masterAuto.emplace_back(
                     static_cast<int64_t>(std::llround(timeMs * 0.001 * kTimelineRate)), gain);
+            }
+        } else if (tokens[0] == "TEMPO") {
+            // TEMPO, bar (1-based), bpm: tempo change from that bar onward.
+            if (tokens.size() >= 3) {
+                const int bar = std::clamp(
+                    static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10)), 1, 9999);
+                const double bpm = std::clamp(
+                    std::strtod(tokens[2].c_str(), nullptr), 40.0, 240.0);
+                timeline->tempoMarks.emplace_back(bar, bpm);
             }
         } else if (tokens[0] == "BUS_AUTO") {
             // BUS_AUTO, busIndex, timeMs, gain: one bus fader breakpoint.
@@ -797,6 +895,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 }
             }
             beat.steps = bars * beat.stepsPerBar;
+            beat.bpm = bpm;
             beat.swing = std::clamp(std::strtod(tokens[4].c_str(), nullptr), 0.0, 0.5);
             beat.gain = std::clamp(std::strtof(tokens[5].c_str(), nullptr), 0.0f, 1.5f);
             beat.enabled = std::strtol(tokens[6].c_str(), nullptr, 10) != 0;
@@ -917,6 +1016,31 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
         }
     }
+    // Build the tempo map from TEMPO lines: bar 1 is the base BEAT tempo;
+    // later bars start at bar * stepsPerBar absolute 16th steps.
+    timeline->tempoSegs.clear();
+    timeline->tempoSegs.push_back({0, 0, timeline->beat.bpm, 0.0});
+    std::stable_sort(timeline->tempoMarks.begin(), timeline->tempoMarks.end(),
+                     [](const std::pair<int, double>& a, const std::pair<int, double>& b) {
+                         return a.first < b.first;
+                     });
+    for (const auto& mark : timeline->tempoMarks) {
+        if (mark.first <= 1) {
+            timeline->tempoSegs[0].bpm = mark.second;
+            continue;
+        }
+        const double startStep = static_cast<double>(mark.first - 1) *
+                                 static_cast<double>(std::max(1, timeline->beat.stepsPerBar));
+        if (startStep <= timeline->tempoSegs.back().startStep + 1e-9) {
+            timeline->tempoSegs.back().bpm = mark.second;
+            continue;
+        }
+        const Timeline::TempoSeg& prev = timeline->tempoSegs.back();
+        const double prevBpm = prev.bpm > 1.0 ? prev.bpm : 120.0;
+        const int64_t startFrame = prev.startFrame + static_cast<int64_t>(std::llround(
+            (startStep - prev.startStep) * 720000.0 / prevBpm));
+        timeline->tempoSegs.push_back({mark.first - 1, startFrame, mark.second, startStep});
+    }
     // Sort automation lanes by time and let a trailing automation point extend
     // the timeline, so a fader ride after the last clip still plays and exports.
     auto sortLane = [&](std::vector<std::pair<int64_t, float>>& lane) {
@@ -943,14 +1067,19 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
         sortLane(timeline->tracks[t].revAuto);
         sortLane(timeline->tracks[t].dlyAuto);
     }
-    // A beat-only project still needs a timeline: export four bars of the
-    // loop when there are no clips; otherwise the beat loops under the song.
+    // A beat-only project still needs a timeline: export four repeats of the
+    // pattern when there are no clips; otherwise the beat loops under the song.
     if (timeline->beat.enabled && timeline->beat.stepFrames > 0 && timeline->beat.steps > 0) {
-        const int64_t patternFrames = timeline->beat.stepFrames * timeline->beat.steps;
-        const int64_t cycleFrames =
-            patternFrames * std::clamp(timeline->beat.chainLength, 1, 8);
+        const double patternSteps = static_cast<double>(timeline->beat.steps);
+        const double cycleSteps = patternSteps * std::clamp(timeline->beat.chainLength, 1, 8);
         const bool empty = timeline->clips.empty();
-        const int64_t minEnd = std::max(patternFrames * (empty ? 4 : 1), cycleFrames);
+        const int64_t patternFrames = static_cast<int64_t>(
+            std::llround(timeline->stepToFrame(patternSteps)));
+        const int64_t cycleFrames = static_cast<int64_t>(
+            std::llround(timeline->stepToFrame(cycleSteps)));
+        const int64_t fourPatternFrames = static_cast<int64_t>(
+            std::llround(timeline->stepToFrame(patternSteps * 4.0)));
+        const int64_t minEnd = std::max(empty ? fourPatternFrames : patternFrames, cycleFrames);
         if (timeline->endFrame < minEnd) {
             timeline->endFrame = minEnd;
         }
@@ -1767,10 +1896,10 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
     bool beatBusDeferred[kMaxBuses] = {};
     {
         Timeline::Beat& beat = timeline->beat;
-        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
+        const double patternSteps = static_cast<double>(beat.steps);
         const int chainLen = std::clamp(beat.chainLength, 1, 8);
-        const int64_t cycleFrames = patternFrames * chainLen;
-        if (beat.enabled && patternFrames > 0 && cycleFrames > 0) {
+        const double cycleSteps = patternSteps * static_cast<double>(chainLen);
+        if (beat.enabled && beat.steps > 0 && patternSteps > 0.0) {
             std::fill_n(beatBuf, samples, 0.0f);
             std::fill_n(beatDirectBuf, samples, 0.0f);
             int maxHit = 0;
@@ -1778,19 +1907,28 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
             }
             if (maxHit > 0) {
-                // The chain loops as A/B slots; each slot is one pattern.
-                int64_t firstCycle =
-                    ((blockStartFrame - maxHit) / cycleFrames) * cycleFrames;
+                // The chain loops as A/B slots in musical 16th-step time; the
+                // tempo map turns each step into an absolute timeline frame.
+                const double startStep = timeline->frameToStep(
+                    static_cast<double>(std::max<int64_t>(0, blockStartFrame - maxHit)));
+                int64_t firstCycle = static_cast<int64_t>(std::floor(startStep / cycleSteps));
                 if (firstCycle < 0) {
                     firstCycle = 0;
                 }
-                for (int64_t cStart = firstCycle; cStart < blockEndFrame;
-                     cStart += cycleFrames) {
+                for (int64_t cycle = firstCycle; ; ++cycle) {
+                    if (timeline->stepToFrame(static_cast<double>(cycle) * cycleSteps) >=
+                        static_cast<double>(blockEndFrame)) {
+                        break;
+                    }
                     for (int slot = 0; slot < chainLen; ++slot) {
-                        const int64_t pStart =
-                            cStart + static_cast<int64_t>(slot) * patternFrames;
-                        if (pStart >= blockEndFrame ||
-                            pStart + patternFrames + maxHit <= blockStartFrame) {
+                        const double pStartStep =
+                            static_cast<double>(cycle) * cycleSteps +
+                            static_cast<double>(slot) * patternSteps;
+                        if (timeline->stepToFrame(pStartStep) >=
+                                static_cast<double>(blockEndFrame) ||
+                            timeline->stepToFrame(pStartStep + patternSteps + 1.0) +
+                                    static_cast<double>(maxHit) <=
+                                static_cast<double>(blockStartFrame)) {
                             continue;
                         }
                         const int pat = std::clamp(beat.chain[slot], 0, 1);
@@ -1819,12 +1957,12 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                                 if (vel <= 0.0f) {
                                     continue;
                                 }
-                                int64_t hitStart =
-                                    pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                                double stepPos = pStartStep + static_cast<double>(st);
                                 if ((st & 1) != 0) {
-                                    hitStart += static_cast<int64_t>(std::llround(
-                                        beat.swing * static_cast<double>(beat.stepFrames)));
+                                    stepPos += beat.swing;
                                 }
+                                const int64_t hitStart = static_cast<int64_t>(
+                                    std::llround(timeline->stepToFrame(stepPos)));
                                 const int64_t hitEnd =
                                     hitStart + static_cast<int64_t>(hit.size());
                                 if (hitEnd <= blockStartFrame || hitStart >= blockEndFrame) {
@@ -2057,19 +2195,28 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         timeline->beat.duckReleaseFrames > 0 && timeline->beat.stepFrames > 0 &&
         timeline->beat.steps > 0 && frames > 0) {
         const Timeline::Beat& beat = timeline->beat;
-        const int64_t patternFrames = beat.stepFrames * static_cast<int64_t>(beat.steps);
+        const double patternSteps = static_cast<double>(beat.steps);
         const int chainLen = std::clamp(beat.chainLength, 1, 8);
-        const int64_t cycleFrames = patternFrames * chainLen;
+        const double cycleSteps = patternSteps * static_cast<double>(chainLen);
         const int64_t releaseFrames = beat.duckReleaseFrames;
         const int64_t blockEndFrame = blockStartFrame + static_cast<int64_t>(frames);
-        int64_t cycleStart = ((blockStartFrame - releaseFrames) / cycleFrames) * cycleFrames;
-        if (cycleStart < 0) {
-            cycleStart = 0;
+        const double startStep = timeline->frameToStep(
+            static_cast<double>(std::max<int64_t>(0, blockStartFrame - releaseFrames)));
+        int64_t firstCycle = static_cast<int64_t>(std::floor(startStep / cycleSteps));
+        if (firstCycle < 0) {
+            firstCycle = 0;
         }
-        for (int64_t cStart = cycleStart; cStart < blockEndFrame; cStart += cycleFrames) {
+        for (int64_t cycle = firstCycle; ; ++cycle) {
+            if (timeline->stepToFrame(static_cast<double>(cycle) * cycleSteps) >=
+                static_cast<double>(blockEndFrame)) {
+                break;
+            }
             for (int slot = 0; slot < chainLen; ++slot) {
-                const int64_t pStart = cStart + static_cast<int64_t>(slot) * patternFrames;
-                if (pStart >= blockEndFrame) {
+                const double pStartStep =
+                    static_cast<double>(cycle) * cycleSteps +
+                    static_cast<double>(slot) * patternSteps;
+                if (timeline->stepToFrame(pStartStep) >=
+                    static_cast<double>(blockEndFrame)) {
                     break;
                 }
                 const int pat = std::clamp(beat.chain[slot], 0, 1);
@@ -2078,11 +2225,12 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     if (vel <= 0.0f) {
                         continue;
                     }
-                    int64_t onset = pStart + static_cast<int64_t>(st) * beat.stepFrames;
+                    double stepPos = pStartStep + static_cast<double>(st);
                     if ((st & 1) != 0) {
-                        onset += static_cast<int64_t>(
-                            std::llround(beat.swing * static_cast<double>(beat.stepFrames)));
+                        stepPos += beat.swing;
                     }
+                    const int64_t onset = static_cast<int64_t>(
+                        std::llround(timeline->stepToFrame(stepPos)));
                     if (onset + releaseFrames <= blockStartFrame || onset >= blockEndFrame) {
                         continue;
                     }
@@ -2815,8 +2963,13 @@ void AudioEngine::renderLoop() {
             mScopeWritten.store(written + frames, std::memory_order_release);
         }
         if (metronomeEnabled) {
-            addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats,
-                         metronomeDen);
+            if (!timeline->tempoSegs.empty()) {
+                addMetronomeMapped(block.data(), renderFrame, frames, *timeline,
+                                   metronomeBeats, metronomeDen);
+            } else {
+                addMetronome(block.data(), renderFrame, frames, metronomeBpm, metronomeBeats,
+                             metronomeDen);
+            }
         }
         mRing.write(block.data(), frames);
         const auto renderEnd = std::chrono::steady_clock::now();

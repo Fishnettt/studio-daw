@@ -21,6 +21,7 @@ fun beatToMidi(
     bpm: Int,
     timeSigNumerator: Int = 4,
     timeSigDenominator: Int = 4,
+    tempoChanges: List<TempoChange> = emptyList(),
 ): ByteArray {
     val bars = if (beat.bars >= 2) 2 else 1
     val (num, den) = normalizeTimeSignature(timeSigNumerator, timeSigDenominator)
@@ -49,13 +50,19 @@ fun beatToMidi(
     }
     events.sortWith(compareBy<MidiEvent> { it.tick }.thenBy { it.order })
 
-    val track = ByteArrayOutputStream()
-    writeMeta(track, 0x51, 3) { out ->
-        val mpqn = (60_000_000L / bpm.coerceIn(40, 240)).toInt()
-        out.write((mpqn shr 16) and 0xFF)
-        out.write((mpqn shr 8) and 0xFF)
-        out.write(mpqn and 0xFF)
+    // Tempo map: one MIDI tempo meta event per change that lands inside the
+    // exported chain, on the tick of its starting bar.
+    val stepsPerBarMidi = stepsPerBar(num, den)
+    val effectiveTempo = buildTempoMap(bpm, tempoChanges)
+    val tempoEvents = buildList {
+        add(0L to effectiveTempo.first().bpm)
+        for (change in effectiveTempo.drop(1)) {
+            val tick = (change.bar - 1).toLong() * stepsPerBarMidi * stepTicks
+            if (tick < chainLen.toLong() * patternTicks) add(tick to change.bpm)
+        }
     }
+
+    val track = ByteArrayOutputStream()
     writeMeta(track, 0x58, 4) { out ->
         out.write(num)
         out.write(if (den == 8) 3 else 2)
@@ -63,7 +70,24 @@ fun beatToMidi(
         out.write(8)
     }
     var currentTick = 0L
+    var tempoIndex = 0
+    fun writeTempoUpTo(limit: Long) {
+        while (tempoIndex < tempoEvents.size && tempoEvents[tempoIndex].first <= limit) {
+            val (tick, tempoBpm) = tempoEvents[tempoIndex]
+            writeVarLen(track, tick - currentTick)
+            track.write(0xFF)
+            track.write(0x51)
+            track.write(0x03)
+            val mpqn = (60_000_000L / tempoBpm).toInt()
+            track.write((mpqn shr 16) and 0xFF)
+            track.write((mpqn shr 8) and 0xFF)
+            track.write(mpqn and 0xFF)
+            currentTick = tick
+            tempoIndex++
+        }
+    }
     for (event in events) {
+        writeTempoUpTo(event.tick)
         writeVarLen(track, event.tick - currentTick)
         track.write(event.status)
         track.write(event.note and 0x7F)
@@ -71,6 +95,7 @@ fun beatToMidi(
         currentTick = event.tick
     }
     val endTick = chainLen.toLong() * patternTicks
+    writeTempoUpTo(endTick)
     writeVarLen(track, (endTick - currentTick).coerceAtLeast(0L))
     track.write(0xFF)
     track.write(0x2F)

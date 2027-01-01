@@ -141,14 +141,21 @@ import com.studio.data.model.MASTER_LIMITER_RELEASE_MAX_MS
 import com.studio.data.model.MASTER_LIMITER_RELEASE_MIN_MS
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.Project
+import com.studio.data.model.TempoChange
 import com.studio.data.model.Track
 import com.studio.data.model.TrackPreset
 import com.studio.data.model.withPreset
 import com.studio.data.model.TIME_SIGNATURES
 import com.studio.data.model.beatPatternMs
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.bpmAtMs
+import com.studio.data.model.buildTempoMap
+import com.studio.data.model.formatBarBeat as tempoBarBeat
 import com.studio.data.model.normalizeTimeSignature
+import com.studio.data.model.normalizeTempoChanges
+import com.studio.data.model.snapToBeatMs
 import com.studio.data.model.stepsPerBar
+import com.studio.data.model.tempoMap
 import com.studio.data.model.timeSignatureLabel
 import com.studio.data.model.automationEndMs
 import com.studio.data.model.MidiImportException
@@ -262,6 +269,7 @@ fun EditorScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var newTrackOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var tempoMapOpen by remember { mutableStateOf(false) }
     // Studio section: 0 = Beat, 1 = Record (arrangement), 2 = Mix. Simple mode is default.
     var section by rememberSaveable(projectId) { mutableStateOf(0) }
     var proMode by rememberSaveable { mutableStateOf(false) }
@@ -891,7 +899,25 @@ fun EditorScreen(
         val current = project ?: return
         val clamped = value.coerceIn(40, 240)
         if (clamped == current.bpm) return
-        commit(current.copy(bpm = clamped))
+        val normalized = normalizeTempoChanges(clamped, current.tempoChanges)
+        commit(current.copy(bpm = clamped, tempoChanges = normalized))
+    }
+
+    fun setTempoMap(raw: List<TempoChange>) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before changing the tempo map."
+            return
+        }
+        val changes = normalizeTempoChanges(current.bpm, raw)
+        if (changes == current.tempoChanges) return
+        commit(current.copy(tempoChanges = changes))
+        status = if (changes.isEmpty()) {
+            "Tempo map cleared · bar 1 at " + current.bpm + " BPM."
+        } else {
+            "Tempo map: bar 1 " + current.bpm + " BPM · " +
+                changes.joinToString(" · ") { it.bpm.toString() + " BPM at bar " + it.bar }
+        }
     }
 
     fun setTimeSignature(numerator: Int, denominator: Int) {
@@ -1861,7 +1887,11 @@ fun EditorScreen(
         var countInActive = false
         if (bars > 0) {
             if (AudioEngine.startCountIn(
-                    current.bpm,
+                    current.tempoMap().bpmAtMs(
+                        startMs,
+                        current.timeSignatureNumerator,
+                        current.timeSignatureDenominator,
+                    ),
                     current.timeSignatureNumerator,
                     bars,
                     current.timeSignatureDenominator,
@@ -2055,6 +2085,7 @@ fun EditorScreen(
                                 current.copy(
                                     bpm = imported.bpm ?: current.bpm,
                                     beat = imported.beat,
+                                    tempoChanges = emptyList(),
                                 ),
                             )
                             val tempoText = imported.bpm?.let { " · " + it + " BPM" } ?: ""
@@ -2090,9 +2121,9 @@ fun EditorScreen(
                 else -> {
                     val clipId = UUID.randomUUID().toString()
                     val startMs = if (current.snapEnabled) {
-                        snapToBeat(
+                        current.tempoMap().snapToBeatMs(
                             playheadMs.coerceAtLeast(0L),
-                            current.bpm,
+                            current.timeSignatureNumerator,
                             current.timeSignatureDenominator,
                         )
                     } else {
@@ -2460,6 +2491,7 @@ fun EditorScreen(
                     bpm = bpmNow,
                     timeSigNum = timeSigNumNow,
                     timeSigDen = timeSigDenNow,
+                    tempoChanges = current.tempoChanges,
                     onOpenSettings = { settingsOpen = true },
                 )
                 Hairline()
@@ -2801,6 +2833,7 @@ fun EditorScreen(
                             bpm = bpmNow,
                             timeSigNum = timeSigNumNow,
                             timeSigDen = timeSigDenNow,
+                            tempoChanges = current.tempoChanges,
                             durationMs = loopEndMs,
                             playheadMs = playheadMs,
                             dpPerSecond = dpPerSecond,
@@ -3172,6 +3205,7 @@ fun EditorScreen(
                         bpm = bpmNow,
                         timeSigNum = timeSigNumNow,
                         timeSigDen = timeSigDenNow,
+                        tempoChanges = current.tempoChanges,
                         playing = playing,
                         playheadMs = playheadMs,
                         locked = recording || exporting,
@@ -3449,17 +3483,35 @@ fun EditorScreen(
                     bpm = bpmNow,
                     timeSigNum = timeSigNumNow,
                     timeSigDen = timeSigDenNow,
+                    tempoChangeCount = current.tempoChanges.size,
                     snapEnabled = current.snapEnabled,
                     metronomeEnabled = metronomeNow,
                     countInBars = current.countInBars,
                     recordOffsetMs = current.recordOffsetMs,
                     onBpmChange = { value -> setBpm(value) },
                     onTimeSigChange = { num, den -> setTimeSignature(num, den) },
+                    onOpenTempoMap = {
+                        settingsOpen = false
+                        tempoMapOpen = true
+                    },
                     onSnapChange = { enabled -> setSnap(enabled) },
                     onMetronomeChange = { enabled -> setMetronomeEnabled(enabled) },
                     onCountInChange = { bars -> setCountInBars(bars) },
                     onRecordOffsetChange = { ms -> setRecordOffsetMs(ms) },
                     onDismiss = { settingsOpen = false },
+                )
+            }
+
+            if (tempoMapOpen) {
+                TempoMapDialog(
+                    baseBpm = bpmNow,
+                    changes = current.tempoChanges,
+                    timeSigNum = timeSigNumNow,
+                    timeSigDen = timeSigDenNow,
+                    playheadMs = playheadMs,
+                    locked = recording || exporting,
+                    onChange = { changes -> setTempoMap(changes) },
+                    onDismiss = { tempoMapOpen = false },
                 )
             }
 
@@ -3801,16 +3853,6 @@ private fun DeckDivider() {
 
 // --- Helpers ---
 
-private fun formatBarBeat(ms: Long, bpm: Int, numerator: Int = 4, denominator: Int = 4): String {
-    val safeMs = ms.coerceAtLeast(0L)
-    val (num, den) = normalizeTimeSignature(numerator, denominator)
-    val msPerBeat = (60_000.0 / bpm.coerceIn(40, 240)) * (if (den == 8) 0.5 else 1.0)
-    val totalBeats = (safeMs / msPerBeat).toLong()
-    val bar = totalBeats / num + 1L
-    val beat = totalBeats % num + 1L
-    return "$bar.$beat"
-}
-
 private fun formatClipGainDb(db: Float): String {
     val rounded = (db * 10f).roundToInt() / 10f
     return if (rounded == 0f) "0.0" else String.format(Locale.US, "%+.1f", rounded)
@@ -3893,6 +3935,10 @@ private fun projectStructureKey(project: Project): String = buildString {
     append("|mauto")
     project.masterAutomation.forEach { point ->
         append(',').append(point.timeMs).append(':').append(point.gain)
+    }
+    append("|tempo:").append(project.bpm)
+    project.tempoChanges.forEach { change ->
+        append(',').append(change.bar).append(':').append(change.bpm)
     }
     append("|beat:").append(if (project.beat.enabled) '1' else '0')
         .append(',').append(project.bpm).append(',').append(project.beat.kit)
@@ -4031,6 +4077,9 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append('\t').append((project.busIndexForBeat() + 1).coerceIn(0, MAX_BUSES))
     sb.append('\t').append(project.timeSignatureNumerator)
     sb.append('\t').append(project.timeSignatureDenominator).append('\n')
+    project.tempoMap().drop(1).forEach { change ->
+        sb.append("TEMPO\t").append(change.bar).append('\t').append(change.bpm).append('\n')
+    }
     for (slot in 0 until chainLen) {
         sb.append("CHAIN\t").append(slot).append('\t').append(beat.chainSlot(slot)).append('\n')
     }
@@ -4074,14 +4123,24 @@ private fun projectTransportMs(project: Project): Long {
     val autoMs = project.automationEndMs()
     val base = maxOf(clipsMs, autoMs)
     if (!project.beat.enabled) return base
-    val patternMs = beatPatternMs(
-        project.bpm,
+    val tempoMap = project.tempoMap()
+    val chainLen = project.beat.chain.size.coerceIn(1, 8)
+    val patternMs = tempoMap.beatPatternMs(
         project.beat.bars,
         project.timeSignatureNumerator,
         project.timeSignatureDenominator,
     )
-    val cycleMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
-    return maxOf(base, maxOf(if (clipsMs > 0L) patternMs else patternMs * 4L, cycleMs))
+    val cycleMs = tempoMap.beatPatternMs(
+        project.beat.bars * chainLen,
+        project.timeSignatureNumerator,
+        project.timeSignatureDenominator,
+    )
+    val minMs = if (clipsMs > 0L) patternMs else tempoMap.beatPatternMs(
+        project.beat.bars * 4,
+        project.timeSignatureNumerator,
+        project.timeSignatureDenominator,
+    )
+    return maxOf(base, minMs, cycleMs)
 }
 
 private fun appendAutomationLines(sb: StringBuilder, trackIndex: Int, track: Track) {
@@ -4286,15 +4345,14 @@ private fun exportBeatMidi(
                 project.bpm,
                 project.timeSignatureNumerator,
                 project.timeSignatureDenominator,
+                project.tempoChanges,
             ),
         )
-        val patternMs = beatPatternMs(
-            project.bpm,
-            project.beat.bars,
+        val durationMs = project.tempoMap().beatPatternMs(
+            project.beat.bars * project.beat.chain.size.coerceIn(1, 8),
             project.timeSignatureNumerator,
             project.timeSignatureDenominator,
         )
-        val durationMs = patternMs * project.beat.chain.size.coerceIn(1, 8)
         ExportResult(
             file = out,
             durationMs = durationMs,
@@ -4619,8 +4677,11 @@ private fun EditorDeckReadout(
     bpm: Int,
     timeSigNum: Int,
     timeSigDen: Int,
+    tempoChanges: List<TempoChange> = emptyList(),
     onOpenSettings: () -> Unit,
 ) {
+    val tempoMap = remember(bpm, tempoChanges) { buildTempoMap(bpm, tempoChanges) }
+    val activeBpm = tempoMap.bpmAtMs(positionMs, timeSigNum, timeSigDen)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -4655,7 +4716,7 @@ private fun EditorDeckReadout(
                 maxLines = 1,
             )
             Text(
-                text = formatBarBeat(positionMs, bpm, timeSigNum, timeSigDen),
+                text = tempoMap.tempoBarBeat(positionMs, timeSigNum, timeSigDen),
                 style = StudioReadoutMedium.copy(fontSize = 14.sp),
                 color = StudioTextPrimary,
                 maxLines = 1,
@@ -4669,7 +4730,7 @@ private fun EditorDeckReadout(
                 .clickable { onOpenSettings() }
                 .semantics {
                     role = Role.Button
-                    contentDescription = "Tempo $bpm BPM. Open project settings"
+                    contentDescription = "Tempo $activeBpm BPM at the playhead. Open project settings"
                 }
                 .padding(horizontal = 8.dp),
             verticalArrangement = Arrangement.Center,
@@ -4682,7 +4743,7 @@ private fun EditorDeckReadout(
             )
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "$bpm",
+                    text = "$activeBpm",
                     style = StudioReadoutMedium.copy(fontSize = 14.sp),
                     color = StudioTextPrimary,
                     maxLines = 1,

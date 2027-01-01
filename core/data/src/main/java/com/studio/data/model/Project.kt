@@ -27,6 +27,8 @@ data class Project(
     val timeSignatureNumerator: Int = 4,
     /** Global time signature denominator (beat unit: 4 = quarter, 8 = eighth). */
     val timeSignatureDenominator: Int = 4,
+    /** Tempo changes after bar 1 (bar >= 2), sorted by bar; empty = constant BPM. */
+    val tempoChanges: List<TempoChange> = emptyList(),
     /** Linear master gain, 0..1 on the mixer master fader. */
     val masterVolume: Float = 1.0f,
     /** Master bus 3-band EQ (low 250 Hz, mid 1 kHz, high 4 kHz), -12..12 dB. */

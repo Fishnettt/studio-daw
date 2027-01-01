@@ -3,10 +3,12 @@ package com.studio.data
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.BEAT_MAX_STEPS
 import com.studio.data.model.MIDI_PPQ
+import com.studio.data.model.TempoChange
 import com.studio.data.model.beatToMidi
 import com.studio.data.model.defaultBeatSteps
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,4 +92,21 @@ class BeatMidiTest {
         // Kick maps to GM note 36.
         assertEquals(36, a[aIdx + 1].toInt() and 0x7F)
     }
+
+    @Test
+    fun tempoMapWritesTempoEventsInsideChain() {
+        val beat = BeatPattern(bars = 2, chain = listOf(0, 0))
+        val data = beatToMidi(
+            beat,
+            120,
+            tempoChanges = listOf(TempoChange(2, 90), TempoChange(9, 60)),
+        )
+        val text = data.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertTrue(text.contains("ff 51 3 7 a1 20"))
+        // 90 BPM = 666666 us/quarter = 0A 2C 2A at bar 2 (tick 1920).
+        assertTrue(text.contains("ff 51 3 a 2c 2a"))
+        // Bar 9 is outside the exported 4-bar chain, so 60 BPM must not appear.
+        assertFalse(text.contains("ff 51 3 f 42 40"))
+    }
+
 }

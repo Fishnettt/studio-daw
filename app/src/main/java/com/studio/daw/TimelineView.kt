@@ -64,10 +64,17 @@ import androidx.compose.ui.unit.sp
 import com.studio.data.WavFiles
 import com.studio.data.model.Clip
 import com.studio.data.model.MAX_TRACKS
+import com.studio.data.model.TempoChange
 import com.studio.data.model.Track
+import com.studio.data.model.barStartMs
+import com.studio.data.model.beatToMs
+import com.studio.data.model.bpmAtMs
+import com.studio.data.model.buildTempoMap
+import com.studio.data.model.normalizeTimeSignature
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
+import com.studio.data.model.snapToBeatMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.design.Accent
 import com.studio.design.CardSurface
@@ -115,11 +122,12 @@ internal val HeaderWidth = 134.dp
 internal const val MIN_DP_PER_SECOND = 12f
 internal const val MAX_DP_PER_SECOND = 240f
 private const val MIN_CLIP_MS = 200L
-internal fun snapToBeat(ms: Long, bpm: Int, denominator: Int = 4): Long {
-    val quarter = 60000.0 / bpm.coerceIn(40, 240)
-    val beat = if (denominator == 8) quarter * 0.5 else quarter
-    return ((ms / beat).roundToLong() * beat).toLong()
-}
+internal fun snapToBeat(
+    ms: Long,
+    bpm: Int,
+    numerator: Int = 4,
+    denominator: Int = 4,
+): Long = buildTempoMap(bpm, emptyList()).snapToBeatMs(ms, numerator, denominator)
 
 // Arrangement view:
 //  - fixed track headers on the left (tap a header for track options, + below),
@@ -133,6 +141,7 @@ fun TimelineView(
     bpm: Int,
     timeSigNum: Int = 4,
     timeSigDen: Int = 4,
+    tempoChanges: List<TempoChange> = emptyList(),
     durationMs: Long,
     playheadMs: Long,
     dpPerSecond: Float,
@@ -160,6 +169,7 @@ fun TimelineView(
 ) {
     val scrollX = rememberScrollState()
     val scrollY = rememberScrollState()
+    val tempoMap = remember(bpm, tempoChanges) { buildTempoMap(bpm, tempoChanges) }
     val playbackMs = playheadMs.coerceAtLeast(0L)
     val ghostEndMs = if (recording) maxOf(playbackMs, recordStartMs) else 0L
     val lengthSeconds = maxOf(20f, maxOf(durationMs, ghostEndMs) / 1000f + 4f)
@@ -178,7 +188,7 @@ fun TimelineView(
     fun applyMoveDelta(ref: ClipRef, deltaMs: Long) {
         val clip = baseClip(ref) ?: return
         var start = clip.startMs + deltaMs
-        if (snapEnabled) start = snapToBeat(start, bpm, timeSigDen)
+        if (snapEnabled) start = tempoMap.snapToBeatMs(start, timeSigNum, timeSigDen)
         var delta = start - clip.startMs
         if (clip.groupId != null) {
             // Linked clips move together; never let one of them cross zero.
@@ -210,7 +220,7 @@ fun TimelineView(
         if (maxDelta < minDelta) return
         var delta = deltaMs.coerceIn(minDelta, maxDelta)
         if (snapEnabled) {
-            val snappedStart = snapToBeat(clip.startMs + delta, bpm, timeSigDen)
+            val snappedStart = tempoMap.snapToBeatMs(clip.startMs + delta, timeSigNum, timeSigDen)
             delta = (snappedStart - clip.startMs).coerceIn(minDelta, maxDelta)
         }
         preview = EditPreview(
@@ -228,7 +238,7 @@ fun TimelineView(
         val minDuration = minOf(MIN_CLIP_MS, maxDuration)
         var newDuration = (clip.durationMs + deltaMs).coerceIn(minDuration, maxDuration)
         if (snapEnabled) {
-            val snappedEnd = snapToBeat(clip.startMs + newDuration, bpm, timeSigDen)
+            val snappedEnd = tempoMap.snapToBeatMs(clip.startMs + newDuration, timeSigNum, timeSigDen)
             newDuration = (snappedEnd - clip.startMs).coerceIn(minDuration, maxDuration)
         }
         preview = EditPreview(ref, clip.startMs, newDuration, offset)
@@ -369,7 +379,7 @@ fun TimelineView(
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Ruler(
-                                    bpm = bpm,
+                                    tempoMap = tempoMap,
                                     timeSigNum = timeSigNum,
                                     timeSigDen = timeSigDen,
                                     dpPerSecond = dpPerSecond,
@@ -385,7 +395,7 @@ fun TimelineView(
                                     TrackLane(
                                         track = track,
                                         trackIndex = index,
-                                        bpm = bpm,
+                                        tempoMap = tempoMap,
                                         timeSigNum = timeSigNum,
                                         timeSigDen = timeSigDen,
                                         dpPerSecond = dpPerSecond,
@@ -452,38 +462,35 @@ fun TimelineView(
 }
 
 private fun DrawScope.drawBeatGrid(
-    bpm: Int,
+    tempoMap: List<TempoChange>,
     timeSigNum: Int,
     timeSigDen: Int,
     dpPerSecond: Float,
 ) {
     val pxPerSec = dpPerSecond.dp.toPx()
     if (pxPerSec <= 0f) return
-    val beatMs = (60000.0 / bpm.coerceIn(40, 240)) * (if (timeSigDen == 8) 0.5 else 1.0)
-    val beatPx = (beatMs / 1000.0) * pxPerSec
-    val barPx = beatPx * timeSigNum.coerceAtLeast(1)
-    if (beatPx <= 0f) return
+    val (num, den) = normalizeTimeSignature(timeSigNum, timeSigDen)
     val hair = 1.dp.toPx()
-    if (beatPx >= 8.dp.toPx()) {
-        var beat = 0
-        while (true) {
-            val x = (beat * beatPx).toFloat()
-            if (x > size.width) break
-            if (beat % timeSigNum.coerceAtLeast(1) != 0) {
+    val maxMs = (size.width / pxPerSec) * 1000.0
+    var bar = 1
+    while (bar <= 5000) {
+        val barMs = tempoMap.barStartMs(bar, num, den)
+        if (barMs > maxMs) break
+        val x = (barMs / 1000.0 * pxPerSec).toFloat().coerceAtLeast(0f)
+        val bpm = tempoMap.bpmAtMs(barMs, num, den)
+        val beatPx = (60_000.0 / bpm.coerceIn(40, 240)) * (if (den == 8) 0.5 else 1.0) / 1000.0 * pxPerSec
+        if (beatPx >= 8.dp.toPx()) {
+            for (beat in 2..num) {
+                val beatMs = tempoMap.beatToMs(bar, beat, num, den)
+                val bx = (beatMs / 1000.0 * pxPerSec).toFloat()
                 drawLine(
                     color = StudioHairline,
-                    start = Offset(x, 0f),
-                    end = Offset(x, size.height),
+                    start = Offset(bx, 0f),
+                    end = Offset(bx, size.height),
                     strokeWidth = hair,
                 )
             }
-            beat++
         }
-    }
-    var bar = 0
-    while (true) {
-        val x = (bar * barPx).toFloat()
-        if (x > size.width) break
         drawLine(
             color = StudioBorder,
             start = Offset(x, 0f),
@@ -543,7 +550,12 @@ private fun MarkerLane(
 }
 
 @Composable
-private fun Ruler(bpm: Int, timeSigNum: Int, timeSigDen: Int, dpPerSecond: Float) {
+private fun Ruler(
+    tempoMap: List<TempoChange>,
+    timeSigNum: Int,
+    timeSigDen: Int,
+    dpPerSecond: Float,
+) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = StudioReadoutSmall.copy(
         fontSize = 9.sp,
@@ -557,34 +569,37 @@ private fun Ruler(bpm: Int, timeSigNum: Int, timeSigDen: Int, dpPerSecond: Float
     ) {
         val pxPerSec = dpPerSecond.dp.toPx()
         if (pxPerSec <= 0f) return@Canvas
-        val beatMs = (60000.0 / bpm.coerceIn(40, 240)) * (if (timeSigDen == 8) 0.5 else 1.0)
-        val beatPx = (beatMs / 1000.0) * pxPerSec
-        val barPx = beatPx * timeSigNum.coerceAtLeast(1)
-        if (barPx <= 0f) return@Canvas
-        val labelEvery = maxOf(1, ceil(44.dp.toPx() / barPx).toInt())
-        val tickEvery = maxOf(1, ceil(8.dp.toPx() / barPx).toInt())
+        val (num, den) = normalizeTimeSignature(timeSigNum, timeSigDen)
         val hair = 1.dp.toPx()
-        if (beatPx >= 10.dp.toPx()) {
-            var beat = 0
-            while (true) {
-                val x = (beat * beatPx).toFloat()
-                if (x > size.width) break
-                if (beat % timeSigNum.coerceAtLeast(1) != 0) {
+        val maxMs = (size.width / pxPerSec) * 1000.0
+        // Worst-case (fastest) bar width keeps labels from colliding at any tempo.
+        val fastest = tempoMap.maxOfOrNull { it.bpm } ?: 120
+        val minBarPx = (60_000.0 / fastest.coerceIn(40, 240)) *
+            (num * 4.0 / den) / 1000.0 * pxPerSec
+        val labelEvery = maxOf(1, ceil(44.dp.toPx() / minBarPx.coerceAtLeast(1.0)).toInt())
+        val tickEvery = maxOf(1, ceil(8.dp.toPx() / minBarPx.coerceAtLeast(1.0)).toInt())
+        var bar = 1
+        while (bar <= 5000) {
+            val barMs = tempoMap.barStartMs(bar, num, den)
+            if (barMs > maxMs) break
+            val x = (barMs / 1000.0 * pxPerSec).toFloat().coerceAtLeast(0f)
+            val bpm = tempoMap.bpmAtMs(barMs, num, den)
+            val beatPx = (60_000.0 / bpm.coerceIn(40, 240)) *
+                (if (den == 8) 0.5 else 1.0) / 1000.0 * pxPerSec
+            if (beatPx >= 10.dp.toPx()) {
+                for (beat in 2..num) {
+                    val beatMs = tempoMap.beatToMs(bar, beat, num, den)
+                    val bx = (beatMs / 1000.0 * pxPerSec).toFloat()
                     drawLine(
                         color = StudioBorder.copy(alpha = 0.7f),
-                        start = Offset(x, size.height * 0.72f),
-                        end = Offset(x, size.height),
+                        start = Offset(bx, size.height * 0.72f),
+                        end = Offset(bx, size.height),
                         strokeWidth = hair,
                     )
                 }
-                beat++
             }
-        }
-        var bar = 0
-        while (true) {
-            val x = (bar * barPx).toFloat()
-            if (x > size.width) break
-            if (bar % tickEvery == 0) {
+            val barIndex = bar - 1
+            if (barIndex % tickEvery == 0) {
                 drawLine(
                     color = StudioBorder,
                     start = Offset(x, size.height * 0.4f),
@@ -592,9 +607,9 @@ private fun Ruler(bpm: Int, timeSigNum: Int, timeSigDen: Int, dpPerSecond: Float
                     strokeWidth = hair,
                 )
             }
-            if (bar % labelEvery == 0) {
+            if (barIndex % labelEvery == 0) {
                 val layout = textMeasurer.measure(
-                    text = "${bar + 1}",
+                    text = "$bar",
                     style = labelStyle,
                 )
                 drawText(layout, topLeft = Offset(x + 3.dp.toPx(), 2.dp.toPx()))
@@ -608,7 +623,7 @@ private fun Ruler(bpm: Int, timeSigNum: Int, timeSigDen: Int, dpPerSecond: Float
 private fun TrackLane(
     track: Track,
     trackIndex: Int,
-    bpm: Int,
+    tempoMap: List<TempoChange>,
     timeSigNum: Int,
     timeSigDen: Int,
     dpPerSecond: Float,
@@ -630,7 +645,7 @@ private fun TrackLane(
             .background(if (trackIndex % 2 == 0) StudioSurface else lerp(StudioSurface, StudioPanelRaised, 0.25f))
             .drawBehind {
                 drawBeatGrid(
-                    bpm = bpm,
+                    tempoMap = tempoMap,
                     timeSigNum = timeSigNum,
                     timeSigDen = timeSigDen,
                     dpPerSecond = dpPerSecond,

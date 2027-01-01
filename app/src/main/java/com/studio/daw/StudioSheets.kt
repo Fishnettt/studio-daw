@@ -444,11 +444,13 @@ fun ProjectSettingsSheet(
     bpm: Int,
     timeSigNum: Int,
     timeSigDen: Int,
+    tempoChangeCount: Int = 0,
     snapEnabled: Boolean,
     metronomeEnabled: Boolean,
     countInBars: Int,
     recordOffsetMs: Int,
     onBpmChange: (Int) -> Unit,
+    onOpenTempoMap: () -> Unit,
     onTimeSigChange: (Int, Int) -> Unit,
     onSnapChange: (Boolean) -> Unit,
     onMetronomeChange: (Boolean) -> Unit,
@@ -470,6 +472,7 @@ fun ProjectSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
         ) {
             SheetHeader(
@@ -532,6 +535,37 @@ fun ProjectSettingsSheet(
                 ),
             )
             Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StudioSurface)
+                    .clickable { onOpenTempoMap() }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Tempo map", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
+                    Text(
+                        text = if (tempoChangeCount <= 0) {
+                            "No changes yet · bar 1 uses the tempo above"
+                        } else {
+                            tempoChangeCount.toString() + " later tempo" +
+                                (if (tempoChangeCount == 1) " change" else " changes") +
+                                " · add or edit by bar"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioTextSecondary,
+                    )
+                }
+                Text(
+                    text = "EDIT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Accent,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Text("Time signature", style = MaterialTheme.typography.bodyLarge, color = StudioTextPrimary)
             Text(
                 text = "Grid and metronome follow the meter · " +

@@ -42,12 +42,15 @@ import androidx.compose.ui.unit.sp
 import com.studio.data.model.BEAT_KITS
 import com.studio.data.model.BEAT_SOUNDS
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.TempoChange
 import com.studio.data.model.beatPresets
 import com.studio.data.model.beatStepsFor
+import com.studio.data.model.buildTempoMap
 import com.studio.data.model.defaultAltSteps
 import com.studio.data.model.defaultBeatSteps
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
+import com.studio.data.model.stepAtMs
 import com.studio.data.model.velocityAt
 import com.studio.data.model.withChain
 import com.studio.data.model.withChainSlot
@@ -99,6 +102,7 @@ internal fun BeatPanel(
     bpm: Int,
     timeSigNum: Int = 4,
     timeSigDen: Int = 4,
+    tempoChanges: List<TempoChange> = emptyList(),
     playing: Boolean,
     playheadMs: Long,
     locked: Boolean,
@@ -117,9 +121,10 @@ internal fun BeatPanel(
     val bars = if (beat.bars >= 2) 2 else 1
     val patternSteps = beatStepsFor(bars, timeSigNum, timeSigDen)
     val stepsPerBeat = if (timeSigDen == 8) 2 else 4
-    val stepMs = 15_000.0 / bpm.coerceIn(40, 240)
+    val tempoMap = remember(bpm, tempoChanges) { buildTempoMap(bpm, tempoChanges) }
     val currentStep = if (playing) {
-        ((playheadMs / stepMs).toLong() % patternSteps.toLong()).toInt()
+        (tempoMap.stepAtMs(playheadMs.coerceAtLeast(0L), timeSigNum, timeSigDen).toLong() %
+            patternSteps.toLong()).toInt()
     } else {
         -1
     }
