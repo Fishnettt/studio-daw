@@ -345,7 +345,7 @@ private fun Stepper(
     Column {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 1.dp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 1.sp),
             color = StudioTextSecondary,
         )
         Spacer(Modifier.height(2.dp))
