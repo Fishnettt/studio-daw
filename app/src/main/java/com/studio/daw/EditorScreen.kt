@@ -3218,97 +3218,24 @@ fun EditorScreen(
                         }
                     }
                 } else {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            BarButton(
-                                text = "Drums",
-                                onClick = { beatPage = 0 },
-                                active = beatPage == 0,
-                                enabled = !recording && !exporting,
-                                height = 34.dp,
-                                contentDescription = "Edit the drum pattern",
-                            )
-                            BarButton(
-                                text = "Melody",
-                                onClick = { beatPage = 1 },
-                                active = beatPage == 1,
-                                enabled = !recording && !exporting,
-                                height = 34.dp,
-                                contentDescription = "Edit the melody piano roll",
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = if (beatPage == 0) {
-                                    "Step sequencer"
-                                } else {
-                                    "Piano roll · beat strip"
-                                },
-                                style = StudioSectionLabel.copy(
-                                    fontSize = 8.5.sp,
-                                    letterSpacing = 0.7.sp,
-                                ),
-                                color = StudioTextMuted,
-                                maxLines = 1,
-                            )
-                        }
-                        if (beatPage == 0) {
-                            BeatPanel(
-                                beat = current.beat,
-                                bpm = bpmNow,
-                                timeSigNum = timeSigNumNow,
-                                timeSigDen = timeSigDenNow,
-                                tempoChanges = current.tempoChanges,
-                                playing = playing,
-                                playheadMs = playheadMs,
-                                locked = recording || exporting,
-                                onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
-                                onPreview = { sound, velocity ->
-                                    if (engineReady) AudioEngine.previewHit(sound, velocity)
-                                },
-                                onImportMidi = {
-                                    midiImportLauncher.launch(
-                                        arrayOf("audio/midi", "audio/x-midi", "*/*"),
-                                    )
-                                },
-                                onOpenDrumMixer = { drumMixerOpen = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                            )
-                        } else {
-                            MelodyPanel(
-                                melody = current.melody,
-                                bpm = bpmNow,
-                                timeSigNum = timeSigNumNow,
-                                timeSigDen = timeSigDenNow,
-                                tempoChanges = current.tempoChanges,
-                                playing = playing,
-                                playheadMs = playheadMs,
-                                locked = recording || exporting,
-                                onMelodyChange = { newMelody, message ->
-                                    setMelody(newMelody, message)
-                                },
-                                onPreview = { pitch, velocity, synth ->
-                                    if (engineReady) {
-                                        AudioEngine.previewMelody(pitch, velocity, synth)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                            )
-                        }
-                    }
+                    BeatWorkspace(
+                        beat = current.beat, melody = current.melody, bpm = bpmNow,
+                        timeSigNum = timeSigNumNow, timeSigDen = timeSigDenNow,
+                        tempoChanges = current.tempoChanges, playing = playing,
+                        playheadMs = playheadMs, locked = recording || exporting,
+                        page = beatPage, onPageChange = { beatPage = it },
+                        onBeatChange = { b, m -> setBeat(b, m) },
+                        onMelodyChange = { m, s -> setMelody(m, s) },
+                        onPreviewDrum = { s, v -> if (engineReady) AudioEngine.previewHit(s, v) },
+                        onPreviewMelody = { p, v, s ->
+                            if (engineReady) AudioEngine.previewMelody(p, v, s)
+                        },
+                        onImportMidi = {
+                            midiImportLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "*/*"))
+                        },
+                        onOpenDrumMixer = { drumMixerOpen = true },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
                 }
 
                 // --- Bottom transport dock ---
