@@ -2,6 +2,7 @@
 // engine. Built and run on Linux CI (no Android or Oboe dependency).
 #include "DrumSynth.h"
 #include "Loudness.h"
+#include "MelodySynth.h"
 #include "MixFx.h"
 #include "PitchFix.h"
 #include "WavReader.h"
@@ -591,6 +592,65 @@ int main() {
         CHECK(lr.truePeakDb <= -100.0);
         CHECK(!studio::measureWavLoudness("/tmp/studio_missing_tone.wav", &lr));
         for (const auto& p : {tone, toneQ, tonePure, toneTail, toneLeft, toneShort, silent}) std::remove(p.c_str());
+    }
+
+    {
+        // Melody synth voices: bounded output, pitch, release and block
+        // continuity (the Beat tab piano roll relies on all four).
+        using namespace studio::melody;
+        std::vector<float> buf(static_cast<size_t>(48000) * 2, 0.0f);
+        renderNote(buf.data(), 48000, 0, 0.0, 24000.0, 69, 0.8f, kSynthSub);
+        float peak = 0.0f;
+        bool finite = true;
+        for (float v : buf) {
+            finite = finite && std::isfinite(v);
+            peak = std::max(peak, std::fabs(v));
+        }
+        CHECK(finite);
+        CHECK(peak > 0.05f && peak <= 1.0f);
+        // SUB plays A4 an octave down: 220 Hz. Count sign changes over 0.4 s.
+        int crossings = 0;
+        const int zFrom = 4800;
+        const int zTo = 24000;
+        float prev = buf[static_cast<size_t>(zFrom) * 2];
+        for (int f = zFrom + 1; f < zTo; ++f) {
+            const float cur = buf[static_cast<size_t>(f) * 2];
+            if ((prev < 0.0f && cur >= 0.0f) || (prev > 0.0f && cur <= 0.0f)) ++crossings;
+            prev = cur;
+        }
+        CHECK(crossings >= 160 && crossings <= 195);
+        // Gate ends at 0.5 s + 90 ms release; later frames stay silent.
+        CHECK(std::fabs(buf[static_cast<size_t>(29000) * 2]) < 1e-7f);
+
+        for (int synth : {kSynthPluck, kSynthKeys}) {
+            std::fill(buf.begin(), buf.end(), 0.0f);
+            renderNote(buf.data(), 48000, 0, 0.0, 24000.0, 60, 0.8f, synth);
+            float p = 0.0f;
+            for (float v : buf) {
+                CHECK(std::isfinite(v));
+                p = std::max(p, std::fabs(v));
+            }
+            CHECK(p > 0.03f && p <= 1.0f);
+        }
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        renderNote(buf.data(), 48000, 0, 0.0, 24000.0, 60, 0.8f, kSynthPluck);
+        double early = 0.0;
+        double late = 0.0;
+        for (int f = 1000; f < 5000; ++f) early += buf[static_cast<size_t>(f) * 2] * buf[static_cast<size_t>(f) * 2];
+        for (int f = 18000; f < 22000; ++f) late += buf[static_cast<size_t>(f) * 2] * buf[static_cast<size_t>(f) * 2];
+        CHECK(early > late * 4.0);
+
+        // Block-by-block rendering matches one pass exactly enough.
+        std::vector<float> one(static_cast<size_t>(2048) * 2, 0.0f);
+        std::vector<float> split(static_cast<size_t>(2048) * 2, 0.0f);
+        renderNote(one.data(), 2048, 0, 100.0, 10000.0, 64, 0.9f, kSynthPluck);
+        renderNote(split.data(), 512, 0, 100.0, 10000.0, 64, 0.9f, kSynthPluck);
+        renderNote(split.data() + 512 * 2, 1536, 512, 100.0, 10000.0, 64, 0.9f, kSynthPluck);
+        float maxDiff = 0.0f;
+        for (size_t i = 0; i < one.size(); ++i) {
+            maxDiff = std::max(maxDiff, std::fabs(one[i] - split[i]));
+        }
+        CHECK(maxDiff < 1e-6f);
     }
 
     std::remove(stereoPath.c_str());

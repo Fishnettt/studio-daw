@@ -122,6 +122,8 @@ public:
     // Auditions one synthesized drum hit on the output stream (works while the
     // transport is stopped; the Beat tab uses it when a pad is edited).
     bool previewHit(int sound, float velocity);
+    // Auditions one piano-roll synth note while the transport is stopped.
+    bool previewMelody(int pitch, float velocity, int synth);
     // Render load estimate 0..1+ (render time / real-time block budget).
     float cpuLoad() const noexcept;
     // Largest master limiter gain reduction in dB (decays while idle).

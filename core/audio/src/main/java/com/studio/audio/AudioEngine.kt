@@ -120,6 +120,9 @@ object AudioEngine {
     /** Auditions one synthesized drum hit (0..7) at [velocity] (0..1); works while stopped. */
     external fun previewHit(sound: Int, velocity: Float): Boolean
 
+    /** Auditions one piano-roll synth note ([pitch] MIDI, [synth] 0..2); works while stopped. */
+    external fun previewMelody(pitch: Int, velocity: Float, synth: Int): Boolean
+
     /** Render load estimate 0..1+ (time spent rendering / real-time budget). */
     external fun getCpuLoad(): Float
 

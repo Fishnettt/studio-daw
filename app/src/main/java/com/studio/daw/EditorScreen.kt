@@ -140,6 +140,8 @@ import com.studio.data.model.MASTER_LIMITER_LOOKAHEAD_MIN_MS
 import com.studio.data.model.MASTER_LIMITER_RELEASE_MAX_MS
 import com.studio.data.model.MASTER_LIMITER_RELEASE_MIN_MS
 import com.studio.data.model.BeatPattern
+import com.studio.data.model.MelodyPattern
+import com.studio.data.model.orderedNotes
 import com.studio.data.model.Project
 import com.studio.data.model.TempoChange
 import com.studio.data.model.Track
@@ -272,6 +274,7 @@ fun EditorScreen(
     var tempoMapOpen by remember { mutableStateOf(false) }
     // Studio section: 0 = Beat, 1 = Record (arrangement), 2 = Mix. Simple mode is default.
     var section by rememberSaveable(projectId) { mutableStateOf(0) }
+    var beatPage by rememberSaveable(projectId) { mutableStateOf(0) }
     var proMode by rememberSaveable { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -982,6 +985,17 @@ fun EditorScreen(
         pushBeatMixLive(newBeat)
         if (drumsChanged(current.beat, newBeat)) pushDrumsLive(newBeat)
         commit(current.copy(beat = newBeat))
+        if (message != null) status = message
+    }
+
+    fun setMelody(newMelody: MelodyPattern, message: String? = null) {
+        val current = project ?: return
+        if (recording) {
+            status = "Stop recording before editing the melody."
+            return
+        }
+        if (newMelody == current.melody) return
+        commit(current.copy(melody = newMelody))
         if (message != null) status = message
     }
 
@@ -1994,18 +2008,22 @@ fun EditorScreen(
             status = "Stop recording before exporting."
             return
         }
+        val melodyHasNotes = current.melody.enabled && current.melody.notes.isNotEmpty()
         if (kind == ExportKind.Midi) {
-            val hasNotes = current.beat.steps.any { it > 0f } || current.beat.altSteps.any { it > 0f }
+            val hasNotes = current.beat.steps.any { it > 0f } ||
+                current.beat.altSteps.any { it > 0f } || melodyHasNotes
             if (!hasNotes) {
-                status = "Add notes to the beat grid before exporting MIDI."
+                status = "Add notes to the beat grid or melody first before exporting MIDI."
                 return
             }
         } else if (projectTransportMs(current) <= 0L) {
-            status = "Add a clip or turn on the Beat before exporting."
+            status = "Add a clip, turn on the Beat, or add melody notes before exporting."
             return
         }
-        if (kind == ExportKind.Stems && current.tracks.none { it.clips.isNotEmpty() } && !current.beat.enabled) {
-            status = "Add a clip or turn on the Beat before exporting stems."
+        if (kind == ExportKind.Stems && current.tracks.none { it.clips.isNotEmpty() } &&
+            !current.beat.enabled && !melodyHasNotes
+        ) {
+            status = "Add a clip, turn on the Beat, or add melody notes before exporting stems."
             return
         }
         if (playing) {
@@ -3200,27 +3218,97 @@ fun EditorScreen(
                         }
                     }
                 } else {
-                    BeatPanel(
-                        beat = current.beat,
-                        bpm = bpmNow,
-                        timeSigNum = timeSigNumNow,
-                        timeSigDen = timeSigDenNow,
-                        tempoChanges = current.tempoChanges,
-                        playing = playing,
-                        playheadMs = playheadMs,
-                        locked = recording || exporting,
-                        onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
-                        onPreview = { sound, velocity ->
-                            if (engineReady) AudioEngine.previewHit(sound, velocity)
-                        },
-                        onImportMidi = {
-                            midiImportLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "*/*"))
-                        },
-                        onOpenDrumMixer = { drumMixerOpen = true },
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                    )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BarButton(
+                                text = "Drums",
+                                onClick = { beatPage = 0 },
+                                active = beatPage == 0,
+                                enabled = !recording && !exporting,
+                                height = 34.dp,
+                                contentDescription = "Edit the drum pattern",
+                            )
+                            BarButton(
+                                text = "Melody",
+                                onClick = { beatPage = 1 },
+                                active = beatPage == 1,
+                                enabled = !recording && !exporting,
+                                height = 34.dp,
+                                contentDescription = "Edit the melody piano roll",
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = if (beatPage == 0) {
+                                    "Step sequencer"
+                                } else {
+                                    "Piano roll · beat strip"
+                                },
+                                style = StudioSectionLabel.copy(
+                                    fontSize = 8.5.sp,
+                                    letterSpacing = 0.7.sp,
+                                ),
+                                color = StudioTextMuted,
+                                maxLines = 1,
+                            )
+                        }
+                        if (beatPage == 0) {
+                            BeatPanel(
+                                beat = current.beat,
+                                bpm = bpmNow,
+                                timeSigNum = timeSigNumNow,
+                                timeSigDen = timeSigDenNow,
+                                tempoChanges = current.tempoChanges,
+                                playing = playing,
+                                playheadMs = playheadMs,
+                                locked = recording || exporting,
+                                onBeatChange = { newBeat, message -> setBeat(newBeat, message) },
+                                onPreview = { sound, velocity ->
+                                    if (engineReady) AudioEngine.previewHit(sound, velocity)
+                                },
+                                onImportMidi = {
+                                    midiImportLauncher.launch(
+                                        arrayOf("audio/midi", "audio/x-midi", "*/*"),
+                                    )
+                                },
+                                onOpenDrumMixer = { drumMixerOpen = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            )
+                        } else {
+                            MelodyPanel(
+                                melody = current.melody,
+                                bpm = bpmNow,
+                                timeSigNum = timeSigNumNow,
+                                timeSigDen = timeSigDenNow,
+                                tempoChanges = current.tempoChanges,
+                                playing = playing,
+                                playheadMs = playheadMs,
+                                locked = recording || exporting,
+                                onMelodyChange = { newMelody, message ->
+                                    setMelody(newMelody, message)
+                                },
+                                onPreview = { pitch, velocity, synth ->
+                                    if (engineReady) {
+                                        AudioEngine.previewMelody(pitch, velocity, synth)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
 
                 // --- Bottom transport dock ---
@@ -3966,6 +4054,20 @@ private fun projectStructureKey(project: Project): String = buildString {
     for (slot in 0 until project.beat.chain.size.coerceIn(1, 8)) {
         append(project.beat.chainSlot(slot))
     }
+    val melody = project.melody
+    val melodyBars = if (melody.bars >= 2) 2 else 1
+    val melodySteps = beatStepsFor(
+        melodyBars,
+        project.timeSignatureNumerator,
+        project.timeSignatureDenominator,
+    )
+    append("|melody:").append(if (melody.enabled) '1' else '0')
+        .append(',').append(melody.synth).append(',').append(melodyBars)
+        .append(',').append(melody.gain)
+    melody.orderedNotes(melodySteps).forEach { note ->
+        append(';').append(note.step).append(',').append(note.length)
+            .append(',').append(note.pitch).append(',').append(note.velocity)
+    }
 }
 
 private enum class ExportKind { Wav16, Wav24, M4a, Mp3, Stems, Midi }
@@ -4109,38 +4211,59 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
             }
         }
     }
+    // Melody piano roll: always described so the engine replaces its pattern
+    // on every timeline rebuild; enabled=0 keeps it silent but auditionable.
+    val melody = project.melody
+    val melodyBars = if (melody.bars >= 2) 2 else 1
+    val melodySteps = beatStepsFor(
+        melodyBars,
+        project.timeSignatureNumerator,
+        project.timeSignatureDenominator,
+    )
+    sb.append("MELODY\t").append(if (melody.enabled) '1' else '0').append('\t')
+    sb.append(melody.synth.coerceIn(0, 2)).append('\t').append(melodyBars).append('\t')
+    sb.append(melody.gain.coerceIn(0f, 1.2f)).append('\t')
+    sb.append(project.timeSignatureNumerator).append('\t')
+    sb.append(project.timeSignatureDenominator).append('\n')
+    melody.orderedNotes(melodySteps).forEach { note ->
+        sb.append("MNOTE\t").append(note.step).append('\t').append(note.length)
+            .append('\t').append(note.pitch).append('\t').append(note.velocity)
+            .append('\n')
+    }
 }
 
-/** Beat-only descriptor for the beat stem: no tracks, no limiter. */
+/** Beat-strip descriptor for the beat stem (drums + melody): no tracks, no limiter. */
 private fun buildBeatStemDescriptor(project: Project): String = buildString {
     appendBeatLines(this, project)
     append("MASTER\t1.0\t0\n")
 }
 
-/** Duration of the transported project: clips plus a beat-only loop pad. */
+/** Duration of the transported project: clips plus beat/melody loop pads. */
 private fun projectTransportMs(project: Project): Long {
     val clipsMs = project.totalDurationMs()
     val autoMs = project.automationEndMs()
     val base = maxOf(clipsMs, autoMs)
-    if (!project.beat.enabled) return base
     val tempoMap = project.tempoMap()
-    val chainLen = project.beat.chain.size.coerceIn(1, 8)
-    val patternMs = tempoMap.beatPatternMs(
-        project.beat.bars,
-        project.timeSignatureNumerator,
-        project.timeSignatureDenominator,
-    )
-    val cycleMs = tempoMap.beatPatternMs(
-        project.beat.bars * chainLen,
-        project.timeSignatureNumerator,
-        project.timeSignatureDenominator,
-    )
-    val minMs = if (clipsMs > 0L) patternMs else tempoMap.beatPatternMs(
-        project.beat.bars * 4,
-        project.timeSignatureNumerator,
-        project.timeSignatureDenominator,
-    )
-    return maxOf(base, minMs, cycleMs)
+    val num = project.timeSignatureNumerator
+    val den = project.timeSignatureDenominator
+    var loopMs = 0L
+    if (project.beat.enabled) {
+        val chainLen = project.beat.chain.size.coerceIn(1, 8)
+        val patternMs = tempoMap.beatPatternMs(project.beat.bars, num, den)
+        val cycleMs = tempoMap.beatPatternMs(project.beat.bars * chainLen, num, den)
+        val minMs = if (clipsMs > 0L) patternMs else
+            tempoMap.beatPatternMs(project.beat.bars * 4, num, den)
+        loopMs = maxOf(loopMs, minMs, cycleMs)
+    }
+    val melody = project.melody
+    if (melody.enabled && melody.notes.isNotEmpty()) {
+        val melodyBars = if (melody.bars >= 2) 2 else 1
+        val patternMs = tempoMap.beatPatternMs(melodyBars, num, den)
+        val minMs = if (clipsMs > 0L) patternMs else
+            tempoMap.beatPatternMs(melodyBars * 4, num, den)
+        loopMs = maxOf(loopMs, minMs)
+    }
+    return maxOf(base, loopMs)
 }
 
 private fun appendAutomationLines(sb: StringBuilder, trackIndex: Int, track: Track) {
@@ -4346,17 +4469,30 @@ private fun exportBeatMidi(
                 project.timeSignatureNumerator,
                 project.timeSignatureDenominator,
                 project.tempoChanges,
+                project.melody,
             ),
         )
-        val durationMs = project.tempoMap().beatPatternMs(
+        val tempoMap = project.tempoMap()
+        var durationMs = tempoMap.beatPatternMs(
             project.beat.bars * project.beat.chain.size.coerceIn(1, 8),
             project.timeSignatureNumerator,
             project.timeSignatureDenominator,
         )
+        if (project.melody.enabled && project.melody.notes.isNotEmpty()) {
+            val melodyBars = if (project.melody.bars >= 2) 2 else 1
+            durationMs = maxOf(
+                durationMs,
+                tempoMap.beatPatternMs(
+                    melodyBars,
+                    project.timeSignatureNumerator,
+                    project.timeSignatureDenominator,
+                ),
+            )
+        }
         ExportResult(
             file = out,
             durationMs = durationMs,
-            format = "Standard MIDI File · beat pattern on channel 10",
+            format = "Standard MIDI File · drums ch 10 · melody ch 1",
             mime = "audio/midi",
         ) to null
     } catch (e: Exception) {
@@ -4401,7 +4537,8 @@ private fun exportStems(
         maxDurationMs = maxOf(maxDurationMs, durationMs)
         exported++
     }
-    if (project.beat.enabled) {
+    val melodyHasNotes = project.melody.enabled && project.melody.notes.isNotEmpty()
+    if (project.beat.enabled || melodyHasNotes) {
         val file = File(
             folder,
             (project.tracks.size + 1).toString().padStart(2, '0') + "_beat.wav",

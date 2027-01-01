@@ -14,6 +14,7 @@
 #include "WavReader.h"
 #include "MixFx.h"
 #include "DrumSynth.h"
+#include "MelodySynth.h"
 
 namespace drums = studio::drums;
 
@@ -357,7 +358,24 @@ struct Timeline {
         // Cached mono hits for the active kit, rendered on the control thread.
         std::vector<float> hit[drums::kSoundCount];
     };
+    // Built-in piano-roll melody synth; notes loop on the 16th-step grid.
+    struct MelodyNote {
+        int step = 0;
+        int length = 2;
+        int pitch = 48;
+        float velocity = 0.8f;
+    };
+    struct Melody {
+        bool enabled = false;
+        int synth = 0;
+        int bars = 1;
+        float gain = 0.7f;
+        int stepsPerBar = 16;
+        int steps = 0;
+        std::vector<MelodyNote> notes;
+    };
     Beat beat;
+    Melody melody;
     TrackMix tracks[kMaxTracks];
     BusMix buses[kMaxBuses];
     int busCount = 0;
@@ -961,6 +979,48 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                                                     drums::kMaxHitFrames);
                 beat.hit[snd].resize(static_cast<size_t>(std::max(0, frames)));
             }
+        } else if (tokens[0] == "MELODY") {
+            // MELODY, enabled, synth (0 SUB / 1 PLUCK / 2 KEYS), bars (1..2),
+            // gain (0..1.2), numerator, denominator.
+            if (tokens.size() < 7) {
+                continue;
+            }
+            Timeline::Melody& mel = timeline->melody;
+            mel.enabled = std::strtol(tokens[1].c_str(), nullptr, 10) != 0;
+            mel.synth = std::clamp(
+                static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10)), 0, 2);
+            mel.bars = std::clamp(
+                static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10)), 1, 2);
+            mel.gain = std::clamp(std::strtof(tokens[4].c_str(), nullptr), 0.0f, 1.2f);
+            int stepsPerBar = 16;
+            const int num = static_cast<int>(std::strtol(tokens[5].c_str(), nullptr, 10));
+            const int den = static_cast<int>(std::strtol(tokens[6].c_str(), nullptr, 10));
+            if (den == 4 || den == 8) {
+                stepsPerBar = std::clamp(num * (16 / den), 4, 32);
+            }
+            mel.stepsPerBar = stepsPerBar;
+            mel.steps = mel.bars * stepsPerBar;
+            mel.notes.clear();
+        } else if (tokens[0] == "MNOTE") {
+            // MNOTE, step, length (steps), pitch (MIDI), velocity (0..1).
+            if (tokens.size() < 5) {
+                continue;
+            }
+            Timeline::Melody& mel = timeline->melody;
+            if (mel.steps <= 0 || mel.notes.size() >= 64) {
+                continue;
+            }
+            const int rawStep = static_cast<int>(std::strtol(tokens[1].c_str(), nullptr, 10));
+            const int step = std::clamp(rawStep, 0, mel.steps - 1);
+            const int maxLen = std::min(16, mel.steps - step);
+            Timeline::MelodyNote note;
+            note.step = step;
+            note.length = std::clamp(
+                static_cast<int>(std::strtol(tokens[2].c_str(), nullptr, 10)), 1, maxLen);
+            note.pitch = std::clamp(
+                static_cast<int>(std::strtol(tokens[3].c_str(), nullptr, 10)), 0, 127);
+            note.velocity = std::clamp(std::strtof(tokens[4].c_str(), nullptr), 0.0f, 1.0f);
+            mel.notes.push_back(note);
         } else if (tokens[0] == "STEP") {
             // STEP, pattern (0 = A, 1 = B), sound, step, velocity (0 = off)
             if (tokens.size() < 5) {
@@ -1082,6 +1142,21 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
         const int64_t minEnd = std::max(empty ? fourPatternFrames : patternFrames, cycleFrames);
         if (timeline->endFrame < minEnd) {
             timeline->endFrame = minEnd;
+        }
+    }
+    // A melody-only project behaves the same way: four loops when there are no
+    // clips, one loop under a song. The Beat strip processes it either way.
+    if (timeline->melody.enabled && timeline->melody.steps > 0 &&
+        !timeline->melody.notes.empty()) {
+        const double melSteps = static_cast<double>(timeline->melody.steps);
+        const bool empty = timeline->clips.empty();
+        const int64_t melPattern = static_cast<int64_t>(
+            std::llround(timeline->stepToFrame(melSteps)));
+        const int64_t melFour = static_cast<int64_t>(
+            std::llround(timeline->stepToFrame(melSteps * 4.0)));
+        const int64_t melMin = empty ? melFour : melPattern;
+        if (timeline->endFrame < melMin) {
+            timeline->endFrame = melMin;
         }
     }
     return timeline;
@@ -1469,6 +1544,15 @@ bool AudioEngine::previewHit(int sound, float velocity) {
     return pushCommand(CommandType::PreviewHit,
                        std::clamp(sound, 0, drums::kSoundCount - 1),
                        std::clamp(velocity, 0.0f, 1.0f));
+}
+
+bool AudioEngine::previewMelody(int pitch, float velocity, int synth) {
+    if (!mRunning.load(std::memory_order_acquire)) {
+        return false;
+    }
+    return pushCommand(CommandType::PreviewMelody, std::clamp(pitch, 0, 127),
+                       std::clamp(velocity, 0.0f, 1.0f),
+                       static_cast<float>(std::clamp(synth, 0, studio::melody::kSynthCount - 1)));
 }
 
 float AudioEngine::cpuLoad() const noexcept {
@@ -1899,12 +1983,17 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         const double patternSteps = static_cast<double>(beat.steps);
         const int chainLen = std::clamp(beat.chainLength, 1, 8);
         const double cycleSteps = patternSteps * static_cast<double>(chainLen);
-        if (beat.enabled && beat.steps > 0 && patternSteps > 0.0) {
+        Timeline::Melody& mel = timeline->melody;
+        const bool beatDrumsActive = beat.enabled && beat.steps > 0 && patternSteps > 0.0;
+        const bool melodyOn = mel.enabled && mel.steps > 0 && !mel.notes.empty();
+        if (beatDrumsActive || melodyOn) {
             std::fill_n(beatBuf, samples, 0.0f);
             std::fill_n(beatDirectBuf, samples, 0.0f);
             int maxHit = 0;
-            for (int snd = 0; snd < drums::kSoundCount; ++snd) {
-                maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
+            if (beatDrumsActive) {
+                for (int snd = 0; snd < drums::kSoundCount; ++snd) {
+                    maxHit = std::max(maxHit, static_cast<int>(beat.hit[snd].size()));
+                }
             }
             if (maxHit > 0) {
                 // The chain loops as A/B slots in musical 16th-step time; the
@@ -2016,6 +2105,34 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     }
                 }
             }
+            if (melodyOn) {
+                // Melody loops on the 16th-step grid and lands in the Beat strip
+                // before its EQ/pan/sends, so the piano roll shares the beat mix.
+                const double mSteps = static_cast<double>(mel.steps);
+                const double tail = static_cast<double>(studio::melody::maxReleaseFrames());
+                const double lookEnd = static_cast<double>(blockEndFrame);
+                const double startStep = timeline->frameToStep(
+                    std::max(0.0, static_cast<double>(blockStartFrame) - tail));
+                int64_t firstCycle = static_cast<int64_t>(std::floor(startStep / mSteps));
+                if (firstCycle < 0) firstCycle = 0;
+                const float melGain = std::max(0.0f, beat.gain) * mel.gain;
+                for (int64_t cycle = firstCycle; ; ++cycle) {
+                    if (timeline->stepToFrame(static_cast<double>(cycle) * mSteps) >= lookEnd) {
+                        break;
+                    }
+                    for (const Timeline::MelodyNote& note : mel.notes) {
+                        const double ns = timeline->stepToFrame(
+                            static_cast<double>(cycle) * mSteps + note.step);
+                        const double ne = timeline->stepToFrame(
+                            static_cast<double>(cycle) * mSteps + note.step + note.length);
+                        if (ne + tail <= static_cast<double>(blockStartFrame) || ns >= lookEnd) {
+                            continue;
+                        }
+                        studio::melody::renderNote(beatBuf, samples, blockStartFrame, ns, ne,
+                                                   note.pitch, note.velocity * melGain, mel.synth);
+                    }
+                }
+            }
             if (beat.eqActive) {
                 for (size_t i = 0; i < samples; i += 2) {
                     beatBuf[i] = beat.eq[2].process(
@@ -2062,7 +2179,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         }
         const int beatBusIdx =
             std::clamp(timeline->beat.bus, 0, timeline->busCount);
-        if (timeline->beat.enabled && beatBusIdx > 0) {
+        if (beatRendered && beatBusIdx > 0) {
             beatRouted = true;
             const Timeline::BusMix& routedBus = timeline->buses[beatBusIdx - 1];
             bool anyBusSolo = false;
@@ -2357,6 +2474,9 @@ void AudioEngine::renderLoop() {
     // Drum pad audition (works while the transport is stopped): one hit is
     // streamed into the ring from the render thread, never touching the mixer.
     int previewSound = -1;
+    int previewKind = 0; // 0 = drum hit, 1 = melody synth note
+    int previewPitch = 60;
+    int previewSynth = 0;
     int previewPos = 0;
     float previewVel = 0.0f;
     bool previewActive = false;
@@ -2697,10 +2817,21 @@ void AudioEngine::renderLoop() {
                     const int snd = std::clamp(static_cast<int>(command.index), 0,
                                                drums::kSoundCount - 1);
                     previewSound = snd;
+                    previewKind = 0;
                     previewVel = std::clamp(command.value, 0.0f, 1.0f);
                     previewPos = 0;
                     previewActive = !playing && mRenderTimeline != nullptr &&
                                     !mRenderTimeline->beat.hit[snd].empty();
+                    break;
+                }
+                case CommandType::PreviewMelody: {
+                    previewKind = 1;
+                    previewPitch = std::clamp(static_cast<int>(command.index), 0, 127);
+                    previewVel = std::clamp(command.value, 0.0f, 1.0f);
+                    previewSynth = std::clamp(static_cast<int>(command.value2), 0,
+                                              studio::melody::kSynthCount - 1);
+                    previewPos = 0;
+                    previewActive = !playing && mRenderTimeline != nullptr;
                     break;
                 }
                 case CommandType::SetTrackComp: {
@@ -2851,7 +2982,26 @@ void AudioEngine::renderLoop() {
                 continue;
             }
             Timeline* tl = mRenderTimeline;
-            if (!tl || previewSound < 0 || previewSound >= drums::kSoundCount ||
+            if (previewKind == 1) {
+                if (!tl) {
+                    previewActive = false;
+                } else {
+                    constexpr int kPreviewGate = 9600; // 200 ms
+                    const int total = kPreviewGate + studio::melody::releaseFrames(previewSynth);
+                    if (previewPos < 0 || previewPos >= total) previewPos = 0;
+                    const uint32_t n = std::min(
+                        kBlockFrames, static_cast<uint32_t>(total - previewPos));
+                    std::fill_n(block.data(), static_cast<size_t>(n) * 2, 0.0f);
+                    const float vel = previewVel * std::max(0.5f, tl->melody.gain);
+                    studio::melody::renderNote(block.data(), n, previewPos, 0.0,
+                                               static_cast<double>(kPreviewGate),
+                                               previewPitch, vel, previewSynth);
+                    mRing.write(block.data(), n);
+                    previewPos += static_cast<int>(n);
+                    if (previewPos >= total) previewActive = false;
+                    continue;
+                }
+            } else if (!tl || previewSound < 0 || previewSound >= drums::kSoundCount ||
                 tl->beat.hit[previewSound].empty()) {
                 previewActive = false;
             } else {

@@ -61,6 +61,8 @@ data class Project(
     val tracks: List<Track> = emptyList(),
     /** Built-in step sequencer pattern (synthesized drums, no samples shipped). */
     val beat: BeatPattern = BeatPattern(),
+    /** Built-in piano-roll melody synth pattern; loops with the beat. */
+    val melody: MelodyPattern = MelodyPattern(),
 )
 
 @JsonClass(generateAdapter = false)

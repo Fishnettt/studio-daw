@@ -1,0 +1,222 @@
+package com.studio.data.model
+
+import com.squareup.moshi.JsonClass
+
+/** Selectable built-in melody synths; indices match the audio engine. */
+const val MELODY_SYNTH_COUNT = 3
+val MELODY_SYNTH_LABELS = listOf("SUB", "PLUCK", "KEYS")
+const val MELODY_SYNTH_SUB = 0
+const val MELODY_SYNTH_PLUCK = 1
+const val MELODY_SYNTH_KEYS = 2
+
+/** Piano-roll range: C3 (48) to C5 (72), two octaves. */
+const val MELODY_MIN_PITCH = 48
+const val MELODY_MAX_PITCH = 72
+const val MELODY_PITCH_COUNT = MELODY_MAX_PITCH - MELODY_MIN_PITCH + 1
+const val MELODY_MAX_NOTES = 64
+const val MELODY_MIN_LENGTH = 1
+const val MELODY_MAX_LENGTH = 16
+const val MELODY_DEFAULT_LENGTH = 2
+const val MELODY_MIN_VELOCITY = 0.05f
+const val MELODY_DEFAULT_VELOCITY = 0.8f
+
+private val MELODY_NOTE_NAMES =
+    listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+/** One melody note on the 16th-step piano-roll grid. */
+@JsonClass(generateAdapter = false)
+data class MelodyNote(
+    /** Pattern step, 0-based sixteenth note. */
+    val step: Int = 0,
+    /** Gate length in sixteenth steps (1..16). */
+    val length: Int = MELODY_DEFAULT_LENGTH,
+    /** MIDI note number, C3 (48) .. C5 (72). SUB plays one octave lower. */
+    val pitch: Int = 48,
+    /** Note velocity 0.05..1. */
+    val velocity: Float = MELODY_DEFAULT_VELOCITY,
+)
+
+/** Melody synth pattern for the Beat tab piano roll. */
+@JsonClass(generateAdapter = false)
+data class MelodyPattern(
+    val enabled: Boolean = false,
+    /** 0 = SUB bass, 1 = PLUCK, 2 = KEYS. */
+    val synth: Int = MELODY_SYNTH_SUB,
+    /** Pattern length in bars (1 or 2). */
+    val bars: Int = 1,
+    /** Synth level into the beat strip (0..1.2). */
+    val gain: Float = 0.7f,
+    val notes: List<MelodyNote> = emptyList(),
+)
+
+/** A playable starting point in the melody piano roll. */
+data class MelodyPreset(
+    val name: String,
+    val synth: Int,
+    val bars: Int,
+    val gain: Float,
+    val notes: List<MelodyNote>,
+)
+
+/** MIDI note name such as "C3" or "F#4". */
+fun melodyNoteName(pitch: Int): String {
+    val safe = pitch.coerceIn(0, 127)
+    return MELODY_NOTE_NAMES[safe % 12] + (safe / 12 - 1)
+}
+
+/** True for the five black keys within each octave. */
+fun melodyIsBlackKey(pitch: Int): Boolean =
+    (pitch % 12) in setOf(1, 3, 6, 8, 10)
+
+/** Steps in this melody pattern for the project meter. */
+fun MelodyPattern.patternSteps(numerator: Int, denominator: Int): Int =
+    beatStepsFor(bars, numerator, denominator)
+
+/** Synth index clamped to the built-in voices. */
+fun MelodyPattern.synthIndex(): Int = synth.coerceIn(0, MELODY_SYNTH_COUNT - 1)
+
+/** Gain clamped to 0..1.2. */
+fun MelodyPattern.gainValue(): Float = gain.coerceIn(0f, 1.2f)
+
+/** Clamps a note to the piano-roll grid and returns null when it falls outside. */
+fun MelodyPattern.clampedNote(note: MelodyNote, steps: Int): MelodyNote? {
+    if (steps <= 0) return null
+    val safeStep = note.step.coerceIn(0, steps - 1)
+    val maxLength = minOf(MELODY_MAX_LENGTH, steps - safeStep).coerceAtLeast(1)
+    return MelodyNote(
+        step = safeStep,
+        length = note.length.coerceIn(MELODY_MIN_LENGTH, maxLength),
+        pitch = note.pitch.coerceIn(MELODY_MIN_PITCH, MELODY_MAX_PITCH),
+        velocity = note.velocity.coerceIn(MELODY_MIN_VELOCITY, 1f),
+    )
+}
+
+/** Normalized, de-duplicated notes sorted by step then pitch. */
+fun MelodyPattern.orderedNotes(steps: Int): List<MelodyNote> {
+    if (steps <= 0) return emptyList()
+    val bySlot = LinkedHashMap<Pair<Int, Int>, MelodyNote>()
+    for (note in notes.take(MELODY_MAX_NOTES)) {
+        val clamped = clampedNote(note, steps) ?: continue
+        bySlot[clamped.step to clamped.pitch] = clamped
+    }
+    return bySlot.values.sortedWith(compareBy({ it.step }, { it.pitch })).take(MELODY_MAX_NOTES)
+}
+
+/** Replaces (or adds) a note at the same step and pitch. */
+fun MelodyPattern.withNote(note: MelodyNote, steps: Int): MelodyPattern {
+    if (steps <= 0) return this
+    val clamped = clampedNote(note, steps) ?: return this
+    val rest = orderedNotes(steps).filterNot {
+        it.step == clamped.step && it.pitch == clamped.pitch
+    }
+    return copy(
+        notes = (rest + clamped)
+            .sortedWith(compareBy({ it.step }, { it.pitch }))
+            .take(MELODY_MAX_NOTES),
+    )
+}
+
+/** Removes the note at this step and pitch, if any. */
+fun MelodyPattern.withoutNote(note: MelodyNote, steps: Int): MelodyPattern =
+    copy(notes = orderedNotes(steps).filterNot {
+        it.step == note.step && it.pitch == note.pitch
+    })
+
+/** Notes at this pitch whose gate covers [step]. */
+fun MelodyPattern.notesAt(step: Int, pitch: Int, steps: Int): List<MelodyNote> =
+    orderedNotes(steps).filter {
+        it.pitch == pitch && step >= it.step && step < it.step + it.length
+    }
+
+fun MelodyPattern.withSynth(index: Int): MelodyPattern =
+    copy(synth = index.coerceIn(0, MELODY_SYNTH_COUNT - 1))
+
+fun MelodyPattern.withEnabled(enabled: Boolean): MelodyPattern = copy(enabled = enabled)
+
+fun MelodyPattern.withGain(value: Float): MelodyPattern =
+    copy(gain = value.coerceIn(0f, 1.2f))
+
+fun MelodyPattern.withBars(bars: Int, numerator: Int, denominator: Int): MelodyPattern {
+    val safeBars = if (bars >= 2) 2 else 1
+    val steps = beatStepsFor(safeBars, numerator, denominator)
+    if (steps <= 0) return copy(bars = safeBars, notes = emptyList())
+    val bySlot = LinkedHashMap<Pair<Int, Int>, MelodyNote>()
+    for (note in notes.take(MELODY_MAX_NOTES)) {
+        if (note.step < 0 || note.step >= steps) continue
+        val clamped = clampedNote(note, steps) ?: continue
+        bySlot[clamped.step to clamped.pitch] = clamped
+    }
+    return copy(
+        bars = safeBars,
+        notes = bySlot.values.sortedWith(compareBy({ it.step }, { it.pitch })).take(MELODY_MAX_NOTES),
+    )
+}
+
+/** Four playable presets covering the three synth voices. */
+fun melodyPresets(): List<MelodyPreset> = listOf(
+    MelodyPreset(
+        name = "BASS",
+        synth = MELODY_SYNTH_SUB,
+        bars = 1,
+        gain = 0.8f,
+        notes = listOf(
+            MelodyNote(0, 3, 48, 0.9f),
+            MelodyNote(3, 1, 48, 0.7f),
+            MelodyNote(6, 2, 51, 0.85f),
+            MelodyNote(8, 3, 48, 0.9f),
+            MelodyNote(11, 1, 48, 0.7f),
+            MelodyNote(12, 2, 53, 0.85f),
+            MelodyNote(14, 2, 51, 0.8f),
+        ),
+    ),
+    MelodyPreset(
+        name = "808",
+        synth = MELODY_SYNTH_SUB,
+        bars = 1,
+        gain = 0.85f,
+        notes = listOf(
+            MelodyNote(0, 5, 48, 0.95f),
+            MelodyNote(5, 1, 48, 0.7f),
+            MelodyNote(6, 2, 51, 0.85f),
+            MelodyNote(8, 4, 48, 0.9f),
+            MelodyNote(12, 2, 55, 0.85f),
+            MelodyNote(14, 2, 53, 0.8f),
+        ),
+    ),
+    MelodyPreset(
+        name = "ARP",
+        synth = MELODY_SYNTH_PLUCK,
+        bars = 1,
+        gain = 0.65f,
+        notes = listOf(
+            MelodyNote(0, 2, 60, 0.8f),
+            MelodyNote(2, 2, 63, 0.7f),
+            MelodyNote(4, 2, 67, 0.8f),
+            MelodyNote(6, 2, 72, 0.85f),
+            MelodyNote(8, 2, 67, 0.75f),
+            MelodyNote(10, 2, 63, 0.7f),
+            MelodyNote(12, 2, 67, 0.8f),
+            MelodyNote(14, 2, 63, 0.7f),
+        ),
+    ),
+    MelodyPreset(
+        name = "KEYS",
+        synth = MELODY_SYNTH_KEYS,
+        bars = 2,
+        gain = 0.6f,
+        notes = listOf(
+            MelodyNote(0, 8, 48, 0.7f),
+            MelodyNote(0, 8, 51, 0.65f),
+            MelodyNote(0, 8, 55, 0.65f),
+            MelodyNote(8, 8, 53, 0.7f),
+            MelodyNote(8, 8, 56, 0.65f),
+            MelodyNote(8, 8, 60, 0.65f),
+            MelodyNote(16, 8, 55, 0.7f),
+            MelodyNote(16, 8, 58, 0.65f),
+            MelodyNote(16, 8, 62, 0.65f),
+            MelodyNote(24, 8, 48, 0.7f),
+            MelodyNote(24, 8, 51, 0.65f),
+            MelodyNote(24, 8, 55, 0.65f),
+        ),
+    ),
+)

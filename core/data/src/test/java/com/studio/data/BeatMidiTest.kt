@@ -3,6 +3,8 @@ package com.studio.data
 import com.studio.data.model.BeatPattern
 import com.studio.data.model.BEAT_MAX_STEPS
 import com.studio.data.model.MIDI_PPQ
+import com.studio.data.model.MelodyNote
+import com.studio.data.model.MelodyPattern
 import com.studio.data.model.TempoChange
 import com.studio.data.model.beatToMidi
 import com.studio.data.model.defaultBeatSteps
@@ -109,4 +111,39 @@ class BeatMidiTest {
         assertFalse(text.contains("ff 51 3 f 42 40"))
     }
 
+    @Test fun melodyWritesChannelOneNotesOverBeatChain() {
+        val beat = BeatPattern(chain = listOf(0, 0))
+        val melody = MelodyPattern(
+            enabled = true,
+            bars = 1,
+            notes = listOf(MelodyNote(step = 0, length = 2, pitch = 60, velocity = 0.8f)),
+        )
+        val data = beatToMidi(beat, 120, melody = melody)
+        val text = data.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        // 0.8 * 127 = 101.6 -> 102 (0x66), channel 1 note-on/off; two chain bars
+        // repeat the one-bar melody twice.
+        assertEquals(2, Regex("90 3c 66").findAll(text).count())
+        assertEquals(2, Regex("80 3c 0").findAll(text).count())
+        // Disabled melody contributes nothing.
+        val off = beatToMidi(beat, 120, melody = melody.copy(enabled = false))
+        val offText = off.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertFalse(offText.contains("90 3c 66"))
+    }
+    @Test fun longerMelodyExtendsMidiLength() {
+        val beat = BeatPattern(chain = listOf(0))
+        val melody = MelodyPattern(
+            enabled = true,
+            bars = 2,
+            notes = listOf(
+                MelodyNote(step = 0, length = 8, pitch = 60, velocity = 0.8f),
+                MelodyNote(step = 16, length = 8, pitch = 67, velocity = 0.8f),
+            ),
+        )
+        val data = beatToMidi(beat, 120, melody = melody)
+        val text = data.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertTrue(text.contains("90 3c 66"))
+        assertTrue(text.contains("90 43 66"))
+        assertEquals(1, Regex("90 3c 66").findAll(text).count())
+        assertEquals(1, Regex("90 43 66").findAll(text).count())
+    }
 }

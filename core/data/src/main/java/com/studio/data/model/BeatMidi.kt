@@ -22,6 +22,7 @@ fun beatToMidi(
     timeSigNumerator: Int = 4,
     timeSigDenominator: Int = 4,
     tempoChanges: List<TempoChange> = emptyList(),
+    melody: MelodyPattern? = null,
 ): ByteArray {
     val bars = if (beat.bars >= 2) 2 else 1
     val (num, den) = normalizeTimeSignature(timeSigNumerator, timeSigDenominator)
@@ -48,6 +49,34 @@ fun beatToMidi(
             }
         }
     }
+    // Melody notes from the Beat tab piano roll, repeated to fill the beat
+    // chain (or the melody pattern when it is longer) on channel 1.
+    var totalTicks = chainLen.toLong() * patternTicks
+    if (melody != null && melody.enabled && melody.notes.isNotEmpty()) {
+        val melBars = if (melody.bars >= 2) 2 else 1
+        val melSteps = beatStepsFor(melBars, num, den)
+        val melPatternTicks = melSteps.toLong() * stepTicks
+        if (melPatternTicks > totalTicks) totalTicks = melPatternTicks
+        if (melPatternTicks > 0 && totalTicks > 0) {
+            val notes = melody.orderedNotes(melSteps)
+            var repeat = 0
+            while (repeat.toLong() * melPatternTicks < totalTicks && repeat < 64) {
+                for (note in notes) {
+                    val startTick =
+                        repeat.toLong() * melPatternTicks + note.step.toLong() * stepTicks
+                    if (startTick >= totalTicks) continue
+                    val gateTicks = (note.length.toLong() * stepTicks)
+                        .coerceAtMost(totalTicks - startTick)
+                        .coerceAtLeast(1L)
+                    val vel = (note.velocity.coerceIn(0f, 1f) * 127f)
+                        .roundToInt().coerceIn(1, 127)
+                    events.add(MidiEvent(startTick, 1, 0x90, note.pitch, vel))
+                    events.add(MidiEvent(startTick + gateTicks, 0, 0x80, note.pitch, 0))
+                }
+                repeat++
+            }
+        }
+    }
     events.sortWith(compareBy<MidiEvent> { it.tick }.thenBy { it.order })
 
     // Tempo map: one MIDI tempo meta event per change that lands inside the
@@ -58,7 +87,7 @@ fun beatToMidi(
         add(0L to effectiveTempo.first().bpm)
         for (change in effectiveTempo.drop(1)) {
             val tick = (change.bar - 1).toLong() * stepsPerBarMidi * stepTicks
-            if (tick < chainLen.toLong() * patternTicks) add(tick to change.bpm)
+            if (tick < totalTicks) add(tick to change.bpm)
         }
     }
 
@@ -94,7 +123,7 @@ fun beatToMidi(
         track.write(event.velocity and 0x7F)
         currentTick = event.tick
     }
-    val endTick = chainLen.toLong() * patternTicks
+    val endTick = totalTicks
     writeTempoUpTo(endTick)
     writeVarLen(track, (endTick - currentTick).coerceAtLeast(0L))
     track.write(0xFF)

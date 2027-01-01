@@ -95,6 +95,7 @@ enum class CommandType : uint8_t {
     SetTrackCompTiming,   // index = track, value = attack ms, value2 = release ms, value3 = knee dB
     SetTrackCompMakeup,   // index = track, value = makeup gain dB
     PreviewHit,    // index = drum sound (0..7), value = velocity (0..1)
+    PreviewMelody, // index = midi pitch, value = velocity, value2 = synth (0..2)
     SetBeatGain,   // value = beat bus gain (0..1.5)
     SetBeatPan,    // value = beat bus pan (-1..1)
     SetBeatEq,     // value/value2/value3 = low/mid/high dB

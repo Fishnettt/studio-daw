@@ -143,6 +143,14 @@ Java_com_studio_audio_AudioEngine_previewHit(JNIEnv* /*env*/, jobject /*thiz*/,
                                static_cast<float>(velocity)) ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_studio_audio_AudioEngine_previewMelody(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                jint pitch, jfloat velocity, jint synth) {
+    return engine().previewMelody(static_cast<int>(pitch),
+                                  static_cast<float>(velocity),
+                                  static_cast<int>(synth)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jfloat JNICALL
 Java_com_studio_audio_AudioEngine_getCpuLoad(JNIEnv* /*env*/, jobject /*thiz*/) {
     return static_cast<jfloat>(engine().cpuLoad());
