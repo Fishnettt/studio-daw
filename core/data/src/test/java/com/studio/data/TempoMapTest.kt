@@ -27,7 +27,7 @@ class TempoMapTest {
     @Test fun legacyProjectHasSingleTempo() {
         val map = project().tempoMap()
         assertEquals(listOf(TempoChange(1, 120)), map)
-        assertEquals(0L, map.barStartMs(2))
+        assertEquals(2000L, map.barStartMs(2))
         assertEquals(4000L, map.barStartMs(3))
     }
 
