@@ -499,7 +499,7 @@ internal fun MelodyPanel(
                         var totalX = 0f
                         var totalY = 0f
                         var dragging = false
-                        var finalNote = hit
+                        var finalNote: MelodyNote = original
                         var released = false
                         var cancelled = false
                         while (true) {
@@ -518,7 +518,7 @@ internal fun MelodyPanel(
                             totalY += change.position.y - change.previousPosition.y
                             if (!dragging && (abs(totalX) > slop || abs(totalY) > slop)) {
                                 dragging = true
-                                dragState = MelodyDrag(original, hit)
+                                dragState = MelodyDrag(original, original)
                             }
                             if (dragging) {
                                 change.consume()
