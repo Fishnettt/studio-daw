@@ -884,7 +884,7 @@ private fun ClipBlock(
                 Text(
                     text = buildString {
                         if (clip.gainDb != 0f) {
-                            append(formatClipGainDb(clip.gainDb)).append(" dB")
+                            append(formatClipGainTag(clip.gainDb)).append(" dB")
                         }
                         if (clip.speed != 1f) {
                             if (isNotEmpty()) append(" · ")
@@ -994,7 +994,7 @@ private fun formatClipPitchSt(semitones: Float): String {
     return if (rounded == 0) "0 st" else String.format(java.util.Locale.US, "%+d st", rounded)
 }
 
-private fun formatClipGainDb(db: Float): String {
+private fun formatClipGainTag(db: Float): String {
     val rounded = (db * 10f).roundToInt() / 10f
     return if (rounded == 0f) "0.0" else if (rounded > 0f) "+$rounded" else "$rounded"
 }
