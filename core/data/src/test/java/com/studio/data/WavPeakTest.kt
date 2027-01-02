@@ -117,8 +117,10 @@ class WavPeakTest {
         }
         val shorts = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val out = FloatArray(8) { shorts.get(it).toFloat() / 32768f }
+        // Frames reverse as whole units so left/right channels stay in place.
+        val expected = floatArrayOf(0.7f, -0.8f, 0.5f, -0.6f, 0.3f, -0.4f, 0.1f, -0.2f)
         for (i in out.indices) {
-            assertEquals(frames[7 - i], out[i], 0.001f)
+            assertEquals(expected[i], out[i], 0.001f)
         }
         assertTrue(!WavFiles.reverseWav(File(temp.root, "missing.wav"), File(temp.root, "x.wav")))
     }
