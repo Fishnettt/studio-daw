@@ -74,6 +74,7 @@ import com.studio.data.model.normalizeTimeSignature
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
+import com.studio.data.model.safeStretch
 import com.studio.data.model.snapToBeatMs
 import com.studio.data.model.sourceLengthMs
 import com.studio.design.Accent
@@ -215,7 +216,10 @@ fun TimelineView(
     fun applyTrimLeftDelta(ref: ClipRef, deltaMs: Long) {
         val clip = baseClip(ref) ?: return
         val offset = clip.safeSourceOffsetMs()
-        val minDelta = maxOf(-offset, -clip.startMs)
+        // Source frames consumed per timeline frame (speed and stretch both
+        // change how much source a timeline millisecond covers).
+        val rate = clip.speed.coerceIn(0.5f, 2f) / clip.safeStretch()
+        val minDelta = maxOf(-(offset / rate).toLong(), -clip.startMs)
         val maxDelta = clip.durationMs - MIN_CLIP_MS
         if (maxDelta < minDelta) return
         var delta = deltaMs.coerceIn(minDelta, maxDelta)
@@ -227,14 +231,16 @@ fun TimelineView(
             ref = ref,
             startMs = clip.startMs + delta,
             durationMs = clip.durationMs - delta,
-            sourceOffsetMs = offset + delta,
+            sourceOffsetMs = (offset + (delta * rate).roundToLong()).coerceAtLeast(0L),
         )
     }
 
     fun applyTrimRightDelta(ref: ClipRef, deltaMs: Long) {
         val clip = baseClip(ref) ?: return
         val offset = clip.safeSourceOffsetMs()
-        val maxDuration = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+        val rate = clip.speed.coerceIn(0.5f, 2f) / clip.safeStretch()
+        val available = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
+        val maxDuration = (available / rate).toLong().coerceAtLeast(1L)
         val minDuration = minOf(MIN_CLIP_MS, maxDuration)
         var newDuration = (clip.durationMs + deltaMs).coerceIn(minDuration, maxDuration)
         if (snapEnabled) {
@@ -792,7 +798,7 @@ private fun ClipBlock(
             clip = clip,
             file = file,
             offsetMs = shownOffsetMs,
-            durationMs = (shownDurationMs * clip.speed.coerceIn(0.5f, 2f)).roundToLong(),
+            durationMs = (shownDurationMs * clip.speed.coerceIn(0.5f, 2f) / clip.safeStretch()).roundToLong(),
             gain = 10f.pow(clip.gainDb.coerceIn(-24f, 12f) / 20f),
             color = lerp(color, Color.White, 0.35f),
             modifier = Modifier
@@ -865,7 +871,9 @@ private fun ClipBlock(
                 )
             }
         }
-        if (clip.gainDb != 0f || clip.speed != 1f || clip.pitchSemitones != 0f) {
+        if (clip.gainDb != 0f || clip.speed != 1f || clip.pitchSemitones != 0f ||
+            clip.safeStretch() != 1f
+        ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -878,13 +886,17 @@ private fun ClipBlock(
                         if (clip.gainDb != 0f) {
                             append(formatClipGainDb(clip.gainDb)).append(" dB")
                         }
-                        if (clip.gainDb != 0f && clip.speed != 1f) append(" · ")
                         if (clip.speed != 1f) {
+                            if (isNotEmpty()) append(" · ")
                             append((clip.speed * 100f).roundToInt()).append("%")
                         }
                         if (clip.pitchSemitones != 0f) {
-                            if (clip.gainDb != 0f || clip.speed != 1f) append(" · ")
+                            if (isNotEmpty()) append(" · ")
                             append(formatClipPitchSt(clip.pitchSemitones))
+                        }
+                        if (clip.safeStretch() != 1f) {
+                            if (isNotEmpty()) append(" · ")
+                            append("warp ").append((clip.safeStretch() * 100f).roundToInt()).append("%")
                         }
                     },
                     style = StudioReadoutSmall.copy(fontSize = 7.sp),

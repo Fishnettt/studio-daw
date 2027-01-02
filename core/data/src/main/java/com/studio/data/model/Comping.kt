@@ -55,7 +55,7 @@ fun Track.withPunchTake(newClip: Clip): Track {
             sourceDurationMs = c.sourceDurationMs,
         )
         if (existingTakes.none { it.sameAudio(take) }) existingTakes += take
-        if (c.speed == 1f && c.pitchSemitones == 0f) {
+        if (c.speed == 1f && c.pitchSemitones == 0f && c.stretch == 1f) {
             if (c.startMs < rangeStart) {
                 val leftEnd = minOf(cEnd, rangeStart)
                 val d = leftEnd - c.startMs

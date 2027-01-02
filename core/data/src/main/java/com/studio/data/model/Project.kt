@@ -487,7 +487,16 @@ data class Clip(
     val speed: Float = 1f,
     /** Independent pitch shift in semitones (-12..+12); duration stays fixed. */
     val pitchSemitones: Float = 0f,
+    /** Pitch-preserved time stretch 0.5..2.0 (length multiplier, 1 = off). */
+    val stretch: Float = 1f,
 )
+
+const val CLIP_STRETCH_MIN = 0.5f
+const val CLIP_STRETCH_MAX = 2f
+const val CLIP_STRETCH_STEP = 0.05f
+
+/** Time stretch clamped to what the engine can render. */
+fun Clip.safeStretch(): Float = stretch.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
 
 /** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */
 fun Clip.maxFadeMs(): Long = (durationMs / 2L).coerceIn(0L, 2000L)

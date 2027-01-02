@@ -280,7 +280,8 @@ void WavReader::mixIntoPitched(int64_t clipFrame,
                                float gainL,
                                float gainR,
                                double rate,
-                               double pitch) {
+                               double pitch,
+                               int64_t sourceOffset) {
     if (mFd < 0 || outFrames == 0 || mFrames == 0) {
         return;
     }
@@ -306,7 +307,10 @@ void WavReader::mixIntoPitched(int64_t clipFrame,
     const int64_t last = clipFrame + static_cast<int64_t>(outFrames) - 1;
     const int64_t gFirst = floorDiv(first, kHop) - 1;
     const int64_t gLast = floorDiv(last, kHop);
+    const double offset = static_cast<double>(sourceOffset);
     // Source sample window touched by every grain overlapping this block.
+    // `sourceOffset` is the clip's source trim in 48 kHz frames; it is added
+    // after the local position is scaled by `rate`, so trims are not stretched.
     // Each grain starts kHop*(1-pitch) before its timed position so that the
     // window centre (where the Hann weight is 1) lands on the right source
     // frame, keeping transients aligned in time.
@@ -314,8 +318,8 @@ void WavReader::mixIntoPitched(int64_t clipFrame,
     int64_t srcMax = INT64_MIN;
     for (int64_t g = gFirst; g <= gLast; ++g) {
         const double base =
-            (static_cast<double>(g * kHop) +
-             static_cast<double>(kHop) * (1.0 - pitch)) * rate * step;
+            (offset + (static_cast<double>(g * kHop) +
+             static_cast<double>(kHop) * (1.0 - pitch)) * rate) * step;
         const double end = base + static_cast<double>(kGrain) * pitch * rate * step;
         const double lo = std::min(base, end);
         const double hi = std::max(base, end);
@@ -362,9 +366,9 @@ void WavReader::mixIntoPitched(int64_t clipFrame,
                 0.5 - 0.5 * std::cos(kTwoPi * static_cast<double>(u) /
                                      static_cast<double>(kGrain));
             const double src =
-                (static_cast<double>(gg * kHop) +
+                (offset + (static_cast<double>(gg * kHop) +
                  static_cast<double>(kHop) * (1.0 - pitch) +
-                 static_cast<double>(u) * pitch) * rate * step;
+                 static_cast<double>(u) * pitch) * rate) * step;
             float sl = 0.0f;
             float sr = 0.0f;
             sampleAt(src, sl, sr);

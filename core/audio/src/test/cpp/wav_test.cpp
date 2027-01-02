@@ -350,9 +350,85 @@ int main() {
             splitDiff = std::max(splitDiff, std::fabs(single[i] - chunked[i]));
         }
         CHECK(splitDiff < 1e-6f);
+
+        // Pitch-preserved time stretch: half read rate, double grain pitch
+        // keeps 440 Hz while the same source lasts twice as long.
+        std::vector<float> stretched(96000 * 2, 0.0f);
+        reader.mixIntoPitched(0, 96000, stretched.data(), 0, 1.0f, 1.0f, 0.5, 2.0);
+        int stretchCrossings = 0;
+        float stretchPeak = 0.0f;
+        for (int i = 9600; i < 86400; ++i) {
+            CHECK(std::isfinite(stretched[2 * i]));
+            if (stretched[2 * (i - 1)] <= 0.0f && stretched[2 * i] > 0.0f) {
+                ++stretchCrossings;
+            }
+            stretchPeak = std::max(stretchPeak, std::fabs(stretched[2 * i]));
+        }
+        const float stretchFreq = static_cast<float>(stretchCrossings) /
+                                  (static_cast<float>(86400 - 9600) / 48000.0f);
+        CHECK(stretchFreq > 420.0f && stretchFreq < 460.0f);
+        CHECK(stretchPeak > 0.35f && stretchPeak < 0.7f);
+        std::vector<float> stretchChunked(8192 * 2, 0.0f);
+        for (uint32_t off = 0; off < 8192; off += 512) {
+            reader.mixIntoPitched(static_cast<int64_t>(off), 512, stretchChunked.data(), off,
+                                  1.0f, 1.0f, 0.5, 2.0);
+        }
+        std::vector<float> stretchSingle(8192 * 2, 0.0f);
+        reader.mixIntoPitched(0, 8192, stretchSingle.data(), 0, 1.0f, 1.0f, 0.5, 2.0);
+        float stretchSplitDiff = 0.0f;
+        for (size_t i = 0; i < stretchSingle.size(); ++i) {
+            stretchSplitDiff = std::max(stretchSplitDiff, std::fabs(stretchSingle[i] - stretchChunked[i]));
+        }
+        CHECK(stretchSplitDiff < 1e-6f);
         reader.close();
     }
     std::remove(pitchPath.c_str());
+
+    {
+        // Trim offset on a pitched/stretched path: the offset is in source
+        // frames and must not be multiplied by the read rate.
+        const std::string trimPath = "/tmp/studio_wav_test_trim.wav";
+        {
+            WavWriter writer;
+            CHECK(writer.open(trimPath, 48000, 2, 24));
+            std::vector<float> samples(48000 * 2);
+            for (int i = 0; i < 48000; ++i) {
+                const float f = i < 24000 ? 220.0f : 880.0f;
+                const float v = 0.5f * std::sin(2.0f * 3.14159265358979f * f *
+                                                static_cast<float>(i) / 48000.0f);
+                samples[2 * i] = v;
+                samples[2 * i + 1] = v;
+            }
+            CHECK(writer.writeFloat(samples.data(), samples.size()));
+            CHECK(writer.finalize());
+        }
+        WavReader reader;
+        CHECK(reader.open(trimPath));
+        auto toneFreq = [&](const std::vector<float>& buf, int from, int to) {
+            int crossings = 0;
+            for (int i = from; i < to; ++i) {
+                if (buf[2 * (i - 1)] <= 0.0f && buf[2 * i] > 0.0f) ++crossings;
+            }
+            return static_cast<float>(crossings) /
+                   (static_cast<float>(to - from) / 48000.0f);
+        };
+        std::vector<float> trimmed(8192 * 2, 0.0f);
+        reader.mixIntoPitched(0, 8192, trimmed.data(), 0, 1.0f, 1.0f, 2.0, 0.5, 24000);
+        float trimPeak = 0.0f;
+        for (int i = 0; i < 8192; ++i) {
+            CHECK(std::isfinite(trimmed[2 * i]));
+            trimPeak = std::max(trimPeak, std::fabs(trimmed[2 * i]));
+        }
+        const float trimFreq = toneFreq(trimmed, 1024, 7168);
+        CHECK(trimPeak > 0.3f);
+        CHECK(trimFreq > 820.0f && trimFreq < 940.0f);
+        std::vector<float> untrimmed(8192 * 2, 0.0f);
+        reader.mixIntoPitched(0, 8192, untrimmed.data(), 0, 1.0f, 1.0f, 2.0, 0.5, 0);
+        const float untrimFreq = toneFreq(untrimmed, 1024, 7168);
+        CHECK(untrimFreq > 200.0f && untrimFreq < 240.0f);
+        reader.close();
+        std::remove(trimPath.c_str());
+    }
 
     {
         // De-esser: ducks the high band on sibilant signal, leaves lows alone.

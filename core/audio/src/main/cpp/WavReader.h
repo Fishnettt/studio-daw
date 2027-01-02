@@ -59,7 +59,8 @@ public:
                         float gainL,
                         float gainR,
                         double rate,
-                        double pitch);
+                        double pitch,
+                        int64_t sourceOffset = 0);
 
 private:
     size_t frameBytes() const noexcept {

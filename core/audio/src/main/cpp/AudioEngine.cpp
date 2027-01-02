@@ -305,11 +305,13 @@ struct Timeline {
         // Linear fade envelopes at the clip edges, in timeline frames.
         int64_t fadeInFrames = 0;
         int64_t fadeOutFrames = 0;
-        // Clip-level DSP: gain (linear, from dB), tape-style speed, and an
-        // independent pitch ratio (2^(semitones/12), 1 = no shift).
+        // Clip-level DSP: gain (linear, from dB), tape-style speed, an
+        // independent pitch ratio (2^(semitones/12), 1 = no shift), and a
+        // pitch-preserved time stretch (length multiplier, 1 = off).
         float gain = 1.0f;
         double speed = 1.0;
         double pitch = 1.0;
+        double timeStretch = 1.0;
         std::unique_ptr<WavReader> reader;
     };
     // Beat sequencer (step grid rendered natively on the master bus).
@@ -801,6 +803,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double gainDb = 0.0;
             double speed = 1.0;
             double pitchSemitones = 0.0;
+            double timeStretch = 1.0;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -827,6 +830,11 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     // not change the clip's duration (that is [speed]).
                     pitchSemitones = std::clamp(std::strtod(tokens[10].c_str(), nullptr),
                                                 -12.0, 12.0);
+                }
+                if (tokens.size() >= 12) {
+                    // Pitch-preserved time stretch (0.5..2.0, length multiplier).
+                    timeStretch = std::clamp(std::strtod(tokens[11].c_str(), nullptr),
+                                             0.5, 2.0);
                 }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
@@ -855,9 +863,10 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
             const int64_t available = fileFrames - offsetFrames;
             // A source frame lasts 1/speed timeline frames, so the clip can
-            // occupy at most available/speed timeline frames.
+            // occupy at most available/speed timeline frames. Stretch makes
+            // the same source span last timeStretch times longer.
             const int64_t maxClipFrames = static_cast<int64_t>(
-                std::floor(static_cast<double>(available) / speed));
+                std::floor(static_cast<double>(available) * timeStretch / speed));
             int64_t clipFrames = durationMs > 0.0
                 ? static_cast<int64_t>(std::llround(durationMs * kMsToTimelineFrames))
                 : maxClipFrames;
@@ -888,6 +897,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             clip.gain = static_cast<float>(std::pow(10.0, gainDb / 20.0));
             clip.speed = speed;
             clip.pitch = std::pow(2.0, pitchSemitones / 12.0);
+            clip.timeStretch = timeStretch;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -1805,11 +1815,13 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
             if (dstOffset >= frames || outFrames == 0) {
                 continue;
             }
-            const int64_t clipFrame = overlapStart - clip.startFrame + clip.sourceOffsetFrames;
+            const int64_t localFrame = overlapStart - clip.startFrame;
+            const int64_t clipFrame = localFrame + clip.sourceOffsetFrames;
             const int64_t clipFrames = clip.endFrame - clip.startFrame;
+            const bool stretched = std::fabs(clip.timeStretch - 1.0) > 1e-4;
             const bool pitched = std::fabs(clip.pitch - 1.0) > 1e-4;
             const bool plain = clip.fadeInFrames <= 0 && clip.fadeOutFrames <= 0 &&
-                               clip.gain == 1.0f && clip.speed == 1.0 && !pitched;
+                               clip.gain == 1.0f && clip.speed == 1.0 && !pitched && !stretched;
             if (plain) {
                 clip.reader->mixInto(clipFrame, outFrames, trackScratch,
                                      static_cast<size_t>(dstOffset), 1.0f, 1.0f);
@@ -1818,9 +1830,15 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                 // clip gain only scale this clip, then sum into the track.
                 const size_t clipSamples = static_cast<size_t>(outFrames) * 2;
                 std::fill_n(clipScratch, clipSamples, 0.0f);
-                if (pitched) {
-                    clip.reader->mixIntoPitched(clipFrame, outFrames, clipScratch, 0, 1.0f,
-                                                1.0f, clip.speed, clip.pitch);
+                if (pitched || stretched) {
+                    // Time stretch: slow the read rate by the stretch while
+                    // raising the grain pitch by the same factor, so duration
+                    // scales with stretch and pitch only follows the semitones.
+                    const double readRate = clip.speed / clip.timeStretch;
+                    const double grainPitch = clip.pitch * clip.timeStretch;
+                    clip.reader->mixIntoPitched(localFrame, outFrames, clipScratch, 0, 1.0f,
+                                                1.0f, readRate, grainPitch,
+                                                clip.sourceOffsetFrames);
                 } else {
                     clip.reader->mixInto(clipFrame, outFrames, clipScratch, 0, 1.0f, 1.0f,
                                          clip.speed);

@@ -78,8 +78,12 @@ import com.studio.data.ProjectVersion
 import com.studio.data.Mp3Encoder
 import com.studio.data.WavFiles
 import com.studio.data.model.AutomationPoint
+import com.studio.data.model.CLIP_STRETCH_MAX
+import com.studio.data.model.CLIP_STRETCH_MIN
+import com.studio.data.model.CLIP_STRETCH_STEP
 import com.studio.data.model.Clip
 import com.studio.data.model.CompSegment
+import com.studio.data.model.safeStretch
 import com.studio.data.model.applyComp
 import com.studio.data.model.withPunchTake
 import com.studio.data.model.MASTERING_MIN_DB
@@ -289,6 +293,7 @@ fun EditorScreen(
     var masteringOpen by remember { mutableStateOf(false) }
     var compTrackIndex by remember { mutableStateOf<Int?>(null) }
     var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
+    var stretchClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var freezingTrackId by remember { mutableStateOf<String?>(null) }
@@ -1416,7 +1421,7 @@ fun EditorScreen(
         val newSpeed = (oldSpeed + delta).coerceIn(0.5f, 2f)
         if (newSpeed == oldSpeed) return
         val available = (clip.sourceLengthMs() - clip.safeSourceOffsetMs()).coerceAtLeast(1L)
-        val maxDuration = (available / newSpeed).toLong().coerceAtLeast(100L)
+        val maxDuration = (available * clip.safeStretch() / newSpeed).toLong().coerceAtLeast(100L)
         val newDuration = (clip.durationMs * oldSpeed / newSpeed)
             .roundToLong()
             .coerceIn(100L, maxDuration)
@@ -1448,6 +1453,89 @@ fun EditorScreen(
             track.clips.map { if (it.id == clip.id) it.copy(pitchSemitones = next) else it },
         )
         status = "Clip pitch " + formatClipPitch(next) + " — duration unchanged."
+    }
+
+    fun applyClipStretch(ref: ClipRef, targetRaw: Float, exactDurationMs: Long? = null): Float? {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return null
+        }
+        val current = project ?: return null
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return null
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return null
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return null
+        }
+        val oldStretch = clip.safeStretch()
+        val target = targetRaw.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
+        val newDuration = exactDurationMs
+            ?: (clip.durationMs * target / oldStretch).roundToLong()
+        if (target == oldStretch && newDuration == clip.durationMs) return null
+        val base = clip.copy(
+            stretch = target,
+            durationMs = newDuration.coerceAtLeast(100L),
+        )
+        val maxFade = base.maxFadeMs()
+        val updated = base.copy(
+            fadeInMs = base.fadeInMs.coerceAtMost(maxFade),
+            fadeOutMs = base.fadeOutMs.coerceAtMost(maxFade),
+        )
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) updated else it },
+        )
+        return target
+    }
+
+    fun setClipStretch(ref: ClipRef, delta: Float) {
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val old = clip.safeStretch()
+        val target = ((old + delta) * 100f).roundToInt() / 100f
+        val applied = applyClipStretch(ref, target) ?: return
+        status = "Clip stretch " + formatClipStretch(applied) + " — length changes, pitch kept."
+    }
+
+    fun resetClipStretch(ref: ClipRef) {
+        if (applyClipStretch(ref, 1f) != null) {
+            status = "Clip stretch reset to 100% — original length."
+        }
+    }
+
+    fun fitClipToBars(ref: ClipRef, bars: Int) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        if (clip.durationMs <= 0L) return
+        val count = bars.coerceIn(1, 16)
+        val unit = if (count == 1) "bar" else "bars"
+        val targetMs = current.tempoMap().beatPatternMs(
+            count,
+            current.timeSignatureNumerator,
+            current.timeSignatureDenominator,
+        )
+        if (targetMs <= 0L) return
+        val oldStretch = clip.safeStretch()
+        val desired = oldStretch * targetMs.toFloat() / clip.durationMs.toFloat()
+        val target = desired.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
+        val limited = kotlin.math.abs(target - desired) > 0.001f
+        if (!limited && kotlin.math.abs(clip.durationMs - targetMs) <= 1L) {
+            status = "Clip already fits $count $unit at the project tempo."
+            return
+        }
+        val applied = applyClipStretch(ref, target, if (limited) null else targetMs)
+        status = when {
+            applied == null -> "Clip is at the stretch limit for $count $unit — change Speed first."
+            limited -> "Stretch limited to 50–200% — " + formatClipStretch(target) +
+                " is the closest fit for $count $unit. Change Speed to fit further."
+            else -> "Clip fitted to $count $unit at the project tempo — pitch kept."
+        }
     }
 
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
@@ -1502,7 +1590,8 @@ fun EditorScreen(
             } else {
                 val offset = sourceOffsetMs.coerceIn(0L, (clip.sourceLengthMs() - 1L).coerceAtLeast(0L))
                 val sourceAvailable = (clip.sourceLengthMs() - offset).coerceAtLeast(1L)
-                val maxDuration = (sourceAvailable / clip.speed.coerceIn(0.5f, 2f))
+                val maxDuration = (sourceAvailable * clip.safeStretch() /
+                    clip.speed.coerceIn(0.5f, 2f))
                     .toLong()
                     .coerceAtLeast(1L)
                 val newDuration = durationMs.coerceIn(1L, maxDuration)
@@ -1568,11 +1657,13 @@ fun EditorScreen(
             fadeInMs = clip.safeFadeInMs().coerceAtMost((leftDuration / 2L).coerceIn(0L, 2000L)),
             fadeOutMs = 0L,
         )
+        val splitRate = clip.speed.coerceIn(0.5f, 2f) / clip.safeStretch()
         val right = clip.copy(
             id = UUID.randomUUID().toString(),
             startMs = cut,
             durationMs = rightDuration,
-            sourceOffsetMs = offset + leftDuration,
+            sourceOffsetMs = (offset + (leftDuration * splitRate).roundToLong())
+                .coerceAtMost((sourceLen - 1L).coerceAtLeast(0L)),
             sourceDurationMs = sourceLen,
             fadeInMs = 0L,
             fadeOutMs = clip.safeFadeOutMs().coerceAtMost((rightDuration / 2L).coerceIn(0L, 2000L)),
@@ -3032,148 +3123,15 @@ fun EditorScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = "CLIP",
-                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
-                                            color = StudioTextSecondary,
-                                            maxLines = 1,
-                                        )
-                                        BarButton(
-                                            text = "−",
-                                            onClick = { setClipGain(selectedInfo.first, -1f) },
-                                            enabled = !recording && clip.gainDb > -24f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Lower clip gain by 1 dB",
-                                        )
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = "GAIN",
-                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
-                                                color = StudioTextMuted,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = formatClipGainDb(clip.gainDb),
-                                                style = StudioReadoutSmall,
-                                                color = if (clip.gainDb != 0f) StudioTextPrimary else StudioTextMuted,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 1,
-                                                modifier = Modifier.width(40.dp),
-                                            )
-                                        }
-                                        BarButton(
-                                            text = "+",
-                                            onClick = { setClipGain(selectedInfo.first, 1f) },
-                                            enabled = !recording && clip.gainDb < 12f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Raise clip gain by 1 dB",
-                                        )
-                                        BarButton(
-                                            text = "−",
-                                            onClick = { setClipSpeed(selectedInfo.first, -0.05f) },
-                                            enabled = !recording && clip.speed > 0.5f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Slow the clip down by 5 percent",
-                                        )
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = "SPEED",
-                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
-                                                color = StudioTextMuted,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = formatClipSpeed(clip.speed),
-                                                style = StudioReadoutSmall,
-                                                color = if (clip.speed != 1f) StudioTextPrimary else StudioTextMuted,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 1,
-                                                modifier = Modifier.width(38.dp),
-                                            )
-                                        }
-                                        BarButton(
-                                            text = "+",
-                                            onClick = { setClipSpeed(selectedInfo.first, 0.05f) },
-                                            enabled = !recording && clip.speed < 2f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Speed the clip up by 5 percent",
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = "PITCH",
-                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
-                                            color = StudioTextSecondary,
-                                            maxLines = 1,
-                                        )
-                                        BarButton(
-                                            text = "−",
-                                            onClick = { setClipPitch(selectedInfo.first, -1f) },
-                                            enabled = !recording && clip.pitchSemitones > -12f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Lower clip pitch by 1 semitone",
-                                        )
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = "SEMITONES",
-                                                style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.6.sp),
-                                                color = StudioTextMuted,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = formatClipPitch(clip.pitchSemitones),
-                                                style = StudioReadoutSmall,
-                                                color = if (clip.pitchSemitones != 0f) StudioTextPrimary else StudioTextMuted,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 1,
-                                                modifier = Modifier.width(46.dp),
-                                            )
-                                        }
-                                        BarButton(
-                                            text = "+",
-                                            onClick = { setClipPitch(selectedInfo.first, 1f) },
-                                            enabled = !recording && clip.pitchSemitones < 12f,
-                                            accent = false,
-                                            height = 30.dp,
-                                            modifier = Modifier.width(30.dp),
-                                            contentDescription = "Raise clip pitch by 1 semitone",
-                                        )
-                                        Text(
-                                            text = "no speed change",
-                                            style = StudioSectionLabel.copy(fontSize = 7.sp, letterSpacing = 0.4.sp),
-                                            color = StudioTextMuted,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    BarButton(
-                                        text = if (tuning) "TUNING…" else "AUTO-TUNE",
-                                        onClick = { tuneClipRef = selectedInfo.first },
-                                        enabled = !recording && !tuning,
-                                        accent = false,
-                                        height = 30.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentDescription = "Auto-tune selected clip",
+                                    ClipDspControls(
+                                        clip = clip,
+                                        locked = recording,
+                                        tuning = tuning,
+                                        onGain = { setClipGain(selectedInfo.first, it) },
+                                        onSpeed = { setClipSpeed(selectedInfo.first, it) },
+                                        onPitch = { setClipPitch(selectedInfo.first, it) },
+                                        onOpenStretch = { stretchClipRef = selectedInfo.first },
+                                        onAutoTune = { tuneClipRef = selectedInfo.first },
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(
@@ -3489,6 +3447,27 @@ fun EditorScreen(
                         onDismiss = {
                             if (!tuning) tuneClipRef = null
                         },
+                    )
+                }
+            }
+
+            val stretchRef = stretchClipRef
+            if (stretchRef != null) {
+                val stretchTrack = current.tracks.getOrNull(stretchRef.trackIndex)
+                val stretchClip = stretchTrack?.clips?.firstOrNull { it.id == stretchRef.clipId }
+                if (stretchTrack == null || stretchClip == null) {
+                    stretchClipRef = null
+                } else {
+                    ClipStretchDialog(
+                        clip = stretchClip,
+                        bpm = current.bpm,
+                        timeSigNum = timeSigNumNow,
+                        timeSigDen = timeSigDenNow,
+                        locked = recording || exporting,
+                        onStretch = { delta -> setClipStretch(stretchRef, delta) },
+                        onReset = { resetClipStretch(stretchRef) },
+                        onFitBars = { bars -> fitClipToBars(stretchRef, bars) },
+                        onDismiss = { stretchClipRef = null },
                     )
                 }
             }
@@ -3868,14 +3847,17 @@ private fun DeckDivider() {
 
 // --- Helpers ---
 
-private fun formatClipGainDb(db: Float): String {
+internal fun formatClipGainDb(db: Float): String {
     val rounded = (db * 10f).roundToInt() / 10f
     return if (rounded == 0f) "0.0" else String.format(Locale.US, "%+.1f", rounded)
 }
 
-private fun formatClipSpeed(speed: Float): String = (speed.coerceIn(0.5f, 2f) * 100f).roundToInt().toString() + "%"
+internal fun formatClipSpeed(speed: Float): String = (speed.coerceIn(0.5f, 2f) * 100f).roundToInt().toString() + "%"
 
-private fun formatClipPitch(semitones: Float): String {
+internal fun formatClipStretch(stretch: Float): String =
+    (stretch.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX) * 100f).roundToInt().toString() + "%"
+
+internal fun formatClipPitch(semitones: Float): String {
     val rounded = semitones.roundToInt()
     return if (rounded == 0) "0 st" else String.format(Locale.US, "%+d st", rounded)
 }
@@ -3913,6 +3895,7 @@ private fun projectStructureKey(project: Project): String = buildString {
             append(',').append(clip.safeFadeInMs()).append(',').append(clip.safeFadeOutMs())
             append(',').append(clip.gainDb).append(',').append(clip.speed)
             append(',').append(clip.pitchSemitones)
+            append(',').append(clip.safeStretch())
         }
         append("|auto")
         track.automation.forEach { point ->
@@ -4081,7 +4064,8 @@ private fun appendTrackClips(
         sb.append(clip.safeFadeInMs()).append('\t').append(clip.safeFadeOutMs()).append('\t')
         sb.append(clip.gainDb.coerceIn(-24f, 12f)).append('\t')
         sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\t')
-        sb.append(clip.pitchSemitones.coerceIn(-12f, 12f)).append('\n')
+        sb.append(clip.pitchSemitones.coerceIn(-12f, 12f)).append('\t')
+        sb.append(clip.safeStretch()).append('\n')
     }
 }
 
