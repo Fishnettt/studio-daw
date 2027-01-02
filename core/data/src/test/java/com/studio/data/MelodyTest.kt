@@ -7,7 +7,10 @@ import com.studio.data.model.MELODY_MAX_PITCH
 import com.studio.data.model.MELODY_MIN_PITCH
 import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
+import com.studio.data.model.duplicateNote
 import com.studio.data.model.melodyPresets
+import com.studio.data.model.swingValue
+import com.studio.data.model.withSwing
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.patternSteps
 import com.studio.data.model.withBars
@@ -15,6 +18,7 @@ import com.studio.data.model.withNote
 import com.studio.data.model.withoutNote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +100,37 @@ class MelodyTest {
         assertEquals(0, oneBar.notes.single().step)
         // Switching back to two bars keeps the remaining note.
         assertEquals(1, oneBar.withBars(2, 4, 4).notes.size)
+    }
+
+    @Test fun swingClampsToRange() {
+        assertEquals(0f, MelodyPattern().swingValue(), 0f)
+        assertEquals(0.3f, MelodyPattern().withSwing(0.3f).swingValue(), 0f)
+        assertEquals(0f, MelodyPattern().withSwing(-1f).swingValue(), 0f)
+        assertEquals(0.5f, MelodyPattern().withSwing(1.5f).swingValue(), 0f)
+    }
+
+    @Test fun duplicateMovesAfterGateToFreeSlot() {
+        val melody = MelodyPattern(
+            notes = listOf(
+                MelodyNote(step = 0, length = 2, pitch = 48, velocity = 0.8f),
+                MelodyNote(step = 2, length = 2, pitch = 48, velocity = 0.7f),
+            ),
+        )
+        val dup = melody.duplicateNote(melody.notes.first(), 16)!!
+        assertEquals(3, dup.note.step)
+        assertEquals(2, dup.note.length)
+        assertEquals(48, dup.note.pitch)
+        assertEquals(3, dup.pattern.notes.size)
+        assertNull(
+            MelodyPattern(notes = listOf(MelodyNote(step = 15, length = 1, pitch = 60)))
+                .duplicateNote(MelodyNote(step = 15, length = 1, pitch = 60), 16),
+        )
+        val full = MelodyPattern(
+            notes = (0 until 16).flatMap { step ->
+                (48..51).map { pitch -> MelodyNote(step = step, pitch = pitch) }
+            },
+        )
+        assertNull(full.duplicateNote(full.notes.first(), 16))
     }
 
     @Test fun noteNamesAndBlackKeys() {

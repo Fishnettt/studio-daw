@@ -19,6 +19,7 @@ const val MELODY_MAX_LENGTH = 16
 const val MELODY_DEFAULT_LENGTH = 2
 const val MELODY_MIN_VELOCITY = 0.05f
 const val MELODY_DEFAULT_VELOCITY = 0.8f
+const val MELODY_MAX_SWING = 0.5f
 
 private val MELODY_NOTE_NAMES =
     listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -47,6 +48,8 @@ data class MelodyPattern(
     /** Synth level into the beat strip (0..1.2). */
     val gain: Float = 0.7f,
     val notes: List<MelodyNote> = emptyList(),
+    /** Delays odd 16th-step note starts by this fraction of a step (0..0.5). */
+    val swing: Float = 0f,
 )
 
 /** A playable starting point in the melody piano roll. */
@@ -77,6 +80,12 @@ fun MelodyPattern.synthIndex(): Int = synth.coerceIn(0, MELODY_SYNTH_COUNT - 1)
 
 /** Gain clamped to 0..1.2. */
 fun MelodyPattern.gainValue(): Float = gain.coerceIn(0f, 1.2f)
+
+/** Swing clamped to 0..0.5 of a 16th step. */
+fun MelodyPattern.swingValue(): Float = swing.coerceIn(0f, MELODY_MAX_SWING)
+
+fun MelodyPattern.withSwing(value: Float): MelodyPattern =
+    copy(swing = value.coerceIn(0f, MELODY_MAX_SWING))
 
 /** Clamps a note to the piano-roll grid and returns null when it falls outside. */
 fun MelodyPattern.clampedNote(note: MelodyNote, steps: Int): MelodyNote? {
@@ -127,6 +136,28 @@ fun MelodyPattern.notesAt(step: Int, pitch: Int, steps: Int): List<MelodyNote> =
     orderedNotes(steps).filter {
         it.pitch == pitch && step >= it.step && step < it.step + it.length
     }
+
+/** Result of duplicating a note into the next free slot at the same pitch. */
+data class MelodyDuplicate(val pattern: MelodyPattern, val note: MelodyNote)
+
+/**
+ * Copies [note] into the first free step at the same pitch starting after its
+ * gate. Returns null when the pattern is full or there is no room left.
+ */
+fun MelodyPattern.duplicateNote(note: MelodyNote, steps: Int): MelodyDuplicate? {
+    if (steps <= 0 || notes.size >= MELODY_MAX_NOTES) return null
+    val ordered = orderedNotes(steps)
+    val base = clampedNote(note, steps) ?: return null
+    var target = base.step + base.length
+    while (target < steps && ordered.any { it.step == target && it.pitch == base.pitch }) {
+        target++
+    }
+    if (target >= steps) return null
+    val copy = clampedNote(base.copy(step = target), steps) ?: return null
+    val next = withNote(copy, steps)
+    if (next.notes.size <= ordered.size) return null
+    return MelodyDuplicate(next, copy)
+}
 
 fun MelodyPattern.withSynth(index: Int): MelodyPattern =
     copy(synth = index.coerceIn(0, MELODY_SYNTH_COUNT - 1))

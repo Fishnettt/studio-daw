@@ -59,11 +59,15 @@ fun beatToMidi(
         if (melPatternTicks > totalTicks) totalTicks = melPatternTicks
         if (melPatternTicks > 0 && totalTicks > 0) {
             val notes = melody.orderedNotes(melSteps)
+            val melSwingTicks = (melody.swingValue() * stepTicks).roundToInt()
             var repeat = 0
             while (repeat.toLong() * melPatternTicks < totalTicks && repeat < 64) {
                 for (note in notes) {
-                    val startTick =
+                    val rawStart =
                         repeat.toLong() * melPatternTicks + note.step.toLong() * stepTicks
+                    if (rawStart >= totalTicks) continue
+                    val startTick = rawStart +
+                        if (note.step % 2 == 1) melSwingTicks.toLong() else 0L
                     if (startTick >= totalTicks) continue
                     val gateTicks = (note.length.toLong() * stepTicks)
                         .coerceAtMost(totalTicks - startTick)

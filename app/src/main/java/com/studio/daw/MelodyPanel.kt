@@ -64,17 +64,20 @@ import com.studio.data.model.MelodyPattern
 import com.studio.data.model.TempoChange
 import com.studio.data.model.beatStepsFor
 import com.studio.data.model.buildTempoMap
+import com.studio.data.model.duplicateNote
 import com.studio.data.model.gainValue
 import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
 import com.studio.data.model.melodyPresets
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.stepAtMs
+import com.studio.data.model.swingValue
 import com.studio.data.model.synthIndex
 import com.studio.data.model.withBars
 import com.studio.data.model.withEnabled
 import com.studio.data.model.withGain
 import com.studio.data.model.withNote
+import com.studio.data.model.withSwing
 import com.studio.data.model.withSynth
 import com.studio.data.model.withoutNote
 import com.studio.design.StudioBorder
@@ -306,6 +309,7 @@ internal fun MelodyPanel(
                                 bars = targetBars,
                                 gain = preset.gain,
                                 notes = preset.notes,
+                                swing = melody.swingValue(),
                             ).let { it.copy(notes = it.orderedNotes(targetSteps)) }
                             selectedKey = null
                             armedAction = null
@@ -438,6 +442,61 @@ internal fun MelodyPanel(
                 height = 34.dp,
                 modifier = Modifier.width(34.dp),
                 contentDescription = "Raise melody gain",
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "SWING",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+                modifier = Modifier.width(44.dp),
+            )
+            BarButton(
+                text = "−",
+                onClick = {
+                    val value = ((melody.swingValue() * 20f).roundToInt() - 1)
+                        .coerceAtLeast(0) / 20f
+                    onMelodyChange(
+                        melody.withSwing(value),
+                        if (value <= 0f) "Melody swing off." else
+                            "Melody swing " + (value * 100f).roundToInt() + "%.",
+                    )
+                },
+                enabled = !locked && melody.swingValue() > 0f,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.width(34.dp),
+                contentDescription = "Lower melody swing",
+            )
+            Text(
+                text = (melody.swingValue() * 100f).roundToInt().toString() + "%",
+                style = StudioReadoutSmall,
+                color = StudioTextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            BarButton(
+                text = "+",
+                onClick = {
+                    val value = ((melody.swingValue() * 20f).roundToInt() + 1)
+                        .coerceAtMost(10) / 20f
+                    onMelodyChange(
+                        melody.withSwing(value),
+                        "Melody swing " + (value * 100f).roundToInt() + "%.",
+                    )
+                },
+                enabled = !locked && melody.swingValue() < 0.5f,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.width(34.dp),
+                contentDescription = "Raise melody swing",
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -677,6 +736,7 @@ internal fun MelodyPanel(
         val sel = selected
         if (sel != null) {
             val maxLen = minOf(MELODY_MAX_LENGTH, steps - sel.step).coerceAtLeast(1)
+            val duplicate = melody.duplicateNote(sel, steps)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -688,6 +748,27 @@ internal fun MelodyPanel(
                     color = synthColor,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
+                )
+                BarButton(
+                    text = "DUP",
+                    onClick = {
+                        if (duplicate != null) {
+                            selectedKey = melodySlotKey(duplicate.note)
+                            onMelodyChange(
+                                duplicate.pattern,
+                                "Duplicated " + melodyNoteName(sel.pitch) + " at step " +
+                                    (duplicate.note.step + 1) + ".",
+                            )
+                        }
+                    },
+                    enabled = !locked && duplicate != null,
+                    accent = false,
+                    height = 32.dp,
+                    contentDescription = if (duplicate != null) {
+                        "Duplicate selected note after itself"
+                    } else {
+                        "No room to duplicate selected note"
+                    },
                 )
                 BarButton(
                     text = "Delete",

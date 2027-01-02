@@ -374,6 +374,8 @@ struct Timeline {
         float gain = 0.7f;
         int stepsPerBar = 16;
         int steps = 0;
+        // Delays odd 16th-step note starts by this fraction of a step (0..0.5).
+        double swing = 0.0;
         std::vector<MelodyNote> notes;
     };
     Beat beat;
@@ -991,7 +993,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             }
         } else if (tokens[0] == "MELODY") {
             // MELODY, enabled, synth (0 SUB / 1 PLUCK / 2 KEYS), bars (1..2),
-            // gain (0..1.2), numerator, denominator.
+            // gain (0..1.2), numerator, denominator, swing (0..0.5 step).
             if (tokens.size() < 7) {
                 continue;
             }
@@ -1008,6 +1010,9 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             if (den == 4 || den == 8) {
                 stepsPerBar = std::clamp(num * (16 / den), 4, 32);
             }
+            mel.swing = tokens.size() >= 8
+                ? std::clamp(std::strtod(tokens[7].c_str(), nullptr), 0.0, 0.5)
+                : 0.0;
             mel.stepsPerBar = stepsPerBar;
             mel.steps = mel.bars * stepsPerBar;
             mel.notes.clear();
@@ -2139,10 +2144,17 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                         break;
                     }
                     for (const Timeline::MelodyNote& note : mel.notes) {
-                        const double ns = timeline->stepToFrame(
-                            static_cast<double>(cycle) * mSteps + note.step);
-                        const double ne = timeline->stepToFrame(
-                            static_cast<double>(cycle) * mSteps + note.step + note.length);
+                        const double rawStep =
+                            static_cast<double>(cycle) * mSteps + note.step;
+                        double swingFrames = 0.0;
+                        if (mel.swing > 0.0 && (note.step & 1) != 0) {
+                            swingFrames =
+                                (timeline->stepToFrame(rawStep + 1.0) -
+                                 timeline->stepToFrame(rawStep)) * mel.swing;
+                        }
+                        const double ns = timeline->stepToFrame(rawStep) + swingFrames;
+                        const double ne =
+                            timeline->stepToFrame(rawStep + note.length) + swingFrames;
                         if (ne + tail <= static_cast<double>(blockStartFrame) || ns >= lookEnd) {
                             continue;
                         }

@@ -170,6 +170,7 @@ import com.studio.data.model.MidiImportException
 import com.studio.data.model.beatToMidi
 import com.studio.data.model.importBeatMidi
 import com.studio.data.model.importMelodyMidi
+import com.studio.data.model.swingValue
 import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundDelaySend
@@ -3780,7 +3781,7 @@ private fun ExportOptionsDialog(
                 )
                 ExportOptionRow(
                     title = "Stems · WAV zip",
-                    subtitle = "One 24-bit WAV per track (" + trackCount + "), pre-master",
+                    subtitle = "Track stems (" + trackCount + ") + separate drums & melody, 24-bit WAV",
                     onClick = onStems,
                 )
                 ExportOptionRow(
@@ -4232,7 +4233,8 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     sb.append(melody.synth.coerceIn(0, 2)).append('\t').append(melodyBars).append('\t')
     sb.append(melody.gain.coerceIn(0f, 1.2f)).append('\t')
     sb.append(project.timeSignatureNumerator).append('\t')
-    sb.append(project.timeSignatureDenominator).append('\n')
+    sb.append(project.timeSignatureDenominator).append('\t')
+    sb.append(melody.swingValue()).append('\n')
     melody.orderedNotes(melodySteps).forEach { note ->
         sb.append("MNOTE\t").append(note.step).append('\t').append(note.length)
             .append('\t').append(note.pitch).append('\t').append(note.velocity)
@@ -4240,9 +4242,15 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     }
 }
 
-/** Beat-strip descriptor for the beat stem (drums + melody): no tracks, no limiter. */
-private fun buildBeatStemDescriptor(project: Project): String = buildString {
-    appendBeatLines(this, project)
+/** Drums-only stem: Beat strip without the melody, no tracks and no limiter. */
+private fun buildDrumStemDescriptor(project: Project): String = buildString {
+    appendBeatLines(this, project.copy(melody = project.melody.copy(enabled = false)))
+    append("MASTER\t1.0\t0\n")
+}
+
+/** Melody-only stem: melody synth without drums, no tracks and no limiter. */
+private fun buildMelodyStemDescriptor(project: Project): String = buildString {
+    appendBeatLines(this, project.copy(beat = project.beat.copy(enabled = false)))
     append("MASTER\t1.0\t0\n")
 }
 
@@ -4546,14 +4554,12 @@ private fun exportStems(
         exported++
     }
     val melodyHasNotes = project.melody.enabled && project.melody.notes.isNotEmpty()
-    if (project.beat.enabled || melodyHasNotes) {
-        val file = File(
-            folder,
-            (project.tracks.size + 1).toString().padStart(2, '0') + "_beat.wav",
-        )
-        val minMs = project.totalDurationMs().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val minMs = project.totalDurationMs().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    var stemSlot = project.tracks.size + 1
+    if (project.beat.enabled) {
+        val file = File(folder, stemSlot.toString().padStart(2, '0') + "_drums.wav")
         val durationMs = AudioEngine.exportWavMinDuration(
-            buildBeatStemDescriptor(project),
+            buildDrumStemDescriptor(project),
             file.absolutePath,
             24,
             minMs,
@@ -4561,14 +4567,32 @@ private fun exportStems(
         if (durationMs <= 0L) {
             file.delete()
             folder.deleteRecursively()
-            return null to "Stem export failed for the Beat."
+            return null to "Stem export failed for the drums."
         }
         maxDurationMs = maxOf(maxDurationMs, durationMs)
         exported++
+        stemSlot++
+    }
+    if (melodyHasNotes) {
+        val file = File(folder, stemSlot.toString().padStart(2, '0') + "_melody.wav")
+        val durationMs = AudioEngine.exportWavMinDuration(
+            buildMelodyStemDescriptor(project),
+            file.absolutePath,
+            24,
+            minMs,
+        )
+        if (durationMs <= 0L) {
+            file.delete()
+            folder.deleteRecursively()
+            return null to "Stem export failed for the melody."
+        }
+        maxDurationMs = maxOf(maxDurationMs, durationMs)
+        exported++
+        stemSlot++
     }
     if (exported == 0) {
         folder.deleteRecursively()
-        return null to "Add a clip or turn on the Beat before exporting stems."
+        return null to "Add a clip, a Beat or melody notes before exporting stems."
     }
     val zip = File(dir, safeName + "_stems_" + stamp + ".zip")
     try {
@@ -4588,7 +4612,7 @@ private fun exportStems(
     return ExportResult(
         file = zip,
         durationMs = maxDurationMs,
-        format = "Stems zip · " + exported + " tracks · 24-bit WAV",
+        format = "Stems zip · " + exported + " stems · 24-bit WAV",
         mime = "application/zip",
     ) to null
 }

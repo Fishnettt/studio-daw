@@ -129,6 +129,24 @@ class BeatMidiTest {
         val offText = off.joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
         assertFalse(offText.contains("90 3c 66"))
     }
+    @Test fun melodySwingDelaysOddStepNotes() {
+        val empty = List(8 * BEAT_MAX_STEPS) { 0f }
+        val beat = BeatPattern(steps = empty, altSteps = empty)
+        val melody = MelodyPattern(
+            enabled = true,
+            swing = 0.5f,
+            notes = listOf(MelodyNote(step = 1, length = 1, pitch = 60, velocity = 0.8f)),
+        )
+        val swung = beatToMidi(beat, 120, melody = melody)
+            .joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        // Step 1 starts at tick 120; 50% swing adds 60 ticks -> 180 = 81 34.
+        assertTrue(swung.contains("81 34 90 3c 66"))
+        val straight = beatToMidi(beat, 120, melody = melody.copy(swing = 0f))
+            .joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertTrue(straight.contains("78 90 3c 66"))
+        assertFalse(straight.contains("81 34 90 3c 66"))
+    }
+
     @Test fun longerMelodyExtendsMidiLength() {
         val beat = BeatPattern(chain = listOf(0))
         val melody = MelodyPattern(
