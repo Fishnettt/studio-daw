@@ -29,11 +29,13 @@ internal fun ClipDspControls(
     clip: Clip,
     locked: Boolean,
     tuning: Boolean,
+    normalizing: Boolean,
     onGain: (Float) -> Unit,
     onSpeed: (Float) -> Unit,
     onPitch: (Float) -> Unit,
     onOpenStretch: () -> Unit,
     onAutoTune: () -> Unit,
+    onNormalize: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -176,11 +178,20 @@ internal fun ClipDspControls(
         BarButton(
             text = if (tuning) "TUNING…" else "AUTO-TUNE",
             onClick = onAutoTune,
-            enabled = !locked && !tuning,
+            enabled = !locked && !tuning && !normalizing,
             accent = false,
             height = 30.dp,
             modifier = Modifier.weight(1f),
             contentDescription = "Auto-tune selected clip",
+        )
+        BarButton(
+            text = if (normalizing) "NORM…" else "NORM",
+            onClick = onNormalize,
+            enabled = !locked && !tuning && !normalizing,
+            accent = false,
+            height = 30.dp,
+            modifier = Modifier.weight(1f),
+            contentDescription = "Normalize selected clip peak to minus 1 dBFS",
         )
         BarButton(
             text = "STRETCH " + (clip.safeStretch() * 100f).roundToInt() + "%",

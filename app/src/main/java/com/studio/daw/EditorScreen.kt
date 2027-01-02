@@ -159,6 +159,7 @@ import com.studio.data.model.bpmAtMs
 import com.studio.data.model.buildTempoMap
 import com.studio.data.model.formatBarBeat as tempoBarBeat
 import com.studio.data.model.normalizeTimeSignature
+import com.studio.data.model.normalizeClipGain
 import com.studio.data.model.normalizeTempoChanges
 import com.studio.data.model.snapToBeatMs
 import com.studio.data.model.snapToGridMs
@@ -300,6 +301,7 @@ fun EditorScreen(
     var tuneClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var stretchClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
+    var normalizingClip by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var freezingTrackId by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
@@ -1412,6 +1414,86 @@ fun EditorScreen(
             track.clips.map { if (it.id == clip.id) it.copy(gainDb = next) else it },
         )
         status = "Clip gain " + formatClipGainDb(next) + " dB."
+    }
+
+    fun normalizeClip(ref: ClipRef) {
+        if (normalizingClip || tuning) return
+        if (recording || exporting) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before normalizing clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val src = store.clipFile(current, clip)
+        if (!src.isFile) {
+            status = "The clip's audio file is missing."
+            return
+        }
+        val rate = clip.speed.coerceIn(0.5f, 2f) / clip.safeStretch()
+        val startMs = clip.safeSourceOffsetMs()
+        val spanMs = (clip.durationMs * rate).roundToLong().coerceAtLeast(1L)
+        val endMs = startMs + spanMs
+        normalizingClip = true
+        status = "Measuring clip peak…"
+        scope.launch {
+            val peak = withContext(Dispatchers.IO) {
+                WavFiles.peakLinear(src, startMs, endMs)
+            }
+            normalizingClip = false
+            val result = normalizeClipGain(peak ?: 0f)
+            if (result == null) {
+                status = "This clip is silent — nothing to normalize."
+                return@launch
+            }
+            val latest = project
+            if (latest == null || latest.id != current.id) return@launch
+            val latestTrack = latest.tracks.getOrNull(ref.trackIndex) ?: return@launch
+            val latestClip = latestTrack.clips.firstOrNull { it.id == clip.id }
+            if (latestClip == null || latestClip.file != clip.file) {
+                status = "Clip changed while measuring — try again."
+                return@launch
+            }
+            if (latestTrack.frozen) {
+                status = latestTrack.name + " is frozen. Unfreeze it before normalizing clips."
+                return@launch
+            }
+            if (latestClip.gainDb == result.gainDb) {
+                status = "Clip is already normalized (peak " +
+                    String.format(Locale.US, "%.1f", result.peakDb) + " dB)."
+                return@launch
+            }
+            commit(
+                latest.copy(
+                    tracks = latest.tracks.map {
+                        if (it.id == latestTrack.id) {
+                            it.copy(
+                                clips = it.clips.map { c ->
+                                    if (c.id == latestClip.id) {
+                                        c.copy(gainDb = result.gainDb)
+                                    } else {
+                                        c
+                                    }
+                                },
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                ),
+            )
+            status = "Clip normalized to -1 dBFS (peak " +
+                String.format(Locale.US, "%.1f", result.peakDb) + " dB)." +
+                if (result.capped) {
+                    " Gain capped at " + formatClipGainDb(result.gainDb) + " dB."
+                } else {
+                    ""
+                }
+        }
     }
 
     fun setClipSpeed(ref: ClipRef, delta: Float) {
@@ -3223,11 +3305,13 @@ fun EditorScreen(
                                         clip = clip,
                                         locked = recording,
                                         tuning = tuning,
+                                        normalizing = normalizingClip,
                                         onGain = { setClipGain(selectedInfo.first, it) },
                                         onSpeed = { setClipSpeed(selectedInfo.first, it) },
                                         onPitch = { setClipPitch(selectedInfo.first, it) },
                                         onOpenStretch = { stretchClipRef = selectedInfo.first },
                                         onAutoTune = { tuneClipRef = selectedInfo.first },
+                                        onNormalize = { normalizeClip(selectedInfo.first) },
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(

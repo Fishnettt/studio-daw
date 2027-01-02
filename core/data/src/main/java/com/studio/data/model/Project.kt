@@ -491,12 +491,35 @@ data class Clip(
     val stretch: Float = 1f,
 )
 
+const val CLIP_GAIN_MIN_DB = -24f
+const val CLIP_GAIN_MAX_DB = 12f
+
+/** Peak target used by clip normalize, in dBFS. */
+const val CLIP_NORMALIZE_TARGET_DB = -1f
+
 const val CLIP_STRETCH_MIN = 0.5f
 const val CLIP_STRETCH_MAX = 2f
 const val CLIP_STRETCH_STEP = 0.05f
 
 /** Time stretch clamped to what the engine can render. */
 fun Clip.safeStretch(): Float = stretch.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
+
+/** Result of measuring a clip's peak and computing a normalize gain. */
+data class ClipNormalize(val gainDb: Float, val peakDb: Float, val capped: Boolean)
+
+/**
+ * Computes the clip gain that brings [peakLinear] (0..1 = full scale) to
+ * [CLIP_NORMALIZE_TARGET_DB], rounded to 0.1 dB and clamped to clip gain
+ * limits. Returns null for silence or invalid peaks.
+ */
+fun normalizeClipGain(peakLinear: Float): ClipNormalize? {
+    if (!peakLinear.isFinite() || peakLinear <= 0.000001f) return null
+    val peakDb = (20.0 * kotlin.math.log10(peakLinear.toDouble())).toFloat()
+    val raw = CLIP_NORMALIZE_TARGET_DB - peakDb
+    val clamped = raw.coerceIn(CLIP_GAIN_MIN_DB, CLIP_GAIN_MAX_DB)
+    val gainDb = kotlin.math.round(clamped * 10f) / 10f
+    return ClipNormalize(gainDb, peakDb, raw != clamped)
+}
 
 /** Longest fade a clip can carry on each side: half its duration, capped at 2 s. */
 fun Clip.maxFadeMs(): Long = (durationMs / 2L).coerceIn(0L, 2000L)

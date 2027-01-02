@@ -159,6 +159,20 @@ fun MelodyPattern.duplicateNote(note: MelodyNote, steps: Int): MelodyDuplicate? 
     return MelodyDuplicate(next, copy)
 }
 
+/**
+ * Moves every note by [octaves] (usually -1 or +1). Returns null when there
+ * are no notes or any note would leave the C3..C5 piano-roll range.
+ */
+fun MelodyPattern.transposedByOctaves(octaves: Int, steps: Int): MelodyPattern? {
+    val base = orderedNotes(steps)
+    if (base.isEmpty()) return null
+    if (octaves == 0) return this
+    val shift = octaves * 12
+    val moved = base.map { it.copy(pitch = it.pitch + shift) }
+    if (moved.any { it.pitch !in MELODY_MIN_PITCH..MELODY_MAX_PITCH }) return null
+    return copy(notes = moved.sortedWith(compareBy({ it.step }, { it.pitch })))
+}
+
 fun MelodyPattern.withSynth(index: Int): MelodyPattern =
     copy(synth = index.coerceIn(0, MELODY_SYNTH_COUNT - 1))
 

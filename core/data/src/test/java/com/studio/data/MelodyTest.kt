@@ -10,6 +10,7 @@ import com.studio.data.model.melodyNoteName
 import com.studio.data.model.duplicateNote
 import com.studio.data.model.melodyPresets
 import com.studio.data.model.swingValue
+import com.studio.data.model.transposedByOctaves
 import com.studio.data.model.withSwing
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.patternSteps
@@ -131,6 +132,24 @@ class MelodyTest {
             },
         )
         assertNull(full.duplicateNote(full.notes.first(), 16))
+    }
+
+    @Test fun transposeMovesWholePatternOrRefusesOutOfRange() {
+        val low = MelodyPattern(
+            notes = listOf(
+                MelodyNote(step = 0, length = 2, pitch = 48, velocity = 0.8f),
+                MelodyNote(step = 4, length = 2, pitch = 60, velocity = 0.7f),
+            ),
+        )
+        assertNull(low.transposedByOctaves(-1, 16))
+        assertNull(low.transposedByOctaves(2, 16))
+        val up = low.transposedByOctaves(1, 16)!!
+        assertEquals(listOf(60, 72), up.notes.map { it.pitch })
+        assertEquals(listOf(0, 4), up.notes.map { it.step })
+        assertNull(MelodyPattern().transposedByOctaves(1, 16))
+        val high = MelodyPattern(notes = listOf(MelodyNote(step = 0, pitch = 72)))
+        assertNull(high.transposedByOctaves(1, 16))
+        assertEquals(60, high.transposedByOctaves(-1, 16)!!.notes.single().pitch)
     }
 
     @Test fun noteNamesAndBlackKeys() {

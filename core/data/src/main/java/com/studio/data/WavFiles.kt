@@ -144,6 +144,50 @@ object WavFiles {
         }
     }
 
+    /**
+     * Exact peak amplitude (linear, 1.0 = full scale) of the source region
+     * between [startMs] and [endMs], scanning every sample. Supports the same
+     * PCM 16/24/32-bit and float formats as playback. Returns null on errors.
+     */
+    fun peakLinear(file: File, startMs: Long = 0L, endMs: Long = Long.MAX_VALUE): Float? {
+        val info = readInfo(file) ?: return null
+        val rate = info.sampleRate.toLong()
+        val startFrame = ((startMs.coerceAtLeast(0L) * rate) / 1000.0).toLong()
+            .coerceIn(0L, info.frames - 1L)
+        val requestedEnd = if (endMs == Long.MAX_VALUE || endMs <= startMs) {
+            info.frames
+        } else {
+            ((endMs.coerceAtLeast(0L) * rate) / 1000.0).toLong()
+        }
+        val endFrame = requestedEnd.coerceIn(startFrame + 1L, info.frames)
+        val frameBytes = info.channels * (info.bitsPerSample / 8)
+        val bytesPerSample = info.bitsPerSample / 8
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val chunkFrames = 8192
+                val buf = ByteArray(chunkFrames * frameBytes)
+                var frame = startFrame
+                var peak = 0f
+                while (frame < endFrame) {
+                    val count = min(chunkFrames.toLong(), endFrame - frame).toInt()
+                    raf.seek(info.dataOffset + frame * frameBytes)
+                    raf.readFully(buf, 0, count * frameBytes)
+                    for (i in 0 until count) {
+                        val base = i * frameBytes
+                        for (ch in 0 until info.channels) {
+                            val v = abs(sampleAt(buf, base + ch * bytesPerSample, info))
+                            if (v.isFinite() && v > peak) peak = v
+                        }
+                    }
+                    frame += count
+                }
+                peak
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun sampleAt(frame: ByteArray, offset: Int, info: WavInfo): Float {
         if (info.isFloat) {
             val bits = u32(frame, offset)
@@ -151,8 +195,25 @@ object WavFiles {
                 if (it.isFinite()) it else 0f
             }
         }
-        val raw = u16(frame, offset).toShort().toInt()
-        return raw / 32768f
+        return when (info.bitsPerSample) {
+            16 -> ((frame[offset].toInt() and 0xFF) or
+                ((frame[offset + 1].toInt() and 0xFF) shl 8)).toShort() / 32768f
+            24 -> {
+                val raw = (frame[offset].toInt() and 0xFF) or
+                    ((frame[offset + 1].toInt() and 0xFF) shl 8) or
+                    (frame[offset + 2].toInt() shl 16)
+                val signed = if ((raw and 0x800000) != 0) raw or -0x1000000 else raw
+                signed / 8388608f
+            }
+            32 -> {
+                val raw = (frame[offset].toInt() and 0xFF) or
+                    ((frame[offset + 1].toInt() and 0xFF) shl 8) or
+                    ((frame[offset + 2].toInt() and 0xFF) shl 16) or
+                    (frame[offset + 3].toInt() shl 24)
+                (raw / 2147483648.0).toFloat()
+            }
+            else -> 0f
+        }
     }
 
     private fun ascii(b: ByteArray, offset: Int, count: Int): String =

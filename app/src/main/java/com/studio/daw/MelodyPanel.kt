@@ -72,6 +72,7 @@ import com.studio.data.model.melodyPresets
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.stepAtMs
 import com.studio.data.model.swingValue
+import com.studio.data.model.transposedByOctaves
 import com.studio.data.model.synthIndex
 import com.studio.data.model.withBars
 import com.studio.data.model.withEnabled
@@ -497,6 +498,52 @@ internal fun MelodyPanel(
                 height = 34.dp,
                 modifier = Modifier.width(34.dp),
                 contentDescription = "Raise melody swing",
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "OCTAVE",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+                modifier = Modifier.width(48.dp),
+            )
+            BarButton(
+                text = "− OCT",
+                onClick = {
+                    val next = melody.transposedByOctaves(-1, steps)
+                    if (next != null) {
+                        selectedKey = null
+                        armedAction = null
+                        onMelodyChange(next, "Melody moved down one octave.")
+                    }
+                },
+                enabled = !locked && melody.transposedByOctaves(-1, steps) != null,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Move all melody notes down one octave",
+            )
+            BarButton(
+                text = "+ OCT",
+                onClick = {
+                    val next = melody.transposedByOctaves(1, steps)
+                    if (next != null) {
+                        selectedKey = null
+                        armedAction = null
+                        onMelodyChange(next, "Melody moved up one octave.")
+                    }
+                },
+                enabled = !locked && melody.transposedByOctaves(1, steps) != null,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Move all melody notes up one octave",
             )
         }
         Spacer(Modifier.height(5.dp))
