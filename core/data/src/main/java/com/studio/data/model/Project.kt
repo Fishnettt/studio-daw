@@ -489,6 +489,8 @@ data class Clip(
     val pitchSemitones: Float = 0f,
     /** Pitch-preserved time stretch 0.5..2.0 (length multiplier, 1 = off). */
     val stretch: Float = 1f,
+    /** When true the clip stays in place but is silent in playback/export. */
+    val muted: Boolean = false,
 )
 
 const val CLIP_GAIN_MIN_DB = -24f

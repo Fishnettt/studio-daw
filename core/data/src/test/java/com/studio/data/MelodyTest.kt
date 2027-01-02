@@ -9,6 +9,7 @@ import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
 import com.studio.data.model.duplicateNote
 import com.studio.data.model.melodyPresets
+import com.studio.data.model.shiftedSteps
 import com.studio.data.model.swingValue
 import com.studio.data.model.transposedByOctaves
 import com.studio.data.model.withSwing
@@ -150,6 +151,25 @@ class MelodyTest {
         val high = MelodyPattern(notes = listOf(MelodyNote(step = 0, pitch = 72)))
         assertNull(high.transposedByOctaves(1, 16))
         assertEquals(60, high.transposedByOctaves(-1, 16)!!.notes.single().pitch)
+    }
+
+    @Test fun shiftStepsRotatesAndSplitsWrappedGates() {
+        val melody = MelodyPattern(
+            notes = listOf(
+                MelodyNote(step = 14, length = 4, pitch = 48, velocity = 0.8f),
+                MelodyNote(step = 4, length = 2, pitch = 60, velocity = 0.7f),
+            ),
+        )
+        val forward = melody.shiftedSteps(1, 16)!!
+        val wrapped = forward.notes.filter { it.pitch == 48 }
+        assertEquals(listOf(0, 15), wrapped.map { it.step })
+        assertEquals(listOf(3, 1), wrapped.map { it.length })
+        assertEquals(listOf(5), forward.notes.filter { it.pitch == 60 }.map { it.step })
+        val back = melody.shiftedSteps(-1, 16)!!
+        assertEquals(listOf(3, 13), back.notes.map { it.step })
+        assertEquals(listOf(2, 4), back.notes.map { it.length })
+        assertNull(MelodyPattern().shiftedSteps(1, 16))
+        assertEquals(melody, melody.shiftedSteps(16, 16))
     }
 
     @Test fun noteNamesAndBlackKeys() {

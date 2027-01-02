@@ -71,6 +71,7 @@ import com.studio.data.model.melodyNoteName
 import com.studio.data.model.melodyPresets
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.stepAtMs
+import com.studio.data.model.shiftedSteps
 import com.studio.data.model.swingValue
 import com.studio.data.model.transposedByOctaves
 import com.studio.data.model.synthIndex
@@ -544,6 +545,52 @@ internal fun MelodyPanel(
                 height = 34.dp,
                 modifier = Modifier.weight(1f),
                 contentDescription = "Move all melody notes up one octave",
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "SHIFT",
+                style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                color = StudioTextSecondary,
+                maxLines = 1,
+                modifier = Modifier.width(44.dp),
+            )
+            BarButton(
+                text = "← 1 STEP",
+                onClick = {
+                    val next = melody.shiftedSteps(-1, steps)
+                    if (next != null) {
+                        selectedKey = null
+                        armedAction = null
+                        onMelodyChange(next, "Melody shifted one step earlier.")
+                    }
+                },
+                enabled = !locked && melody.shiftedSteps(-1, steps) != null,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Shift all melody notes one step earlier",
+            )
+            BarButton(
+                text = "1 STEP →",
+                onClick = {
+                    val next = melody.shiftedSteps(1, steps)
+                    if (next != null) {
+                        selectedKey = null
+                        armedAction = null
+                        onMelodyChange(next, "Melody shifted one step later.")
+                    }
+                },
+                enabled = !locked && melody.shiftedSteps(1, steps) != null,
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Shift all melody notes one step later",
             )
         }
         Spacer(Modifier.height(5.dp))

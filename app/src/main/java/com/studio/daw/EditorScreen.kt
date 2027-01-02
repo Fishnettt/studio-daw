@@ -1496,6 +1496,22 @@ fun EditorScreen(
         }
     }
 
+    fun toggleClipMuted(ref: ClipRef) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val next = !clip.muted
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) it.copy(muted = next) else it },
+        )
+        status = if (next) "Clip muted — it stays in place but is silent." else "Clip unmuted."
+    }
+
     fun setClipSpeed(ref: ClipRef, delta: Float) {
         if (recording) {
             status = "Stop recording before editing clips."
@@ -3182,11 +3198,18 @@ fun EditorScreen(
                                         maxLines = 1,
                                     )
                                     Spacer(Modifier.weight(1f))
-                                    Text(
-                                        text = "DRAG TO MOVE · EDGES TRIM",
-                                        style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.9.sp),
-                                        color = StudioTextMuted,
-                                        maxLines = 1,
+                                    BarButton(
+                                        text = if (clip.muted) "Unmute" else "Mute",
+                                        onClick = { toggleClipMuted(selectedInfo.first) },
+                                        enabled = !recording,
+                                        accent = false,
+                                        active = clip.muted,
+                                        height = 26.dp,
+                                        contentDescription = if (clip.muted) {
+                                            "Unmute selected clip"
+                                        } else {
+                                            "Mute selected clip"
+                                        },
                                     )
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -4247,7 +4270,8 @@ private fun appendTrackClips(
         sb.append(clip.gainDb.coerceIn(-24f, 12f)).append('\t')
         sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\t')
         sb.append(clip.pitchSemitones.coerceIn(-12f, 12f)).append('\t')
-        sb.append(clip.safeStretch()).append('\n')
+        sb.append(clip.safeStretch()).append('\t')
+        sb.append(if (clip.muted) '1' else '0').append('\n')
     }
 }
 

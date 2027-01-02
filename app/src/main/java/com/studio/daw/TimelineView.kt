@@ -683,7 +683,7 @@ private fun TrackLane(
                 clip = clip,
                 ref = ref,
                 color = color,
-                muted = track.muted,
+                muted = track.muted || clip.muted,
                 file = clipFile(clip),
                 selected = selectedClip == ref,
                 dragging = active || groupedMove,
@@ -871,8 +871,8 @@ private fun ClipBlock(
                 )
             }
         }
-        if (clip.gainDb != 0f || clip.speed != 1f || clip.pitchSemitones != 0f ||
-            clip.safeStretch() != 1f
+        if (clip.muted || clip.gainDb != 0f || clip.speed != 1f ||
+            clip.pitchSemitones != 0f || clip.safeStretch() != 1f
         ) {
             Box(
                 modifier = Modifier
@@ -883,7 +883,11 @@ private fun ClipBlock(
             ) {
                 Text(
                     text = buildString {
+                        if (clip.muted) {
+                            append("muted")
+                        }
                         if (clip.gainDb != 0f) {
+                            if (isNotEmpty()) append(" · ")
                             append(formatClipGainTag(clip.gainDb)).append(" dB")
                         }
                         if (clip.speed != 1f) {

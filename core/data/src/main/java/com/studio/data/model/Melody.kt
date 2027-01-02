@@ -173,6 +173,32 @@ fun MelodyPattern.transposedByOctaves(octaves: Int, steps: Int): MelodyPattern? 
     return copy(notes = moved.sortedWith(compareBy({ it.step }, { it.pitch })))
 }
 
+/**
+ * Rotates the whole pattern by [delta] steps around the loop. Notes that
+ * cross the pattern end wrap to step 0 and are split into two notes so their
+ * total gate length is preserved. Returns null when empty or over the limit.
+ */
+fun MelodyPattern.shiftedSteps(delta: Int, steps: Int): MelodyPattern? {
+    val base = orderedNotes(steps)
+    if (steps <= 0 || base.isEmpty()) return null
+    val shift = ((delta % steps) + steps) % steps
+    if (shift == 0) return this
+    val out = ArrayList<MelodyNote>(base.size + 2)
+    for (note in base) {
+        val clamped = clampedNote(note, steps) ?: continue
+        var start = (clamped.step + shift) % steps
+        var remaining = clamped.length
+        while (remaining > 0) {
+            val part = minOf(remaining, steps - start)
+            out.add(clamped.copy(step = start, length = part))
+            remaining -= part
+            start = 0
+            if (out.size > MELODY_MAX_NOTES) return null
+        }
+    }
+    return copy(notes = out.sortedWith(compareBy({ it.step }, { it.pitch })))
+}
+
 fun MelodyPattern.withSynth(index: Int): MelodyPattern =
     copy(synth = index.coerceIn(0, MELODY_SYNTH_COUNT - 1))
 

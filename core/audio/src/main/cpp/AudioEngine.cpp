@@ -312,6 +312,7 @@ struct Timeline {
         double speed = 1.0;
         double pitch = 1.0;
         double timeStretch = 1.0;
+        bool muted = false;
         std::unique_ptr<WavReader> reader;
     };
     // Beat sequencer (step grid rendered natively on the master bus).
@@ -806,6 +807,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double speed = 1.0;
             double pitchSemitones = 0.0;
             double timeStretch = 1.0;
+            bool muted = false;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -837,6 +839,10 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                     // Pitch-preserved time stretch (0.5..2.0, length multiplier).
                     timeStretch = std::clamp(std::strtod(tokens[11].c_str(), nullptr),
                                              0.5, 2.0);
+                }
+                if (tokens.size() >= 13) {
+                    // Optional clip mute flag; muted clips keep their slot.
+                    muted = tokens[12] == "1" || tokens[12] == "true";
                 }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
@@ -900,6 +906,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             clip.speed = speed;
             clip.pitch = std::pow(2.0, pitchSemitones / 12.0);
             clip.timeStretch = timeStretch;
+            clip.muted = muted;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -1802,7 +1809,7 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
         std::fill_n(trackScratch, samples, 0.0f);
         bool hasAudio = false;
         for (const Timeline::Clip& clip : timeline->clips) {
-            if (clip.trackIndex != t) {
+            if (clip.trackIndex != t || clip.muted) {
                 continue;
             }
             if (clip.endFrame <= blockStartFrame || clip.startFrame >= blockEndFrame) {
