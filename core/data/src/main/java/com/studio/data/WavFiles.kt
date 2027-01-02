@@ -104,13 +104,12 @@ object WavFiles {
 
     /**
      * Returns [buckets] normalised peak amplitudes (0..1) for drawing a clip's
-     * waveform, or null when the format needs a full decode (24/32-bit PCM).
+     * waveform across all supported formats (PCM 16/24/32 and float).
      * Samples at most 24 points per bucket, so it stays fast for long clips.
      */
     fun readPeaks(file: File, buckets: Int): FloatArray? {
         if (buckets <= 0 || !file.isFile) return null
         val info = readInfo(file) ?: return null
-        if (!info.isFloat && info.bitsPerSample != 16) return null
         val frames = info.frames
         if (frames <= 0L) return null
         val frameBytes = info.channels * (info.bitsPerSample / 8)
@@ -141,6 +140,54 @@ object WavFiles {
             peaks
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /**
+     * Writes [input] to [output] with its audio frames in reverse order,
+     * keeping the WAV format, length and any non-data chunks intact. Works in
+     * 8192-frame chunks so long clips do not need a full in-memory copy.
+     */
+    fun reverseWav(input: File, output: File): Boolean {
+        val info = readInfo(input) ?: return false
+        val frameBytes = info.channels * (info.bitsPerSample / 8)
+        if (info.frames <= 0L || frameBytes <= 0) return false
+        return try {
+            input.copyTo(output, overwrite = true)
+            RandomAccessFile(input, "r").use { src ->
+                RandomAccessFile(output, "rw").use { dst ->
+                    val chunkFrames = 8192
+                    val buf = ByteArray(chunkFrames * frameBytes)
+                    var written = 0L
+                    var remaining = info.frames
+                    while (remaining > 0L) {
+                        val count = min(chunkFrames.toLong(), remaining).toInt()
+                        remaining -= count
+                        src.seek(info.dataOffset + remaining * frameBytes)
+                        src.readFully(buf, 0, count * frameBytes)
+                        var lo = 0
+                        var hi = count - 1
+                        while (lo < hi) {
+                            val a = lo * frameBytes
+                            val b = hi * frameBytes
+                            for (i in 0 until frameBytes) {
+                                val t = buf[a + i]
+                                buf[a + i] = buf[b + i]
+                                buf[b + i] = t
+                            }
+                            lo++
+                            hi--
+                        }
+                        dst.seek(info.dataOffset + written * frameBytes)
+                        dst.write(buf, 0, count * frameBytes)
+                        written += count
+                    }
+                }
+            }
+            true
+        } catch (e: Exception) {
+            output.delete()
+            false
         }
     }
 

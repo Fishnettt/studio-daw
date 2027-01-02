@@ -302,6 +302,7 @@ fun EditorScreen(
     var stretchClipRef by remember { mutableStateOf<ClipRef?>(null) }
     var tuning by remember { mutableStateOf(false) }
     var normalizingClip by remember { mutableStateOf(false) }
+    var reversingClip by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var freezingTrackId by remember { mutableStateOf<String?>(null) }
     var exportResult by remember { mutableStateOf<ExportResult?>(null) }
@@ -1417,7 +1418,7 @@ fun EditorScreen(
     }
 
     fun normalizeClip(ref: ClipRef) {
-        if (normalizingClip || tuning) return
+        if (normalizingClip || tuning || reversingClip) return
         if (recording || exporting) {
             status = "Stop recording before editing clips."
             return
@@ -1493,6 +1494,109 @@ fun EditorScreen(
                 } else {
                     ""
                 }
+        }
+    }
+
+    fun reverseClip(ref: ClipRef) {
+        if (reversingClip || tuning || normalizingClip) return
+        if (recording || exporting) {
+            status = "Stop recording before reversing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before reversing clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        if (clip.groupId != null) {
+            status = "Linked clips: unlink them before reversing a clip."
+            return
+        }
+        val src = store.clipFile(current, clip)
+        if (!src.isFile) {
+            status = "The clip's audio file is missing."
+            return
+        }
+        if (playing) {
+            AudioEngine.pause()
+            playing = false
+        }
+        val descriptor = buildClipRenderDescriptor(current, store, track, clip)
+        val newId = UUID.randomUUID().toString()
+        val temp = store.newClipFile(current.id, "revtmp-" + newId)
+        val out = store.newClipFile(current.id, newId)
+        val minMs = clip.durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        reversingClip = true
+        status = "Reversing " + track.name + " clip…"
+        scope.launch {
+            val renderedMs = withContext(Dispatchers.IO) {
+                val ms = AudioEngine.exportWavMinDuration(
+                    descriptor,
+                    temp.absolutePath,
+                    24,
+                    minMs,
+                )
+                if (ms <= 0L) {
+                    temp.delete()
+                    return@withContext -1L
+                }
+                val ok = WavFiles.reverseWav(temp, out)
+                temp.delete()
+                if (!ok) -1L else ms
+            }
+            reversingClip = false
+            if (renderedMs <= 0L) {
+                out.delete()
+                status = "Could not reverse that clip — try again."
+                return@launch
+            }
+            val latest = project
+            if (latest == null || latest.id != current.id) {
+                out.delete()
+                return@launch
+            }
+            val latestIdx = latest.tracks.indexOfFirst { it.id == track.id }
+            if (latestIdx < 0) {
+                out.delete()
+                return@launch
+            }
+            val latestTrack = latest.tracks[latestIdx]
+            val latestClip = latestTrack.clips.firstOrNull { it.id == clip.id }
+            if (latestClip == null || latestClip != clip || latestTrack.frozen) {
+                out.delete()
+                status = "Clip changed while reversing — try again."
+                return@launch
+            }
+            val rel = "clips/" + newId + ".wav"
+            pushHistory(latest)
+            val updated = store.updateTrack(latest.id, latestTrack.id) { t ->
+                t.copy(
+                    clips = t.clips.map {
+                        if (it.id == clip.id) {
+                            it.copy(
+                                file = rel,
+                                durationMs = renderedMs,
+                                sourceOffsetMs = 0L,
+                                sourceDurationMs = renderedMs,
+                                speed = 1f,
+                                pitchSemitones = 0f,
+                                stretch = 1f,
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
+            }
+            if (updated == null) {
+                out.delete()
+                status = "Could not save the reversed clip."
+                return@launch
+            }
+            project = updated
+            status = "Clip reversed."
         }
     }
 
@@ -1841,7 +1945,7 @@ fun EditorScreen(
     }
 
     fun startTune(ref: ClipRef, key: Int, scaleId: Int, strength: Float) {
-        if (tuning) return
+        if (tuning || reversingClip || normalizingClip) return
         if (recording || exporting) {
             status = "Stop recording before tuning clips."
             return
@@ -3199,9 +3303,23 @@ fun EditorScreen(
                                     )
                                     Spacer(Modifier.weight(1f))
                                     BarButton(
+                                        text = if (reversingClip) "REV…" else "REV",
+                                        onClick = { reverseClip(selectedInfo.first) },
+                                        enabled = !recording && !reversingClip && !tuning &&
+                                            !normalizingClip && clip.groupId == null,
+                                        accent = false,
+                                        height = 26.dp,
+                                        contentDescription = if (clip.groupId != null) {
+                                            "Unlink linked clips before reversing"
+                                        } else {
+                                            "Reverse selected clip audio"
+                                        },
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    BarButton(
                                         text = if (clip.muted) "Unmute" else "Mute",
                                         onClick = { toggleClipMuted(selectedInfo.first) },
-                                        enabled = !recording,
+                                        enabled = !recording && !reversingClip,
                                         accent = false,
                                         active = clip.muted,
                                         height = 26.dp,
@@ -4457,6 +4575,50 @@ private fun buildTimelineDescriptor(project: Project, store: ProjectStore): Stri
             }
         }
     }
+}
+
+/** Isolated dry render of one clip with its speed/pitch/stretch baked in, start shifted to 0. */
+private fun buildClipRenderDescriptor(
+    project: Project,
+    store: ProjectStore,
+    track: Track,
+    clip: Clip,
+): String = buildString {
+    val dry = clip.copy(
+        startMs = 0L,
+        gainDb = 0f,
+        fadeInMs = 0L,
+        fadeOutMs = 0L,
+        muted = false,
+        groupId = null,
+    )
+    val isolated = track.copy(
+        volume = 1f,
+        pan = 0f,
+        muted = false,
+        solo = false,
+        eqLowDb = 0f,
+        eqMidDb = 0f,
+        eqHighDb = 0f,
+        reverbSend = 0f,
+        delaySend = 0f,
+        compEnabled = false,
+        frozen = false,
+        frozenFile = null,
+        clips = listOf(dry),
+        takes = emptyList(),
+        automation = emptyList(),
+        deEssAmount = 0f,
+        gateEnabled = false,
+        busId = null,
+        panAutomation = emptyList(),
+        reverbAutomation = emptyList(),
+        delayAutomation = emptyList(),
+    )
+    appendTrackLine(this, isolated, 0)
+    append("MASTER	1.0	0
+")
+    appendTrackClips(this, project, store, 0, isolated)
 }
 
 /** One track rendered pre-master with its full chain (EQ, compressor, fader, pan, FX sends). */

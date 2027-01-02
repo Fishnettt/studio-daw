@@ -2,10 +2,14 @@ package com.studio.data
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -79,6 +83,44 @@ class WavPeakTest {
         val fileFloat = writeWav("monofloat.wav", 8000, 1, 32, true, fl)
         assertEquals(0.9f, WavFiles.peakLinear(fileFloat)!!, 0.001f)
         assertEquals(0.9f, WavFiles.peakLinear(fileFloat, 0L, 5L)!!, 0.001f)
+    }
+
+    @Test fun readPeaksNowSupports24BitAndFloat() {
+        val pcm24 = FloatArray(8000)
+        pcm24[0] = 0.5f
+        pcm24[4000] = -0.75f
+        val file24 = writeWav("peaks24.wav", 8000, 1, 24, false, pcm24)
+        val peaks = WavFiles.readPeaks(file24, 2)
+        assertNotNull(peaks)
+        assertEquals(0.5f, peaks!![0], 0.01f)
+        assertEquals(0.75f, peaks[1], 0.01f)
+    }
+
+    @Test fun reverseWavReversesWholeStereoFrames() {
+        val frames = floatArrayOf(
+            0.1f, -0.2f,
+            0.3f, -0.4f,
+            0.5f, -0.6f,
+            0.7f, -0.8f,
+        )
+        val input = writeWav("in.wav", 8000, 2, 16, false, frames)
+        val output = File(temp.root, "out.wav")
+        assertTrue(WavFiles.reverseWav(input, output))
+        val info = WavFiles.readInfo(output)!!
+        assertEquals(4L, info.frames)
+        assertEquals(2, info.channels)
+        assertEquals(input.length(), output.length())
+        val raw = ByteArray(4 * 4)
+        RandomAccessFile(output, "r").use { raf ->
+            raf.seek(info.dataOffset)
+            raf.readFully(raw)
+        }
+        val shorts = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val out = FloatArray(8) { shorts.get(it).toFloat() / 32768f }
+        for (i in out.indices) {
+            assertEquals(frames[7 - i], out[i], 0.001f)
+        }
+        assertTrue(!WavFiles.reverseWav(File(temp.root, "missing.wav"), File(temp.root, "x.wav")))
     }
 
     @Test fun silencePeakIsZeroAndMissingFileIsNull() {
