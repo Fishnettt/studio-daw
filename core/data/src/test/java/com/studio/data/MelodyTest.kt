@@ -8,6 +8,7 @@ import com.studio.data.model.MELODY_MIN_PITCH
 import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
 import com.studio.data.model.duplicateNote
+import com.studio.data.model.humanized
 import com.studio.data.model.melodyPresets
 import com.studio.data.model.nudgeValue
 import com.studio.data.model.shiftedSteps
@@ -183,6 +184,40 @@ class MelodyTest {
         assertEquals(0.25f, pattern.orderedNotes(16).single().nudgeValue(), 0f)
         val moved = pattern.withNote(pattern.orderedNotes(16).single().copy(nudge = -0.2f), 16)
         assertEquals(-0.2f, moved.orderedNotes(16).single().nudgeValue(), 0f)
+    }
+
+    @Test fun humanizeIsDeterministicAndPreservesStructure() {
+        val melody = MelodyPattern(
+            swing = 0.2f,
+            notes = listOf(
+                MelodyNote(step = 0, length = 2, pitch = 48, velocity = 0.8f),
+                MelodyNote(step = 4, length = 1, pitch = 60, velocity = 0.5f, nudge = 0.1f),
+            ),
+        )
+        val a = melody.humanized(seed = 42, steps = 16)
+        val b = melody.humanized(seed = 42, steps = 16)
+        val c = melody.humanized(seed = 43, steps = 16)
+        assertEquals(a, b)
+        assertTrue(a != c)
+        assertEquals(0.2f, a.swing)
+        assertEquals(listOf(0, 4), a.notes.map { it.step })
+        assertEquals(listOf(2, 1), a.notes.map { it.length })
+        assertEquals(listOf(48, 60), a.notes.map { it.pitch })
+        a.notes.forEach {
+            assertTrue(it.nudgeValue() >= -0.5f && it.nudgeValue() <= 0.5f)
+            assertTrue(it.velocity >= 0.05f && it.velocity <= 1f)
+        }
+        assertTrue(a.notes.any { it.nudgeValue() != 0f })
+        assertTrue(a.notes.any { it.velocity != 0.8f })
+        assertEquals(0.8f, melody.notes.first().velocity, 0f)
+        val extreme = MelodyPattern(
+            notes = listOf(MelodyNote(step = 0, pitch = 48, velocity = 1f, nudge = 0.5f)),
+        ).humanized(seed = 7, steps = 16, timingSteps = 5f, velocityAmount = 5f)
+        val note = extreme.notes.single()
+        assertTrue(note.nudgeValue() in -0.5f..0.5f)
+        assertTrue(note.velocity in 0.05f..1f)
+        assertEquals(melody, melody.humanized(seed = 1, steps = 0))
+        assertEquals(MelodyPattern(), MelodyPattern().humanized(seed = 1, steps = 16))
     }
 
     @Test fun noteNamesAndBlackKeys() {

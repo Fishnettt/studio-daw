@@ -210,6 +210,32 @@ fun MelodyPattern.shiftedSteps(delta: Int, steps: Int): MelodyPattern? {
     return copy(notes = out.sortedWith(compareBy({ it.step }, { it.pitch })))
 }
 
+/**
+ * Adds subtle deterministic groove to every note: timing jitter up to
+ * [timingSteps] (fraction of a step) and velocity jitter up to
+ * [velocityAmount] (0..1), both bounded by the model limits. Same [seed] and
+ * pattern always produce the same result; count, pitch, step and length stay.
+ */
+fun MelodyPattern.humanized(
+    seed: Int,
+    steps: Int,
+    timingSteps: Float = 0.15f,
+    velocityAmount: Float = 0.12f,
+): MelodyPattern {
+    val base = orderedNotes(steps)
+    if (base.isEmpty()) return this
+    val timing = timingSteps.coerceIn(0f, 0.5f)
+    val amount = velocityAmount.coerceIn(0f, 1f)
+    val rng = java.util.Random(seed.toLong())
+    val moved = base.map { note ->
+        val nudgeJitter = (rng.nextFloat() * 2f - 1f) * timing
+        val velocityJitter = (rng.nextFloat() * 2f - 1f) * amount
+        note.withNudge(note.nudgeValue() + nudgeJitter)
+            .copy(velocity = (note.velocity + velocityJitter).coerceIn(0.05f, 1f))
+    }
+    return copy(notes = moved)
+}
+
 fun MelodyPattern.withSynth(index: Int): MelodyPattern =
     copy(synth = index.coerceIn(0, MELODY_SYNTH_COUNT - 1))
 

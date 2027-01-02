@@ -66,6 +66,7 @@ import com.studio.data.model.TempoChange
 import com.studio.data.model.beatStepsFor
 import com.studio.data.model.buildTempoMap
 import com.studio.data.model.duplicateNote
+import com.studio.data.model.humanized
 import com.studio.data.model.gainValue
 import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
@@ -593,6 +594,25 @@ internal fun MelodyPanel(
                 height = 34.dp,
                 modifier = Modifier.weight(1f),
                 contentDescription = "Shift all melody notes one step later",
+            )
+            BarButton(
+                text = "HUMANIZE",
+                onClick = {
+                    armedAction = null
+                    onMelodyChange(
+                        melody.humanized(
+                            seed = System.currentTimeMillis().toInt(),
+                            steps = steps,
+                        ),
+                        "Humanized " + melody.notes.size +
+                            " notes — subtle timing & velocity.",
+                    )
+                },
+                enabled = !locked && melody.notes.isNotEmpty(),
+                accent = false,
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                contentDescription = "Add subtle timing and velocity humanize to all melody notes",
             )
         }
         Spacer(Modifier.height(5.dp))
