@@ -109,6 +109,7 @@ internal fun MelodyPanel(
     locked: Boolean,
     onMelodyChange: (MelodyPattern, String?) -> Unit,
     onPreview: (Int, Float, Int) -> Unit,
+    onImportMidi: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val bars = if (melody.bars >= 2) 2 else 1
@@ -262,14 +263,34 @@ internal fun MelodyPanel(
                     "Clear all melody notes"
                 },
             )
+            BarButton(
+                text = if (armedAction == "import") "IMPORT?" else "IMPORT MIDI",
+                onClick = {
+                    if (melody.notes.isNotEmpty() && armedAction != "import") {
+                        armedAction = "import"
+                    } else {
+                        armedAction = null
+                        onImportMidi()
+                    }
+                },
+                active = armedAction == "import",
+                accent = false,
+                enabled = !locked,
+                height = 34.dp,
+                contentDescription = if (armedAction == "import") {
+                    "Confirm replacing the melody with a MIDI file"
+                } else {
+                    "Import a MIDI file as the melody"
+                },
+            )
         }
         if (armedAction != null) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (armedAction == "clear") {
-                    "Tap SURE? again to delete all melody notes."
-                } else {
-                    "Tap " + armedAction + " again to replace the current melody."
+                text = when (armedAction) {
+                    "clear" -> "Tap SURE? again to delete all melody notes."
+                    "import" -> "Tap IMPORT? again to replace the current melody with a MIDI file."
+                    else -> "Tap " + armedAction + " again to replace the current melody."
                 },
                 style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.7.sp),
                 color = StudioTextSecondary,

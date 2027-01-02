@@ -106,6 +106,7 @@ internal fun BeatWorkspace(
                 locked = locked,
                 onMelodyChange = onMelodyChange,
                 onPreview = onPreviewMelody,
+                onImportMidi = onImportMidi,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

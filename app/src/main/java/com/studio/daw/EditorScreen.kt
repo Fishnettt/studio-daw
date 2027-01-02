@@ -169,6 +169,7 @@ import com.studio.data.model.automationEndMs
 import com.studio.data.model.MidiImportException
 import com.studio.data.model.beatToMidi
 import com.studio.data.model.importBeatMidi
+import com.studio.data.model.importMelodyMidi
 import com.studio.data.model.normalizedAutomation
 import com.studio.data.model.chainSlot
 import com.studio.data.model.soundDelaySend
@@ -281,6 +282,7 @@ fun EditorScreen(
     // Studio section: 0 = Beat, 1 = Record (arrangement), 2 = Mix. Simple mode is default.
     var section by rememberSaveable(projectId) { mutableStateOf(0) }
     var beatPage by rememberSaveable(projectId) { mutableStateOf(0) }
+    var midiImportTarget by remember { mutableStateOf(0) }
     var proMode by rememberSaveable { mutableStateOf(false) }
     var masterPeak by remember { mutableFloatStateOf(0f) }
     var trackPeaks by remember { mutableStateOf(List(MAX_TRACKS) { 0f }) }
@@ -2252,6 +2254,35 @@ fun EditorScreen(
                         }
                         if (bytes == null || bytes.isEmpty()) {
                             status = "Could not read the MIDI file."
+                        } else if (midiImportTarget == 1) {
+                            val imported = importMelodyMidi(
+                                bytes,
+                                current.timeSignatureNumerator,
+                                current.timeSignatureDenominator,
+                            )
+                            commit(
+                                current.copy(
+                                    melody = current.melody.copy(
+                                        enabled = true,
+                                        bars = imported.bars,
+                                        notes = imported.notes,
+                                    ),
+                                ),
+                            )
+                            val shiftText = when {
+                                imported.pitchShift > 0 ->
+                                    " · shifted up " + imported.pitchShift + " st"
+                                imported.pitchShift < 0 ->
+                                    " · shifted down " + (-imported.pitchShift) + " st"
+                                else -> ""
+                            }
+                            val dropText = if (imported.droppedNotes > 0) {
+                                " · " + imported.droppedNotes + " dropped"
+                            } else {
+                                ""
+                            }
+                            status = "Melody MIDI in: " + imported.noteCount + " notes · " +
+                                imported.bars + "-bar" + shiftText + dropText + "."
                         } else {
                             val imported = importBeatMidi(bytes)
                             commit(
@@ -3253,6 +3284,7 @@ fun EditorScreen(
                             if (engineReady) AudioEngine.previewMelody(p, v, s)
                         },
                         onImportMidi = {
+                            midiImportTarget = beatPage
                             midiImportLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "*/*"))
                         },
                         onOpenDrumMixer = { drumMixerOpen = true },
