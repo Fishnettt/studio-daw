@@ -1560,7 +1560,7 @@ fun EditorScreen(
             if (limited) null else targetMs,
             targetStart,
         )
-        val barPos = tempoBarBeat(targetStart, num, den)
+        val barPos = map.tempoBarBeat(targetStart, num, den)
         status = when {
             applied == null -> "Clip is at the stretch limit for $count $unit — change Speed first."
             limited -> "Stretch limited to 50–200% — " + formatClipStretch(target) +
@@ -1584,8 +1584,8 @@ fun EditorScreen(
         }
         val num = current.timeSignatureNumerator
         val den = current.timeSignatureDenominator
-        val targetStart = current.tempoMap().snapToGridMs(clip.startMs, grid, num, den)
-            .coerceAtLeast(0L)
+        val map = current.tempoMap()
+        val targetStart = map.snapToGridMs(clip.startMs, grid, num, den).coerceAtLeast(0L)
         if (targetStart == clip.startMs) {
             status = "Clip already starts on the " + grid.description + " grid."
             return
@@ -1599,7 +1599,7 @@ fun EditorScreen(
             track.clips.map { if (it.id == clip.id) it.copy(startMs = targetStart) else it },
         )
         status = "Clip start quantized to the " + grid.description + " grid at " +
-            tempoBarBeat(targetStart, num, den) + "."
+            map.tempoBarBeat(targetStart, num, den) + "."
     }
 
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
