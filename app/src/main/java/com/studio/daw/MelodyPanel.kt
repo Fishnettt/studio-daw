@@ -53,6 +53,8 @@ import com.studio.data.model.MELODY_DEFAULT_VELOCITY
 import com.studio.data.model.MELODY_MAX_LENGTH
 import com.studio.data.model.MELODY_MAX_NOTES
 import com.studio.data.model.MELODY_MAX_PITCH
+import com.studio.data.model.MELODY_MIN_LENGTH
+import com.studio.data.model.MELODY_MIN_PITCH
 import com.studio.data.model.MELODY_PITCH_COUNT
 import com.studio.data.model.MELODY_SYNTH_LABELS
 import com.studio.data.model.MELODY_SYNTH_PLUCK
@@ -486,8 +488,9 @@ internal fun MelodyPanel(
                             if (up != null) tapMelodyCell(step, pitch)
                             return@awaitEachGesture
                         }
-                        selectedKey = melodySlotKey(hit)
-                        currentOnPreview(hit.pitch, hit.velocity, synth)
+                        val original: MelodyNote = hit
+                        selectedKey = melodySlotKey(original)
+                        currentOnPreview(original.pitch, original.velocity, synth)
                         if (currentLocked) {
                             waitForUpOrCancellation()
                             return@awaitEachGesture
@@ -515,34 +518,34 @@ internal fun MelodyPanel(
                             totalY += change.position.y - change.previousPosition.y
                             if (!dragging && (abs(totalX) > slop || abs(totalY) > slop)) {
                                 dragging = true
-                                dragState = MelodyDrag(hit, hit)
+                                dragState = MelodyDrag(original, hit)
                             }
                             if (dragging) {
                                 change.consume()
-                                val nextStep = (hit.step + (totalX / cellW).roundToInt())
+                                val nextStep = (original.step + (totalX / cellW).roundToInt())
                                     .coerceIn(0, steps - 1)
-                                val nextPitch = (hit.pitch - (totalY / rowH).roundToInt())
+                                val nextPitch = (original.pitch - (totalY / rowH).roundToInt())
                                     .coerceIn(MELODY_MIN_PITCH, MELODY_MAX_PITCH)
-                                finalNote = hit.copy(
+                                finalNote = original.copy(
                                     step = nextStep,
-                                    length = minOf(hit.length, steps - nextStep)
+                                    length = minOf(original.length, steps - nextStep)
                                         .coerceAtLeast(MELODY_MIN_LENGTH),
                                     pitch = nextPitch,
                                 )
-                                dragState = MelodyDrag(hit, finalNote)
+                                dragState = MelodyDrag(original, finalNote)
                             }
                         }
                         dragState = null
-                        if (released && !cancelled && dragging && finalNote != hit) {
+                        if (released && !cancelled && dragging && finalNote != original) {
                             val collision = currentOrdered.any {
                                 it.step == finalNote.step && it.pitch == finalNote.pitch &&
-                                    !(it.step == hit.step && it.pitch == hit.pitch)
+                                    !(it.step == original.step && it.pitch == original.pitch)
                             }
-                            val next = currentMelody.withoutNote(hit, steps)
+                            val next = currentMelody.withoutNote(original, steps)
                                 .withNote(finalNote, steps)
                             selectedKey = melodySlotKey(finalNote)
-                            val message = "Note " + melodyNoteName(hit.pitch) +
-                                " · step " + (hit.step + 1) + " → " +
+                            val message = "Note " + melodyNoteName(original.pitch) +
+                                " · step " + (original.step + 1) + " → " +
                                 melodyNoteName(finalNote.pitch) +
                                 " · step " + (finalNote.step + 1) +
                                 if (collision) " · replaced existing note." else "."
