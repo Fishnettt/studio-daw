@@ -4616,8 +4616,7 @@ private fun buildClipRenderDescriptor(
         delayAutomation = emptyList(),
     )
     appendTrackLine(this, isolated, 0)
-    append("MASTER	1.0	0
-")
+    append("MASTER\t1.0\t0\n")
     appendTrackClips(this, project, store, 0, isolated)
 }
 
