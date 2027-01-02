@@ -83,6 +83,7 @@ import com.studio.data.model.CLIP_STRETCH_MIN
 import com.studio.data.model.CLIP_STRETCH_STEP
 import com.studio.data.model.Clip
 import com.studio.data.model.CompSegment
+import com.studio.data.model.QuantizeGrid
 import com.studio.data.model.safeStretch
 import com.studio.data.model.applyComp
 import com.studio.data.model.withPunchTake
@@ -160,6 +161,7 @@ import com.studio.data.model.formatBarBeat as tempoBarBeat
 import com.studio.data.model.normalizeTimeSignature
 import com.studio.data.model.normalizeTempoChanges
 import com.studio.data.model.snapToBeatMs
+import com.studio.data.model.snapToGridMs
 import com.studio.data.model.stepsPerBar
 import com.studio.data.model.tempoMap
 import com.studio.data.model.timeSignatureLabel
@@ -1455,7 +1457,12 @@ fun EditorScreen(
         status = "Clip pitch " + formatClipPitch(next) + " — duration unchanged."
     }
 
-    fun applyClipStretch(ref: ClipRef, targetRaw: Float, exactDurationMs: Long? = null): Float? {
+    fun applyClipStretch(
+        ref: ClipRef,
+        targetRaw: Float,
+        exactDurationMs: Long? = null,
+        newStartMs: Long? = null,
+    ): Float? {
         if (recording) {
             status = "Stop recording before editing clips."
             return null
@@ -1471,8 +1478,16 @@ fun EditorScreen(
         val target = targetRaw.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
         val newDuration = exactDurationMs
             ?: (clip.durationMs * target / oldStretch).roundToLong()
-        if (target == oldStretch && newDuration == clip.durationMs) return null
+        val targetStart = (newStartMs ?: clip.startMs).coerceAtLeast(0L)
+        if (targetStart != clip.startMs && clip.groupId != null) {
+            status = "Linked clips: unlink them before aligning the clip start."
+            return null
+        }
+        if (target == oldStretch && newDuration == clip.durationMs && targetStart == clip.startMs) {
+            return null
+        }
         val base = clip.copy(
+            startMs = targetStart,
             stretch = target,
             durationMs = newDuration.coerceAtLeast(100L),
         )
@@ -1513,29 +1528,78 @@ fun EditorScreen(
         val track = current.tracks.getOrNull(ref.trackIndex) ?: return
         val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
         if (clip.durationMs <= 0L) return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
         val count = bars.coerceIn(1, 16)
         val unit = if (count == 1) "bar" else "bars"
-        val targetMs = current.tempoMap().beatPatternMs(
-            count,
-            current.timeSignatureNumerator,
-            current.timeSignatureDenominator,
-        )
+        val num = current.timeSignatureNumerator
+        val den = current.timeSignatureDenominator
+        val map = current.tempoMap()
+        val targetMs = map.beatPatternMs(count, num, den)
         if (targetMs <= 0L) return
+        val targetStart = map.snapToGridMs(clip.startMs, QuantizeGrid.BAR, num, den)
+        if (targetStart != clip.startMs && clip.groupId != null) {
+            status = "Linked clips: unlink them before aligning the clip start."
+            return
+        }
         val oldStretch = clip.safeStretch()
         val desired = oldStretch * targetMs.toFloat() / clip.durationMs.toFloat()
         val target = desired.coerceIn(CLIP_STRETCH_MIN, CLIP_STRETCH_MAX)
         val limited = kotlin.math.abs(target - desired) > 0.001f
-        if (!limited && kotlin.math.abs(clip.durationMs - targetMs) <= 1L) {
-            status = "Clip already fits $count $unit at the project tempo."
+        if (!limited && kotlin.math.abs(clip.durationMs - targetMs) <= 1L &&
+            targetStart == clip.startMs
+        ) {
+            status = "Clip already fits $count $unit and starts on a bar line."
             return
         }
-        val applied = applyClipStretch(ref, target, if (limited) null else targetMs)
+        val applied = applyClipStretch(
+            ref,
+            target,
+            if (limited) null else targetMs,
+            targetStart,
+        )
+        val barPos = tempoBarBeat(targetStart, num, den)
         status = when {
             applied == null -> "Clip is at the stretch limit for $count $unit — change Speed first."
             limited -> "Stretch limited to 50–200% — " + formatClipStretch(target) +
-                " is the closest fit for $count $unit. Change Speed to fit further."
-            else -> "Clip fitted to $count $unit at the project tempo — pitch kept."
+                " is the closest fit for $count $unit and start is on bar $barPos. " +
+                "Change Speed to fit further."
+            else -> "Clip fitted to $count $unit and aligned to bar $barPos — pitch kept."
         }
+    }
+
+    fun snapClipStart(ref: ClipRef, grid: QuantizeGrid) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
+        val num = current.timeSignatureNumerator
+        val den = current.timeSignatureDenominator
+        val targetStart = current.tempoMap().snapToGridMs(clip.startMs, grid, num, den)
+            .coerceAtLeast(0L)
+        if (targetStart == clip.startMs) {
+            status = "Clip already starts on the " + grid.description + " grid."
+            return
+        }
+        if (clip.groupId != null) {
+            status = "Linked clips: unlink them before aligning the clip start."
+            return
+        }
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) it.copy(startMs = targetStart) else it },
+        )
+        status = "Clip start quantized to the " + grid.description + " grid at " +
+            tempoBarBeat(targetStart, num, den) + "."
     }
 
     fun editClip(ref: ClipRef, startMs: Long, durationMs: Long, sourceOffsetMs: Long) {
@@ -3466,6 +3530,7 @@ fun EditorScreen(
                         locked = recording || exporting,
                         onStretch = { delta -> setClipStretch(stretchRef, delta) },
                         onReset = { resetClipStretch(stretchRef) },
+                        onAlignStart = { grid -> snapClipStart(stretchRef, grid) },
                         onFitBars = { bars -> fitClipToBars(stretchRef, bars) },
                         onDismiss = { stretchClipRef = null },
                     )

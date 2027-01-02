@@ -234,6 +234,54 @@ fun List<TempoChange>.snapToBeatMs(ms: Long, numerator: Int = 4, denominator: In
     return (last.startMs + (targetBeat - last.startBeat) * beatMs(last.change.bpm, den)).roundToLong()
 }
 
+/** Grid resolutions for aligning clips to the musical timeline. */
+enum class QuantizeGrid(
+    val label: String,
+    val description: String,
+    val isBar: Boolean,
+    val beatFraction: Double,
+) {
+    BAR("BAR", "bar", true, 1.0),
+    BEAT("BEAT", "beat", false, 1.0),
+    HALF("1/2", "half beat", false, 0.5),
+    QUARTER("1/4", "quarter beat", false, 0.25),
+}
+
+/**
+ * Snaps [ms] to the nearest grid line on the tempo map. BAR uses whole bars;
+ * BEAT/HALF/QUARTER divide the denominator beat (quarter notes in x/4,
+ * eighth notes in x/8). Grid lines are anchored at the project start.
+ */
+fun List<TempoChange>.snapToGridMs(
+    ms: Long,
+    grid: QuantizeGrid,
+    numerator: Int = 4,
+    denominator: Int = 4,
+): Long {
+    val (num, den) = normalizeTimeSignature(numerator, denominator)
+    val unit = if (grid.isBar) num.toDouble() else grid.beatFraction
+    val segs = segments(num, den)
+    val safeMs = ms.coerceAtLeast(0L)
+    var seg = segs.first()
+    for (candidate in segs) {
+        if (candidate.startMs <= safeMs.toDouble() + 1e-6) seg = candidate else break
+    }
+    val beatPos = seg.startBeat.toDouble() +
+        (safeMs - seg.startMs).coerceAtLeast(0.0) / beatMs(seg.change.bpm, den)
+    val targetBeat = (beatPos / unit).roundToLong().coerceAtLeast(0L) * unit
+    for (i in segs.indices) {
+        val s = segs[i]
+        val nextBeat = segs.getOrNull(i + 1)?.startBeat ?: Long.MAX_VALUE
+        if (targetBeat < nextBeat.toDouble()) {
+            return (s.startMs + (targetBeat - s.startBeat.toDouble()) * beatMs(s.change.bpm, den))
+                .roundToLong()
+        }
+    }
+    val last = segs.last()
+    return (last.startMs + (targetBeat - last.startBeat.toDouble()) * beatMs(last.change.bpm, den))
+        .roundToLong()
+}
+
 /** Formats a musical position as "bar.beat" (beat 1-based). */
 fun List<TempoChange>.formatBarBeat(ms: Long, numerator: Int = 4, denominator: Int = 4): String {
     val pos = msToBarBeat(ms, numerator, denominator)

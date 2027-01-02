@@ -1,6 +1,8 @@
 package com.studio.daw
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -21,6 +27,7 @@ import com.studio.data.model.CLIP_STRETCH_MAX
 import com.studio.data.model.CLIP_STRETCH_MIN
 import com.studio.data.model.CLIP_STRETCH_STEP
 import com.studio.data.model.Clip
+import com.studio.data.model.QuantizeGrid
 import com.studio.data.model.safeStretch
 import com.studio.design.Accent
 import com.studio.design.StudioPanelRaised
@@ -40,10 +47,12 @@ internal fun ClipStretchDialog(
     locked: Boolean,
     onStretch: (Float) -> Unit,
     onReset: () -> Unit,
+    onAlignStart: (QuantizeGrid) -> Unit,
     onFitBars: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val stretch = clip.safeStretch()
+    var grid by remember { mutableStateOf(QuantizeGrid.BEAT) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = StudioPanelRaised,
@@ -58,14 +67,18 @@ internal fun ClipStretchDialog(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Fit selected clip",
+                    text = "Stretch, align & fit",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                 )
             }
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     text = "Time-stretch changes the clip's length and keeps its pitch. Speed still changes length and pitch together.",
                     style = MaterialTheme.typography.bodySmall,
@@ -127,7 +140,47 @@ internal fun ClipStretchDialog(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "FIT TO PROJECT TEMPO",
+                    text = "ALIGN START TO GRID",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                    color = StudioTextSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    QuantizeGrid.entries.forEach { option ->
+                        BarButton(
+                            text = option.label,
+                            onClick = { grid = option },
+                            enabled = !locked,
+                            accent = false,
+                            active = grid == option,
+                            height = 34.dp,
+                            modifier = Modifier.weight(1f),
+                            contentDescription = "Choose the " + option.description + " quantize grid",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                BarButton(
+                    text = "SNAP START",
+                    onClick = { onAlignStart(grid) },
+                    enabled = !locked,
+                    accent = true,
+                    height = 36.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentDescription = "Align clip start to the nearest " + grid.description,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Align keeps the clip's length. Grid uses quarter notes in x/4 and eighth notes in x/8.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StudioTextMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "FIT & ALIGN TO BARS",
                     style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
                     color = StudioTextSecondary,
                 )
@@ -156,7 +209,7 @@ internal fun ClipStretchDialog(
                 Text(
                     text = String.format(
                         Locale.US,
-                        "Uses the tempo map (%d BPM base, %d/%d). Pitch and Speed are unchanged.",
+                        "Uses the tempo map (%d BPM base, %d/%d). Fit stretches to the selected bars and aligns the start to the nearest bar; pitch and Speed are unchanged.",
                         bpm,
                         timeSigNum,
                         timeSigDen,

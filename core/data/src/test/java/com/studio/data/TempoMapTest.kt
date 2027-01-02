@@ -1,6 +1,7 @@
 package com.studio.data
 
 import com.studio.data.model.Project
+import com.studio.data.model.QuantizeGrid
 import com.studio.data.model.TempoChange
 import com.studio.data.model.barStartMs
 import com.studio.data.model.beatPatternMs
@@ -10,6 +11,7 @@ import com.studio.data.model.formatBarBeat
 import com.studio.data.model.msToBarBeat
 import com.studio.data.model.normalizeTempoChanges
 import com.studio.data.model.snapToBeatMs
+import com.studio.data.model.snapToGridMs
 import com.studio.data.model.stepAtMs
 import com.studio.data.model.tempoAtBar
 import com.studio.data.model.tempoMap
@@ -110,6 +112,19 @@ class TempoMapTest {
         assertEquals(6000L, map.beatPatternMs(2))
         assertEquals(14000L, map.beatPatternMs(4))
         assertEquals(8000L, project().tempoMap().beatPatternMs(4))
+    }
+
+    @Test fun snapToGridCoversBarsBeatsAndSubdivisions() {
+        val map = project(changes = listOf(TempoChange(2, 60))).tempoMap()
+        assertEquals(0L, map.snapToGridMs(900, QuantizeGrid.BAR))
+        assertEquals(2000L, map.snapToGridMs(1100, QuantizeGrid.BAR))
+        assertEquals(3000L, map.snapToGridMs(2600, QuantizeGrid.BEAT))
+        assertEquals(2500L, map.snapToGridMs(2600, QuantizeGrid.HALF))
+        assertEquals(2750L, map.snapToGridMs(2650, QuantizeGrid.QUARTER))
+        assertEquals(6000L, map.snapToGridMs(4900, QuantizeGrid.BAR))
+        val sixEight = project(num = 6, den = 8).tempoMap()
+        assertEquals(750L, sixEight.snapToGridMs(700, QuantizeGrid.BEAT, 6, 8))
+        assertEquals(1500L, sixEight.snapToGridMs(1400, QuantizeGrid.BAR, 6, 8))
     }
 
     @Test fun storedChangesDropNoOpsAfterBaseTempoEdit() {
