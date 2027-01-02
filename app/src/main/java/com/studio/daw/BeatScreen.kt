@@ -48,6 +48,8 @@ import com.studio.data.model.beatStepsFor
 import com.studio.data.model.buildTempoMap
 import com.studio.data.model.defaultAltSteps
 import com.studio.data.model.defaultBeatSteps
+import com.studio.data.model.humanized
+import com.studio.data.model.shiftedPattern
 import com.studio.data.model.soundLevel
 import com.studio.data.model.soundMutedAt
 import com.studio.data.model.stepAtMs
@@ -304,6 +306,43 @@ internal fun BeatPanel(
                 accent = false,
                 height = 30.dp,
                 contentDescription = "Open the 8-channel drum mixer for pan, level and sends",
+            )
+            BarButton(
+                text = "← SHIFT",
+                onClick = {
+                    val next = beat.shiftedPattern(-1, patternSteps, editPattern)
+                    onBeatChange(next, "Pattern " + patternLetter + " shifted one step earlier.")
+                },
+                enabled = !locked,
+                accent = false,
+                height = 30.dp,
+                contentDescription = "Shift pattern " + patternLetter + " one step earlier",
+            )
+            BarButton(
+                text = "SHIFT →",
+                onClick = {
+                    val next = beat.shiftedPattern(1, patternSteps, editPattern)
+                    onBeatChange(next, "Pattern " + patternLetter + " shifted one step later.")
+                },
+                enabled = !locked,
+                accent = false,
+                height = 30.dp,
+                contentDescription = "Shift pattern " + patternLetter + " one step later",
+            )
+            BarButton(
+                text = "HUMANIZE",
+                onClick = {
+                    val next = beat.humanized(
+                        seed = System.currentTimeMillis().toInt(),
+                        activeSteps = patternSteps,
+                        patternIndex = editPattern,
+                    )
+                    onBeatChange(next, "Humanized pattern " + patternLetter + " velocities.")
+                },
+                enabled = !locked,
+                accent = false,
+                height = 30.dp,
+                contentDescription = "Add subtle velocity humanize to pattern " + patternLetter,
             )
         }
         Spacer(Modifier.height(6.dp))
