@@ -169,7 +169,7 @@ class BeatMidiTest {
         )
         // A negative nudge at the song start clamps to tick 0, never a negative delta.
         val start = beatToMidi(beat, 120, melody = early)
-            .joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+            .joinToString(" ") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
         assertTrue(start.contains("00 90 3c 66"))
     }
 
