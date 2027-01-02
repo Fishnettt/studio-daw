@@ -147,6 +147,32 @@ class BeatMidiTest {
         assertFalse(straight.contains("81 34 90 3c 66"))
     }
 
+    @Test fun melodyNudgeShiftsNoteTiming() {
+        val empty = List(8 * BEAT_MAX_STEPS) { 0f }
+        val beat = BeatPattern(steps = empty, altSteps = empty)
+        val melody = MelodyPattern(
+            enabled = true,
+            swing = 0f,
+            notes = listOf(
+                MelodyNote(step = 1, length = 1, pitch = 60, velocity = 0.8f, nudge = 0.5f),
+            ),
+        )
+        val nudged = beatToMidi(beat, 120, melody = melody)
+            .joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        // Step 1 starts at tick 120; +0.5 step nudge adds 60 ticks -> 180 = 81 34.
+        assertTrue(nudged.contains("81 34 90 3c 66"))
+        val early = MelodyPattern(
+            enabled = true,
+            notes = listOf(
+                MelodyNote(step = 0, length = 1, pitch = 60, velocity = 0.8f, nudge = -0.5f),
+            ),
+        )
+        // A negative nudge at the song start clamps to tick 0, never a negative delta.
+        val start = beatToMidi(beat, 120, melody = early)
+            .joinToString(" ") { (it.toInt() and 0xFF).toString(16) }
+        assertTrue(start.contains("00 90 3c 66"))
+    }
+
     @Test fun longerMelodyExtendsMidiLength() {
         val beat = BeatPattern(chain = listOf(0))
         val melody = MelodyPattern(

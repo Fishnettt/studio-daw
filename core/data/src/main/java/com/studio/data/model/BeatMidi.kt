@@ -66,8 +66,9 @@ fun beatToMidi(
                     val rawStart =
                         repeat.toLong() * melPatternTicks + note.step.toLong() * stepTicks
                     if (rawStart >= totalTicks) continue
-                    val startTick = rawStart +
-                        if (note.step % 2 == 1) melSwingTicks.toLong() else 0L
+                    val nudgeTicks = (note.nudgeValue() * stepTicks).roundToInt().toLong()
+                    val swingTicks = if (note.step % 2 == 1) melSwingTicks.toLong() else 0L
+                    val startTick = (rawStart + swingTicks + nudgeTicks).coerceAtLeast(0L)
                     if (startTick >= totalTicks) continue
                     val gateTicks = (note.length.toLong() * stepTicks)
                         .coerceAtMost(totalTicks - startTick)

@@ -186,6 +186,7 @@ import com.studio.data.model.withSoundPan
 import com.studio.data.model.withSoundReverbSend
 import com.studio.data.model.velocityAt
 import com.studio.data.model.maxFadeMs
+import com.studio.data.model.nudgeValue
 import com.studio.data.model.safeFadeInMs
 import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
@@ -4464,7 +4465,7 @@ private fun appendBeatLines(sb: StringBuilder, project: Project) {
     melody.orderedNotes(melodySteps).forEach { note ->
         sb.append("MNOTE\t").append(note.step).append('\t').append(note.length)
             .append('\t').append(note.pitch).append('\t').append(note.velocity)
-            .append('\n')
+            .append('\t').append(note.nudgeValue()).append('\n')
     }
 }
 

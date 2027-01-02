@@ -9,6 +9,7 @@ import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
 import com.studio.data.model.duplicateNote
 import com.studio.data.model.melodyPresets
+import com.studio.data.model.nudgeValue
 import com.studio.data.model.shiftedSteps
 import com.studio.data.model.swingValue
 import com.studio.data.model.transposedByOctaves
@@ -170,6 +171,18 @@ class MelodyTest {
         assertEquals(listOf(2, 4), back.notes.map { it.length })
         assertNull(MelodyPattern().shiftedSteps(1, 16))
         assertEquals(melody, melody.shiftedSteps(16, 16))
+    }
+
+    @Test fun nudgeClampsAndSurvivesPatternNormalization() {
+        assertEquals(0f, MelodyNote().nudgeValue(), 0f)
+        assertEquals(0.5f, MelodyNote(nudge = 2f).nudgeValue(), 0f)
+        assertEquals(-0.5f, MelodyNote(nudge = -2f).nudgeValue(), 0f)
+        val pattern = MelodyPattern(
+            notes = listOf(MelodyNote(step = 0, length = 2, pitch = 48, nudge = 0.25f)),
+        )
+        assertEquals(0.25f, pattern.orderedNotes(16).single().nudgeValue(), 0f)
+        val moved = pattern.withNote(pattern.orderedNotes(16).single().copy(nudge = -0.2f), 16)
+        assertEquals(-0.2f, moved.orderedNotes(16).single().nudgeValue(), 0f)
     }
 
     @Test fun noteNamesAndBlackKeys() {

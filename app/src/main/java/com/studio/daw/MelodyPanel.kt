@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.studio.data.model.MELODY_DEFAULT_LENGTH
 import com.studio.data.model.MELODY_DEFAULT_VELOCITY
 import com.studio.data.model.MELODY_MAX_LENGTH
+import com.studio.data.model.MELODY_MAX_NUDGE
 import com.studio.data.model.MELODY_MAX_NOTES
 import com.studio.data.model.MELODY_MAX_PITCH
 import com.studio.data.model.MELODY_MIN_LENGTH
@@ -69,6 +70,7 @@ import com.studio.data.model.gainValue
 import com.studio.data.model.melodyIsBlackKey
 import com.studio.data.model.melodyNoteName
 import com.studio.data.model.melodyPresets
+import com.studio.data.model.nudgeValue
 import com.studio.data.model.orderedNotes
 import com.studio.data.model.stepAtMs
 import com.studio.data.model.shiftedSteps
@@ -971,9 +973,59 @@ internal fun MelodyPanel(
                     contentDescription = "Raise selected note velocity",
                 )
             }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "NUDGE",
+                    style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                    color = StudioTextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier.width(44.dp),
+                )
+                BarButton(
+                    text = "←",
+                    onClick = {
+                        val value = ((sel.nudgeValue() * 20f).roundToInt() - 1)
+                            .coerceIn(-10, 10) / 20f
+                        changeSelected(sel.copy(nudge = value), null)
+                    },
+                    enabled = !locked && sel.nudgeValue() > -MELODY_MAX_NUDGE,
+                    accent = false,
+                    height = 32.dp,
+                    modifier = Modifier.width(34.dp),
+                    contentDescription = "Move selected note slightly earlier",
+                )
+                Text(
+                    text = (sel.nudgeValue() * 100f).roundToInt().let { pct ->
+                        if (pct == 0) "0%" else if (pct > 0) "+$pct%" else "$pct%"
+                    },
+                    style = StudioReadoutSmall,
+                    color = StudioTextPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                BarButton(
+                    text = "→",
+                    onClick = {
+                        val value = ((sel.nudgeValue() * 20f).roundToInt() + 1)
+                            .coerceIn(-10, 10) / 20f
+                        changeSelected(sel.copy(nudge = value), null)
+                    },
+                    enabled = !locked && sel.nudgeValue() < MELODY_MAX_NUDGE,
+                    accent = false,
+                    height = 32.dp,
+                    modifier = Modifier.width(34.dp),
+                    contentDescription = "Move selected note slightly later",
+                )
+            }
         } else {
             Text(
-                text = "No note selected — tap a cell in the grid to add one, then edit length and velocity here.",
+                text = "No note selected — tap a cell in the grid to add one, then edit length, velocity and nudge here.",
                 style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.7.sp),
                 color = StudioTextMuted,
             )

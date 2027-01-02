@@ -20,6 +20,8 @@ const val MELODY_DEFAULT_LENGTH = 2
 const val MELODY_MIN_VELOCITY = 0.05f
 const val MELODY_DEFAULT_VELOCITY = 0.8f
 const val MELODY_MAX_SWING = 0.5f
+/** Largest per-note timing nudge, as a fraction of one sixteenth step. */
+const val MELODY_MAX_NUDGE = 0.5f
 
 private val MELODY_NOTE_NAMES =
     listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -35,7 +37,15 @@ data class MelodyNote(
     val pitch: Int = 48,
     /** Note velocity 0.05..1. */
     val velocity: Float = MELODY_DEFAULT_VELOCITY,
+    /** Timing offset in sixteenth steps (-0.5..0.5) for micro-timing/groove. */
+    val nudge: Float = 0f,
 )
+
+/** Nudge clamped to -0.5..0.5 of a sixteenth step. */
+fun MelodyNote.nudgeValue(): Float = nudge.coerceIn(-MELODY_MAX_NUDGE, MELODY_MAX_NUDGE)
+
+fun MelodyNote.withNudge(value: Float): MelodyNote =
+    copy(nudge = value.coerceIn(-MELODY_MAX_NUDGE, MELODY_MAX_NUDGE))
 
 /** Melody synth pattern for the Beat tab piano roll. */
 @JsonClass(generateAdapter = false)
@@ -97,6 +107,7 @@ fun MelodyPattern.clampedNote(note: MelodyNote, steps: Int): MelodyNote? {
         length = note.length.coerceIn(MELODY_MIN_LENGTH, maxLength),
         pitch = note.pitch.coerceIn(MELODY_MIN_PITCH, MELODY_MAX_PITCH),
         velocity = note.velocity.coerceIn(MELODY_MIN_VELOCITY, 1f),
+        nudge = note.nudgeValue(),
     )
 }
 
