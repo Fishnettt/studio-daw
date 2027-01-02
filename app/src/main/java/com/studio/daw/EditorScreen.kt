@@ -78,6 +78,7 @@ import com.studio.data.ProjectVersion
 import com.studio.data.Mp3Encoder
 import com.studio.data.WavFiles
 import com.studio.data.model.AutomationPoint
+import com.studio.data.model.CLIP_FADE_SMOOTH
 import com.studio.data.model.CLIP_STRETCH_MAX
 import com.studio.data.model.CLIP_STRETCH_MIN
 import com.studio.data.model.CLIP_STRETCH_STEP
@@ -188,6 +189,7 @@ import com.studio.data.model.velocityAt
 import com.studio.data.model.maxFadeMs
 import com.studio.data.model.nudgeValue
 import com.studio.data.model.safeFadeInMs
+import com.studio.data.model.safeFadeShape
 import com.studio.data.model.safeFadeOutMs
 import com.studio.data.model.safeSourceOffsetMs
 import com.studio.data.model.sourceLengthMs
@@ -1903,6 +1905,27 @@ fun EditorScreen(
         }
     }
 
+    fun setClipFadeShape(ref: ClipRef, shape: Int) {
+        if (recording) {
+            status = "Stop recording before editing clips."
+            return
+        }
+        val current = project ?: return
+        val track = current.tracks.getOrNull(ref.trackIndex) ?: return
+        if (track.frozen) {
+            status = track.name + " is frozen. Open Track options to unfreeze it before editing clips."
+            return
+        }
+        val clip = track.clips.firstOrNull { it.id == ref.clipId } ?: return
+        val next = shape.coerceIn(0, 1)
+        if (clip.safeFadeShape() == next) return
+        replaceTrackClips(
+            ref.trackIndex,
+            track.clips.map { if (it.id == clip.id) it.copy(fadeShape = next) else it },
+        )
+        status = if (next == CLIP_FADE_SMOOTH) "Fade curve: smooth." else "Fade curve: linear."
+    }
+
     fun splitClip(ref: ClipRef) {
         if (recording) {
             status = "Stop recording before editing clips."
@@ -3443,6 +3466,27 @@ fun EditorScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "CURVE",
+                                            style = StudioSectionLabel.copy(fontSize = 9.sp, letterSpacing = 1.1.sp),
+                                            color = StudioTextSecondary,
+                                            maxLines = 1,
+                                        )
+                                        StudioTabs(
+                                            labels = listOf("LINEAR", "SMOOTH"),
+                                            selected = if (clip.safeFadeShape() == CLIP_FADE_SMOOTH) 1 else 0,
+                                            onSelect = { setClipFadeShape(selectedInfo.first, it) },
+                                            enabled = !recording && !reversingClip,
+                                            height = 30.dp,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
                                     ClipDspControls(
                                         clip = clip,
                                         locked = recording,
@@ -4390,7 +4434,8 @@ private fun appendTrackClips(
         sb.append(clip.speed.coerceIn(0.5f, 2f)).append('\t')
         sb.append(clip.pitchSemitones.coerceIn(-12f, 12f)).append('\t')
         sb.append(clip.safeStretch()).append('\t')
-        sb.append(if (clip.muted) '1' else '0').append('\n')
+        sb.append(if (clip.muted) '1' else '0').append('\t')
+        sb.append(clip.safeFadeShape()).append('\n')
     }
 }
 

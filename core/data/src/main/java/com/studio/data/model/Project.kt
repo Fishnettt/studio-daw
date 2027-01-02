@@ -491,7 +491,12 @@ data class Clip(
     val stretch: Float = 1f,
     /** When true the clip stays in place but is silent in playback/export. */
     val muted: Boolean = false,
+    /** Fade envelope shape: 0 = linear, 1 = smooth S-curve. */
+    val fadeShape: Int = CLIP_FADE_LINEAR,
 )
+
+const val CLIP_FADE_LINEAR = 0
+const val CLIP_FADE_SMOOTH = 1
 
 const val CLIP_GAIN_MIN_DB = -24f
 const val CLIP_GAIN_MAX_DB = 12f
@@ -527,6 +532,8 @@ fun normalizeClipGain(peakLinear: Float): ClipNormalize? {
 fun Clip.maxFadeMs(): Long = (durationMs / 2L).coerceIn(0L, 2000L)
 
 /** Fade-in clamped to what the clip can actually render. */
+fun Clip.safeFadeShape(): Int = fadeShape.coerceIn(CLIP_FADE_LINEAR, CLIP_FADE_SMOOTH)
+
 fun Clip.safeFadeInMs(): Long = fadeInMs.coerceIn(0L, maxFadeMs())
 
 /** Fade-out clamped to what the clip can actually render. */

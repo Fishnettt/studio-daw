@@ -305,6 +305,8 @@ struct Timeline {
         // Linear fade envelopes at the clip edges, in timeline frames.
         int64_t fadeInFrames = 0;
         int64_t fadeOutFrames = 0;
+        // Smooth (S-curve) fade envelope instead of linear.
+        bool smoothFade = false;
         // Clip-level DSP: gain (linear, from dB), tape-style speed, an
         // independent pitch ratio (2^(semitones/12), 1 = no shift), and a
         // pitch-preserved time stretch (length multiplier, 1 = off).
@@ -809,6 +811,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             double pitchSemitones = 0.0;
             double timeStretch = 1.0;
             bool muted = false;
+            int fadeShape = 0;
             std::string path;
             if (tokens.size() >= 6) {
                 // P4 format: CLIP, track, startMs, durationMs, sourceOffsetMs, path.
@@ -844,6 +847,12 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
                 if (tokens.size() >= 13) {
                     // Optional clip mute flag; muted clips keep their slot.
                     muted = tokens[12] == "1" || tokens[12] == "true";
+                }
+                if (tokens.size() >= 14) {
+                    // Optional fade curve: 0 linear, 1 smooth S-curve.
+                    fadeShape = std::clamp(
+                        static_cast<int>(std::strtol(tokens[13].c_str(), nullptr, 10)),
+                        0, 1);
                 }
             } else if (tokens.size() >= 4) {
                 // Legacy format: CLIP, track, startMs, path (full file).
@@ -908,6 +917,7 @@ std::unique_ptr<Timeline> buildTimeline(const std::string& descriptor) {
             clip.pitch = std::pow(2.0, pitchSemitones / 12.0);
             clip.timeStretch = timeStretch;
             clip.muted = muted;
+            clip.smoothFade = fadeShape == 1;
             clip.reader = std::move(reader);
             if (clip.endFrame > timeline->endFrame) {
                 timeline->endFrame = clip.endFrame;
@@ -1869,12 +1879,16 @@ void AudioEngine::mixBlock(float* dst, float* trackScratch, float* clipScratch,
                     const int64_t local = localStart + static_cast<int64_t>(k);
                     float env = 1.0f;
                     if (clip.fadeInFrames > 0 && local < clip.fadeInFrames) {
-                        env *= static_cast<float>(local) * invIn;
+                        float p = static_cast<float>(local) * invIn;
+                        if (clip.smoothFade) p = p * p * (3.0f - 2.0f * p);
+                        env *= p;
                     }
                     if (clip.fadeOutFrames > 0) {
                         const int64_t fromEnd = clipFrames - 1 - local;
                         if (fromEnd < clip.fadeOutFrames) {
-                            env *= static_cast<float>(fromEnd) * invOut;
+                            float p = static_cast<float>(fromEnd) * invOut;
+                            if (clip.smoothFade) p = p * p * (3.0f - 2.0f * p);
+                            env *= p;
                         }
                     }
                     const float gain = env * clip.gain;
