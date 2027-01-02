@@ -18,7 +18,7 @@ class ClipStretchTest {
         .adapter(Project::class.java)
 
     @Test fun legacyClipDefaultsToNoStretch() {
-        val json = """{"tracks":[{"id":"t","name":"Audio","colorIndex":0,"clips":[{"id":"c","file":"a.wav","durationMs":1000}]}]}"""
+        val json = """{"id":"p","name":"Legacy","createdAt":1,"modifiedAt":2,"tracks":[{"id":"t","name":"Audio","colorIndex":0,"clips":[{"id":"c","file":"a.wav","durationMs":1000}]}]}"""
         val clip = adapter.fromJson(json)!!.tracks[0].clips[0]
         assertEquals(1f, clip.stretch, 0f)
         assertEquals(1f, clip.safeStretch(), 0f)
