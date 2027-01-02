@@ -40,7 +40,7 @@ class WavPeakTest {
                 float -> u32(java.lang.Float.floatToIntBits(s))
                 bits == 16 -> {
                     val v = (s * 32767f).roundToInt().coerceIn(-32768, 32767)
-                    u16(v and 0xFF); u16((v shr 8) and 0xFF)
+                    out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
                 }
                 bits == 24 -> {
                     val v = (s * 8388607f).roundToInt().coerceIn(-8388608, 8388607)
