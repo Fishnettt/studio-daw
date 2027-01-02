@@ -5,7 +5,9 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -84,10 +87,46 @@ import com.studio.design.StudioTextMuted
 import com.studio.design.StudioTextPrimary
 import com.studio.design.StudioTextSecondary
 import com.studio.design.TrackColors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val MELODY_KEY_WIDTH = 44.dp
 private val MELODY_ROLL_HEIGHT = 360.dp
+
+private data class MelodyDrag(val original: MelodyNote, val preview: MelodyNote)
+
+private fun DrawScope.drawMelodyNote(
+    note: MelodyNote,
+    keyW: Float,
+    cellW: Float,
+    rowH: Float,
+    gap: Float,
+    synthColor: Color,
+    isSelected: Boolean,
+    isPreview: Boolean,
+) {
+    val row = (MELODY_MAX_PITCH - note.pitch).coerceIn(0, MELODY_PITCH_COUNT - 1)
+    val x = keyW + note.step * cellW + gap
+    val width = (note.length * cellW - gap * 2f).coerceAtLeast(3.dp.toPx())
+    val y = row * rowH + gap * 1.5f
+    val height = (rowH - gap * 3f).coerceAtLeast(3.dp.toPx())
+    val alpha = 0.45f + 0.55f * note.velocity.coerceIn(0f, 1f)
+    drawRoundRect(
+        color = synthColor.copy(alpha = if (isPreview) 0.85f else alpha),
+        topLeft = Offset(x, y),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(2.dp.toPx()),
+    )
+    if (isSelected) {
+        drawRoundRect(
+            color = StudioTextPrimary,
+            topLeft = Offset(x, y),
+            size = Size(width, height),
+            cornerRadius = CornerRadius(2.dp.toPx()),
+            style = Stroke(width = 1.5.dp.toPx()),
+        )
+    }
+}
 
 private fun melodySlotKey(note: MelodyNote): String =
     note.step.toString() + ":" + note.pitch
@@ -132,6 +171,7 @@ internal fun MelodyPanel(
     }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var armedAction by remember { mutableStateOf<String?>(null) }
+    var dragState by remember { mutableStateOf<MelodyDrag?>(null) }
     val selected = selectedKey?.let { key -> ordered.firstOrNull { melodySlotKey(it) == key } }
     val currentMelody by rememberUpdatedState(melody)
     val currentOrdered by rememberUpdatedState(ordered)
@@ -145,10 +185,49 @@ internal fun MelodyPanel(
         Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
     }
 
-    LaunchedEffect(melody) { armedAction = null }
+    LaunchedEffect(melody, locked, steps) {
+        armedAction = null
+        dragState = null
+    }
 
     fun changeSelected(updated: MelodyNote, message: String?) {
         onMelodyChange(melody.withNote(updated, steps), message)
+    }
+
+    fun tapMelodyKey(pitch: Int) {
+        val velocity = currentSelected?.velocity ?: MELODY_DEFAULT_VELOCITY
+        currentOnPreview(pitch, velocity, synth)
+    }
+
+    fun tapMelodyCell(step: Int, pitch: Int) {
+        val existing = currentOrdered.firstOrNull { it.step == step && it.pitch == pitch }
+        if (existing != null) {
+            selectedKey = melodySlotKey(existing)
+            currentOnPreview(existing.pitch, existing.velocity, synth)
+        } else if (!currentLocked) {
+            if (currentOrdered.size >= MELODY_MAX_NOTES) {
+                currentOnChange(
+                    currentMelody,
+                    "Melody is full (" + MELODY_MAX_NOTES + " notes). Delete a note first.",
+                )
+            } else {
+                val length = minOf(MELODY_DEFAULT_LENGTH, steps - step).coerceAtLeast(1)
+                val note = MelodyNote(
+                    step = step,
+                    length = length,
+                    pitch = pitch,
+                    velocity = MELODY_DEFAULT_VELOCITY,
+                )
+                selectedKey = melodySlotKey(note)
+                currentOnChange(
+                    currentMelody.withNote(note, steps),
+                    "Note " + melodyNoteName(pitch) + " · step " + (step + 1) + ".",
+                )
+                currentOnPreview(pitch, note.velocity, synth)
+            }
+        } else {
+            currentOnPreview(pitch, MELODY_DEFAULT_VELOCITY, synth)
+        }
     }
 
     Column(
@@ -364,7 +443,7 @@ internal fun MelodyPanel(
             text = when {
                 locked -> "Stop recording or exporting to edit the melody."
                 !melody.enabled -> "Melody is off — tap ON to hear it with the song. Tapping keys still auditions."
-                else -> "Tap a cell to add or select a note; tap the left keys to audition. Notes loop under the song."
+                else -> "Tap a cell to add or select. Drag a note to move its pitch and timing; use −/+ below to change length. Tap keys to audition."
             },
             style = StudioSectionLabel.copy(fontSize = 8.5.sp, letterSpacing = 0.7.sp),
             color = if (melody.enabled) StudioTextSecondary else StudioTextMuted,
@@ -378,57 +457,96 @@ internal fun MelodyPanel(
                 .border(1.dp, StudioBorder, RoundedCornerShape(4.dp))
                 .semantics {
                     contentDescription =
-                        "Melody piano roll, " + ordered.size + " notes. Tap a cell to add or select a note; tap a key to audition."
+                        "Melody piano roll, " + ordered.size +
+                            " notes. Tap a cell to add or select; drag a note to move it; tap a key to audition."
                     stateDescription = if (melody.enabled) "Melody on" else "Melody off"
                 }
-                .pointerInput(steps, synth, melody.notes) {
-                    detectTapGestures { offset ->
+                .pointerInput(steps, synth, locked, timeSigNum, timeSigDen) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         val keyPx = MELODY_KEY_WIDTH.toPx()
                         val rowH = size.height.toFloat() / MELODY_PITCH_COUNT
-                        val row = (offset.y / rowH).toInt().coerceIn(0, MELODY_PITCH_COUNT - 1)
+                        val row = (down.position.y / rowH).toInt()
+                            .coerceIn(0, MELODY_PITCH_COUNT - 1)
                         val pitch = MELODY_MAX_PITCH - row
-                        if (offset.x < keyPx) {
-                            val velocity = currentSelected?.velocity ?: MELODY_DEFAULT_VELOCITY
-                            currentOnPreview(pitch, velocity, synth)
-                            return@detectTapGestures
+                        if (down.position.x < keyPx) {
+                            val up = waitForUpOrCancellation()
+                            if (up != null) tapMelodyKey(pitch)
+                            return@awaitEachGesture
                         }
                         val gridPx = (size.width - keyPx).coerceAtLeast(1f)
                         val cellW = gridPx / steps
-                        val step = ((offset.x - keyPx) / cellW).toInt().coerceIn(0, steps - 1)
-                        val existing = currentOrdered.firstOrNull {
+                        val step = ((down.position.x - keyPx) / cellW).toInt()
+                            .coerceIn(0, steps - 1)
+                        val hit = currentOrdered.firstOrNull {
                             it.step == step && it.pitch == pitch
                         }
-                        if (existing != null) {
-                            selectedKey = melodySlotKey(existing)
-                            currentOnPreview(existing.pitch, existing.velocity, synth)
-                        } else if (!currentLocked) {
-                            val noteCount = currentOrdered.size
-                            if (noteCount >= MELODY_MAX_NOTES) {
-                                currentOnChange(
-                                    currentMelody,
-                                    "Melody is full (" + MELODY_MAX_NOTES +
-                                        " notes). Delete a note first.",
-                                )
-                            } else {
-                                val length = minOf(
-                                    MELODY_DEFAULT_LENGTH,
-                                    steps - step,
-                                ).coerceAtLeast(1)
-                                val note = MelodyNote(
-                                    step = step,
-                                    length = length,
-                                    pitch = pitch,
-                                    velocity = MELODY_DEFAULT_VELOCITY,
-                                )
-                                selectedKey = melodySlotKey(note)
-                                currentOnChange(
-                                    currentMelody.withNote(note, steps),
-                                    "Note " + melodyNoteName(pitch) + " · step " + (step + 1) + ".",
-                                )
-                                currentOnPreview(pitch, note.velocity, synth)
+                        if (hit == null) {
+                            val up = waitForUpOrCancellation()
+                            if (up != null) tapMelodyCell(step, pitch)
+                            return@awaitEachGesture
+                        }
+                        selectedKey = melodySlotKey(hit)
+                        currentOnPreview(hit.pitch, hit.velocity, synth)
+                        if (currentLocked) {
+                            waitForUpOrCancellation()
+                            return@awaitEachGesture
+                        }
+                        val slop = viewConfiguration.touchSlop
+                        var totalX = 0f
+                        var totalY = 0f
+                        var dragging = false
+                        var finalNote = hit
+                        var released = false
+                        var cancelled = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (dragging) change.consume()
+                                released = true
+                                break
                             }
-                        } else {
-                            currentOnPreview(pitch, MELODY_DEFAULT_VELOCITY, synth)
+                            if (!dragging && change.isConsumed) {
+                                cancelled = true
+                                break
+                            }
+                            totalX += change.position.x - change.previousPosition.x
+                            totalY += change.position.y - change.previousPosition.y
+                            if (!dragging && (abs(totalX) > slop || abs(totalY) > slop)) {
+                                dragging = true
+                                dragState = MelodyDrag(hit, hit)
+                            }
+                            if (dragging) {
+                                change.consume()
+                                val nextStep = (hit.step + (totalX / cellW).roundToInt())
+                                    .coerceIn(0, steps - 1)
+                                val nextPitch = (hit.pitch - (totalY / rowH).roundToInt())
+                                    .coerceIn(MELODY_MIN_PITCH, MELODY_MAX_PITCH)
+                                finalNote = hit.copy(
+                                    step = nextStep,
+                                    length = minOf(hit.length, steps - nextStep)
+                                        .coerceAtLeast(MELODY_MIN_LENGTH),
+                                    pitch = nextPitch,
+                                )
+                                dragState = MelodyDrag(hit, finalNote)
+                            }
+                        }
+                        dragState = null
+                        if (released && !cancelled && dragging && finalNote != hit) {
+                            val collision = currentOrdered.any {
+                                it.step == finalNote.step && it.pitch == finalNote.pitch &&
+                                    !(it.step == hit.step && it.pitch == hit.pitch)
+                            }
+                            val next = currentMelody.withoutNote(hit, steps)
+                                .withNote(finalNote, steps)
+                            selectedKey = melodySlotKey(finalNote)
+                            val message = "Note " + melodyNoteName(hit.pitch) +
+                                " · step " + (hit.step + 1) + " → " +
+                                melodyNoteName(finalNote.pitch) +
+                                " · step " + (finalNote.step + 1) +
+                                if (collision) " · replaced existing note." else "."
+                            currentOnChange(next, message)
                         }
                     }
                 },
@@ -494,27 +612,33 @@ internal fun MelodyPanel(
             )
 
             for (note in ordered) {
-                val row = (MELODY_MAX_PITCH - note.pitch).coerceIn(0, MELODY_PITCH_COUNT - 1)
-                val x = keyW + note.step * cellW + gap
-                val width = (note.length * cellW - gap * 2f).coerceAtLeast(3.dp.toPx())
-                val y = row * rowH + gap * 1.5f
-                val height = (rowH - gap * 3f).coerceAtLeast(3.dp.toPx())
-                val alpha = 0.45f + 0.55f * note.velocity.coerceIn(0f, 1f)
-                drawRoundRect(
-                    color = synthColor.copy(alpha = alpha),
-                    topLeft = Offset(x, y),
-                    size = Size(width, height),
-                    cornerRadius = CornerRadius(2.dp.toPx()),
+                val draggingThis = dragState?.original?.let {
+                    it.step == note.step && it.pitch == note.pitch
+                } == true
+                if (draggingThis) continue
+                drawMelodyNote(
+                    note = note,
+                    keyW = keyW,
+                    cellW = cellW,
+                    rowH = rowH,
+                    gap = gap,
+                    synthColor = synthColor,
+                    isSelected = dragState == null &&
+                        selected?.step == note.step && selected?.pitch == note.pitch,
+                    isPreview = false,
                 )
-                if (selected?.step == note.step && selected?.pitch == note.pitch) {
-                    drawRoundRect(
-                        color = StudioTextPrimary,
-                        topLeft = Offset(x, y),
-                        size = Size(width, height),
-                        cornerRadius = CornerRadius(2.dp.toPx()),
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                }
+            }
+            dragState?.let { drag ->
+                drawMelodyNote(
+                    note = drag.preview,
+                    keyW = keyW,
+                    cellW = cellW,
+                    rowH = rowH,
+                    gap = gap,
+                    synthColor = synthColor,
+                    isSelected = true,
+                    isPreview = true,
+                )
             }
             if (playing && currentStep in 0 until steps) {
                 val x = keyW + currentStep * cellW
